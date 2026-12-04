@@ -1,6 +1,6 @@
 # Current Project State
 
-_Last verified: 2026-12-03 — .173, .189, .170 and .191 report v7.7.1.4; their initial restore and writer checks PASS. On .173 and .189 each environmental device matched all 192 compared points; wan_ping restored 24 segments and 192 points. WROOM's first writer check at 2,772 s recorded min_free_heap 7,252 B, above the 1,024 B floor. After the prescribed reboot, .191 restored wan_ping's 360-slot ring: 2 segments, 14 points, zero rejections. Inline and external reviews and the operator-triggered 24-hour readings remain pending in PR #249._
+_Last verified: 2026-12-03 — .173, .189, .170 and .191 report v7.7.1.4; their initial restore and writer checks PASS. On .173 and .189 each environmental device matched all 192 compared points; wan_ping restored 24 segments and 192 points. WROOM's first writer check at 2,772 s recorded min_free_heap 7,252 B, above the 1,024 B floor. After the prescribed reboot, .191 restored wan_ping's 360-slot ring: 2 segments, 14 points, zero rejections. Inline reviews on 9a8e436 are assessed: one Low plan-of-record wording correction; Copilot's review was incomplete, and Gemini and Codex reported no findings. External reviews and the operator-triggered 24-hour readings remain pending in PR #249._
 _Next action: finish PR #249's reviews and 24-hour observations; after its merge, the planning session produces the v7.7.1.5 bundle for R18a, new board secrets (SEC-003). The order and scope are in `Docs/plan-of-record.md` (PLAN-024)._
 
 ---

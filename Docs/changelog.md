@@ -14,7 +14,7 @@ All notable changes to the ESP32-C3 Multi-Sensor BLE Gateway.
 ### Changed
 - A failed `nvs_get_stats()` is an error; actual low free space remains `nvs_low` (PR #247, Copilot C1). The guard stays at 252 free entries.
 - Version sources and pipeline artifacts updated to 7.7.1.4. The old engine remains primary; no keys are erased by the new engine.
-- Copied the nine supplied PLAN-049 method, decision, operator, review, audit and handoff texts. Inline and external review rounds remain pending.
+- Copied the nine supplied PLAN-049 method, decision, operator, review, audit and handoff texts. Inline review on 9a8e436 completed: Copilot's one Low finding corrected the plan-of-record's pre-merge/post-merge wording; its review was explicitly incomplete. Gemini and Codex reported no findings. No firmware changed in that round. External reviews and the operator-triggered 24-hour observations remain pending.
 
 ## [v7.7.1.3] - 2026-11-25 - Phase 7: Per-Device Persist Write Path
 

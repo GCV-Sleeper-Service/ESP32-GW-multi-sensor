@@ -337,19 +337,21 @@ restore PASS: 192.168.120.191, boot 1796367552, wan_ping filled 2 segments 14 po
 
 ## Browser-test jobs
 
-Before the first PRE-PR PASS, results for its head are pending. This table will be refreshed at the end of the inline round.
+The first PRE-PR PASS named 9a8e4364aac368fd51ed5881f79d905e26fe89a7. All seven browser jobs on that head succeeded in run 47286380395. The inline round updates this evidence without claiming the round-completion commit has already tested itself.
 
 | Job | Head | Result |
 |---|---|---|
-| browser-tests (3sensor) | pending | pending |
-| browser-tests (1sensor) | pending | pending |
-| browser-tests (2sensor) | pending | pending |
-| browser-tests (4sensor) | pending | pending |
-| browser-tests (mixed) | pending | pending |
-| browser-tests (aggregator) | pending | pending |
-| browser-tests (system) | pending | pending |
+| browser-tests (3sensor) | 9a8e4364aac368fd51ed5881f79d905e26fe89a7 | success |
+| browser-tests (1sensor) | 9a8e4364aac368fd51ed5881f79d905e26fe89a7 | success |
+| browser-tests (2sensor) | 9a8e4364aac368fd51ed5881f79d905e26fe89a7 | success |
+| browser-tests (4sensor) | 9a8e4364aac368fd51ed5881f79d905e26fe89a7 | success |
+| browser-tests (mixed) | 9a8e4364aac368fd51ed5881f79d905e26fe89a7 | success |
+| browser-tests (aggregator) | 9a8e4364aac368fd51ed5881f79d905e26fe89a7 | success |
+| browser-tests (system) | 9a8e4364aac368fd51ed5881f79d905e26fe89a7 | success |
 
 ## Remaining gates
 
-CHECKPOINT F, PRE-PR, inline review and external reviews pending. The operator-triggered wroom24 and both later v2 checks are pending; their PASS lines will be copied unchanged after item 5.7. No accepted exception.
+CHECKPOINT F and PRE-PR on 9a8e436 passed. The inline block printed inline PASS before any review-round edit or push. The first run and subsequent runs printed inline WAIT until Copilot posted; no file changed during that wait. Gemini review 6184885487 and Copilot review 6185094808 both name 9a8e436; Codex status comment 7404290425 completed on that head with no findings. All reviews and comments were refreshed and the single review thread read; all pagination flags were false. Copilot C1 (Low, discussion 4796790934) was warranted: the agent's plan-of-record sentence described R8 as both merged and pending. It now states R6 is last merged while PR #249 is open, and R8 becomes last merged on this PR's merge, preserving item 6.2's destination and next step. Copilot withdrew its arithmetic-test candidate as incorrect; no fixed firmware text changed. Gemini and Codex had no findings. Copilot explicitly could not complete its selected-tier review due to model policy or plan restrictions; no complete Copilot review is claimed. External reviews A, C and B have not posted.
+
+The latest pr-body-check, prompt-lint and preflight-and-compile succeeded on 9a8e436. An earlier pr-body-check failed before the required draft body was populated; two newer runs passed. This is CI/body timing, not a failed supplied checkpoint. The round-completion commit will run F and PRE-PR, update the PR body and run body before posting the assessment. The operator-triggered wroom24 and both later v2 checks remain pending; their PASS lines will be copied unchanged after item 5.7. No accepted exception and no new board reading for the inline round.
 

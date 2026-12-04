@@ -30,7 +30,7 @@ Who starts where: a planning or prompt-producing session starts at `Docs/planner
 
 ## 2. You are here
 
-The last merged step is **R8**, v7.7.1.4: per-device boot restore and retention budgets (PR #249; this step's merge is still subject to its reviews and 24-hour observations). Next is production of the **v7.7.1.5** bundle by the planning session, then **R18a**, new board secrets (SEC-003), then Batch 3 (R9).
+While PR #249 is open, the last merged step remains **R6**, v7.7.1.3 (`aa77d9e`). On merge of PR #249, the last merged step is **R8**, v7.7.1.4: per-device boot restore and retention budgets. Next is production of the **v7.7.1.5** bundle by the planning session, then **R18a**, new board secrets (SEC-003), then Batch 3 (R9). The inline round corrected this timing statement; external reviews and the 24-hour observations remain merge gates.
 
 ## 3. The ladder
 
