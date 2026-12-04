@@ -1436,10 +1436,15 @@ class HistoryWebHandler : public AsyncWebHandler {
              (unsigned) meta.last_persist_epoch,
              namespace_initialized ? "true" : "false");
     resp->print(num);
+    // The restore report only with a query parameter restore (the block restore sends ?restore=1, never to .170):
+    // the dashboard's poll grows only by the two members below (PLAN-049).
+    const bool with_restore = request->hasParam("restore");
     snprintf(num, sizeof(num),
-             "\"persist_v2\":{\"slots\":%u,\"min_free_entries\":%u,\"devices\":[",
+             "\"persist_v2\":{\"slots\":%u,\"min_free_entries\":%u,\"psram\":%s,\"budget_total\":%u,\"devices\":[",
              (unsigned) DEV_PERSIST_PROVISIONAL_SLOTS,
-             (unsigned) DEV_PERSIST_MIN_FREE_ENTRIES);
+             (unsigned) DEV_PERSIST_MIN_FREE_ENTRIES,
+             DEV_BUDGET_HAS_PSRAM ? "true" : "false",
+             (unsigned) dev_budget_total_get_());
     resp->print(num);
     for (int i = 0; i < PERSIST_DEVICE_COUNT; i++) {
       const DevicePersistStatus st = dev_persist_status_get_(i);
@@ -1455,10 +1460,16 @@ class HistoryWebHandler : public AsyncWebHandler {
                (unsigned) st.last_persist_epoch);
       resp->print(num);
       snprintf(num, sizeof(num),
-               "\"writes_ok\":%u,\"writes_skipped\":%u,\"writes_failed\":%u}",
+               "\"writes_ok\":%u,\"writes_skipped\":%u,\"writes_failed\":%u%s",
                (unsigned) st.writes_ok, (unsigned) st.writes_skipped,
-               (unsigned) st.writes_failed);
+               (unsigned) st.writes_failed, with_restore ? "," : "}");
       resp->print(num);
+      if (with_restore) {
+        dev_restore_json_(i, num, sizeof(num), 0);
+        resp->print(num);
+        dev_restore_json_(i, num, sizeof(num), 1);
+        resp->print(num);
+      }
     }
     resp->print("]}}");
     request->send(resp);

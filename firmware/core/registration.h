@@ -15,6 +15,7 @@ static void register_history_handler(
   }
 
   restore_from_nvs();
+  restore_all_devices_v2();
 
   static auto *handler = new HistoryWebHandler(
       mgmt_username == nullptr ? std::string() : std::string(mgmt_username),
