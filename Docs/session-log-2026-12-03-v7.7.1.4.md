@@ -1,0 +1,355 @@
+# Session log — v7.7.1.4 (R8), 2026-12-03
+
+Coding agent: Codex, GPT-6, context window not shown, reasoning effort not shown.
+PR #249, feature/v7.7.1.4-restore-budget. Dates in this log use America/Los_Angeles unless UTC is explicit.
+
+## Setup and execution
+
+The setup checksum matched a8358374caab325771ebfee0aa7c9f5a0ca82f933677839afc851401e1896860 before reading or executing it. All eleven bundle files printed OK. No other planning-clone files were read except the bundle through the setup's authorized tar command. The prompt and check file were committed verbatim after the bootstrap commit. The nine copied documents passed their checksum gate. Firmware changes are exactly B1, R1, T4 and N1–N7, G1, W1 and W2; generated files came only from the pipeline. Version bump preflight ended with playwright_manifest_spec: PASS and all checks passed.
+
+All four builds used ESPHome 2026.4.1, were cleaned before compilation and after upload, and passed their image gates. All uploads used timeout 300 and esphome upload, at permitted minutes: .173 at 18:26, .189 at 19:13, .170 at 19:26, .191 at 20:21. Satellite defaults were restored after each non-default target. git status --short printed nothing after .170 and .191 provisioning. Credentials stayed in the environment. No erase or manual persist request was made.
+
+The first natural persist checks for .173, then .189 and .170, passed in order. After the .191 wait, the operator said to continue item 5.5. Its first observed v2 PASS was at uptime 9419 s with two successful writes; the reboot block then passed and restore with reboot ran immediately after it. No other device was uploaded. The 24-hour readings are pending item 5.7; run only after the operator's exact trigger. The wroom24 argument from 5.4 is 1796354821.
+
+## Stops and command recoveries
+
+No checkpoint or device gate failed. An anchored rg lookup incorrectly assumed PLAN-049 occupied the first column; a corrected lookup read the row. The first multi-hunk patch attempted an earlier hunk after a later-file hunk and failed atomically; ordered patches completed all ten edits before CHECKPOINT B, which passed. A connector read used repository_full_name where the tool required repo_full_name; the corrected read succeeded. These are agent command errors, not bundle defects. No known-tooling-defect recovery or checkpoint repair was used.
+
+## Observed outputs
+
+### Pre-implementation
+
+```text
+§2 PASS
+scope list written: 40 paths
+copied 9 files
+CHECKPOINT 0 PASS
+```
+
+### CHECKPOINT B
+
+```text
+declaration order in dashboard/sensor_history_multi.h:
+DEV_BUDGET_HAS_PSRAM             defined at line 1496, first used at line 1498
+DEV_BUDGET_NO_PSRAM_SLOTS        defined at line 1501, first used at line 1555
+DEV_BUDGET_PSRAM_MAX_SLOTS       defined at line 1503, first used at line 1555
+DEV_NVS_PAGE_ENTRIES             defined at line 1505, first used at line 1521
+DEV_NVS_ENTRY_BYTES              defined at line 1506, first used at line 1514
+DEV_BUDGET_RESERVED_PAGES        defined at line 1508, first used at line 1531
+DEV_TIER_SHARE                   defined at line 1510, first used at line 1551
+dev_nvs_blob_entries_            defined at line 1513, first used at line 1531
+dev_nvs_pages_for_               defined at line 1520, first used at line 1531
+dev_budget_total_slots_          defined at line 1528, first used at line 1614
+dev_tier_of_                     defined at line 1537, first used at line 1548
+dev_budget_slots_                defined at line 1544, first used at line 1617
+DevRingPlan                      defined at line 1567, first used at line 1574
+dev_ring_plan_                   defined at line 1574, first used at line 1740
+g_dev_budget_slots               defined at line 1590, first used at line 1594
+g_dev_budget_total               defined at line 1591, first used at line 1598
+dev_budget_get_                  defined at line 1593, first used at line 1727
+dev_budget_total_get_            defined at line 1597, first used at line 5198
+dev_tier_name_                   defined at line 1601, first used at line 1620
+calculate_retention_budget_      defined at line 1606, first used at line 2225
+dev_layout_mark_                 defined at line 1628, first used at line 1726
+dev_ring_consistent_             defined at line 1647, first used at line 1731
+DEV_META_MARKED_RING             defined at line 1655, first used at line 1757
+DevRingSeen                      defined at line 1665, first used at line 1670
+g_dev_ring_seen                  defined at line 1670, first used at line 1674
+dev_ring_seen_put_               defined at line 1672, first used at line 1725
+g_dev_ring_held                  defined at line 1684, first used at line 1688
+dev_ring_hold_put_               defined at line 1686, first used at line 2071
+dev_ring_held_                   defined at line 1691, first used at line 1791
+dev_segment_newest_              defined at line 1698, first used at line 1797
+dev_prepare_meta_                defined at line 1723, first used at line 1792
+DevRestoreResult                 defined at line 1910, first used at line none
+dev_restore_result_name_         defined at line 1922, first used at line 2251
+DeviceRestoreReport              defined at line 1936, first used at line 1949
+g_dev_restore                    defined at line 1949, first used at line 1952
+dev_restore_get_                 defined at line 1951, first used at line 2264
+dev_segment_valid_               defined at line 1961, first used at line 2131
+dev_row_buffer_                  defined at line 1986, first used at line 2102
+dev_buffer_newest_               defined at line 1998, first used at line 2180
+dev_compare_point_               defined at line 2005, first used at line 2200
+dev_ram_has_point_               defined at line 2023, first used at line 2215
+DevRestoreSlot                   defined at line 2033, first used at line 2113
+restore_device_v2_               defined at line 2067, first used at line 2248
+restore_all_devices_v2           defined at line 2224, first used at line 6144
+dev_restore_json_                defined at line 2262, first used at line 5219
+CHECKPOINT B PASS
+```
+
+### Host test H2
+
+```text
+H2: all checks passed
+host PASS
+```
+
+### C3 compile
+
+```text
+Total image size: 1442436 bytes (.bin may be padded larger)
+RAM:   [==        ]  18.6% (used 60960 bytes from 327680 bytes)
+Flash: [========  ]  81.5% (used 1442180 bytes from 1769472 bytes)
+======================== [SUCCESS] Took 524.80 seconds ========================
+INFO Successfully compiled program.
+```
+
+### C3 image
+
+```text
+C3 image: 1442576 B of the OTA slot of 1769472 B (81.5 %)
+CHECKPOINT E PASS
+```
+
+### S3 compile
+
+```text
+Total image size: 1315447 bytes (.bin may be padded larger)
+RAM:   [==        ]  20.4% (used 66988 bytes from 327680 bytes)
+Flash: [=======   ]  74.3% (used 1315191 bytes from 1769472 bytes)
+======================== [SUCCESS] Took 555.06 seconds ========================
+INFO Successfully compiled program.
+```
+
+### S3 image
+
+```text
+s3 image: 1315600 B of the OTA slot of 1769472 B (74.3 %)
+image PASS
+```
+
+### WROOM compile
+
+```text
+Total image size: 1289915 bytes (.bin may be padded larger)
+RAM:   [==        ]  22.1% (used 72416 bytes from 327680 bytes)
+Flash: [=======   ]  72.9% (used 1289659 bytes from 1769472 bytes)
+======================== [SUCCESS] Took 516.34 seconds ========================
+INFO Successfully compiled program.
+```
+
+### WROOM image
+
+```text
+wroom image: 1290064 B of the OTA slot of 1769472 B (72.9 %)
+image PASS
+```
+
+### Aggregator compile
+
+```text
+Total image size: 944327 bytes (.bin may be padded larger)
+RAM:   [===       ]  33.9% (used 111072 bytes from 327680 bytes)
+Flash: [===       ]  30.0% (used 944071 bytes from 3145728 bytes)
+======================== [SUCCESS] Took 472.13 seconds ========================
+INFO Successfully compiled program.
+```
+
+### Aggregator image
+
+```text
+agg image: 944480 B of the OTA slot of 3145728 B (30.0 %)
+image PASS
+```
+
+### dev173before
+
+```text
+dev 192.168.120.173: version v7.7.1.3, uptime 687462 s, free_heap 97448 B, min_free_heap 2191136 B, boot 1795663103
+dev PASS
+```
+
+### v2173before
+
+```text
+v2 192.168.120.173 before: version v7.7.1.3, used_entries 3300, free_entries 12828, old engine segments 232, last_persist_epoch 1796349600, boot 1795663104, rings {'office': 24, 'first_floor': 24, 'outside': 24, 'wan_ping': 24} (-1: not known)
+v2 PASS (before)
+```
+
+### dev173after
+
+```text
+dev 192.168.120.173: version v7.7.1.4, uptime 155 s, free_heap 104748 B, min_free_heap 2201708 B, boot 1796351181
+dev PASS
+```
+
+### restore173
+
+```text
+restore 192.168.120.173: psram True, budget_total 408
+restore 192.168.120.173 office: budget_slots 119, restore compared, meta slots 24, segments 24, rejected 0, points 192, newest 1796349600, old points 192, old newest 1796349600, compared 192, matched 192
+restore 192.168.120.173 first_floor: budget_slots 119, restore compared, meta slots 24, segments 24, rejected 0, points 192, newest 1796349600, old points 192, old newest 1796349600, compared 192, matched 192
+restore 192.168.120.173 outside: budget_slots 119, restore compared, meta slots 24, segments 24, rejected 0, points 192, newest 1796349600, old points 192, old newest 1796349600, compared 192, matched 192
+restore 192.168.120.173 wan_ping: budget_slots 51, restore filled, meta slots 24, segments 24, rejected 0, points 192, newest 1796349600, old points 0, old newest 0, compared 0, matched 0
+restore PASS: 192.168.120.173, boot 1796351180, office compared 24 segments 192 points, 192 of 192 match; first_floor compared 24 segments 192 points, 192 of 192 match; outside compared 24 segments 192 points, 192 of 192 match; wan_ping filled 24 segments 192 points
+```
+
+### v2173after
+
+```text
+v2 192.168.120.173 office: ok, meta_key dm_aa8eba31, valid_segments 24, next_slot 7, last_persist_epoch 1796353200, writes ok 1 skipped 0 failed 0
+v2 192.168.120.173 first_floor: ok, meta_key dm_9ed41104, valid_segments 24, next_slot 7, last_persist_epoch 1796353200, writes ok 1 skipped 0 failed 0
+v2 192.168.120.173 outside: ok, meta_key dm_c38eecc4, valid_segments 24, next_slot 7, last_persist_epoch 1796353200, writes ok 1 skipped 0 failed 0
+v2 192.168.120.173 wan_ping: ok, meta_key dm_7a81c392, valid_segments 24, next_slot 7, last_persist_epoch 1796353200, writes ok 1 skipped 0 failed 0
+v2 192.168.120.173 nvs: used_entries 3310 (before 3300), free_entries 12818, old engine segments 233, last_persist_epoch 1796353200 (before 1796349600), uptime 2810 s
+v2 PASS: 192.168.120.173, the first after the upload, boot 1796351180, uptime 2810 s
+```
+
+### dev189before
+
+```text
+dev 192.168.120.189: version v7.7.1.3, uptime 687605 s, free_heap 39540 B, min_free_heap 21892 B, boot 1795666394
+dev PASS
+```
+
+### v2189before
+
+```text
+v2 192.168.120.189 before: version v7.7.1.3, used_entries 11780, free_entries 4348, old engine segments 1080, last_persist_epoch 1796353200, boot 1795666394, rings {'office': 24, 'first_floor': 24, 'outside': 24, 'wan_ping': 24} (-1: not known)
+v2 PASS (before)
+```
+
+### dev189after
+
+```text
+dev 192.168.120.189: version v7.7.1.4, uptime 137 s, free_heap 41748 B, min_free_heap 33416 B, boot 1796354016
+c3heap: the uptime is 137 s; waiting 43 s until 180 s
+c3heap reading 1: uptime 180 s, free_heap 42100 B, min_free_heap 33416 B
+c3heap reading 2: uptime 211 s, free_heap 42100 B, min_free_heap 33416 B
+c3heap: the higher free_heap is 42100 B; before the upload 39540 B; no more than 2,048 B below it
+dev PASS
+```
+
+### restore189
+
+```text
+restore 192.168.120.189: psram False, budget_total 408
+restore 192.168.120.189 office: budget_slots 24, restore compared, meta slots 24, segments 24, rejected 0, points 192, newest 1796353200, old points 192, old newest 1796353200, compared 192, matched 192
+restore 192.168.120.189 first_floor: budget_slots 24, restore compared, meta slots 24, segments 24, rejected 0, points 192, newest 1796353200, old points 192, old newest 1796353200, compared 192, matched 192
+restore 192.168.120.189 outside: budget_slots 24, restore compared, meta slots 24, segments 24, rejected 0, points 192, newest 1796353200, old points 192, old newest 1796353200, compared 192, matched 192
+restore 192.168.120.189 wan_ping: budget_slots 24, restore filled, meta slots 24, segments 24, rejected 0, points 192, newest 1796353200, old points 0, old newest 0, compared 0, matched 0
+restore PASS: 192.168.120.189, boot 1796354016, office compared 24 segments 192 points, 192 of 192 match; first_floor compared 24 segments 192 points, 192 of 192 match; outside compared 24 segments 192 points, 192 of 192 match; wan_ping filled 24 segments 192 points
+```
+
+### dev170before
+
+```text
+dev 192.168.120.170: version v7.7.1.3, uptime 683631 s, free_heap 24700 B, min_free_heap 1316 B, boot 1795670629
+dev PASS
+```
+
+### v2170before
+
+```text
+v2 192.168.120.170 before: version v7.7.1.3, used_entries 11780, free_entries 4348, old engine segments 1080, last_persist_epoch 1796353200, boot 1795670629, rings {'office': 24, 'first_floor': 24, 'outside': 24, 'wan_ping': 24} (-1: not known)
+v2 PASS (before)
+```
+
+### dev170after
+
+```text
+dev 192.168.120.170: version v7.7.1.4, uptime 150 s, free_heap 27368 B, min_free_heap 18968 B, boot 1796354821
+dev PASS
+```
+
+### restore170
+
+```text
+restore 192.168.120.170: psram False, budget_total 408, no restore report (not asked on .170)
+restore 192.168.120.170 heap: free_heap 27368 B, min_free_heap 18968 B before /api/storage-stats (without ?restore=1); free_heap 27284 B, min_free_heap 17876 B after it and the history reads; uptime 156 s
+restore PASS: 192.168.120.170, boot 1796354820, wan_ping 96 and 96 points older than the boot in RAM; office history 4320 points; no restore report (not asked on .170)
+```
+
+### v2189after
+
+```text
+v2 192.168.120.189 office: ok, meta_key dm_aa8eba31, valid_segments 24, next_slot 7, last_persist_epoch 1796356800, writes ok 1 skipped 0 failed 0
+v2 192.168.120.189 first_floor: ok, meta_key dm_9ed41104, valid_segments 24, next_slot 7, last_persist_epoch 1796356800, writes ok 1 skipped 0 failed 0
+v2 192.168.120.189 outside: ok, meta_key dm_c38eecc4, valid_segments 24, next_slot 7, last_persist_epoch 1796356800, writes ok 1 skipped 0 failed 0
+v2 192.168.120.189 wan_ping: ok, meta_key dm_7a81c392, valid_segments 24, next_slot 7, last_persist_epoch 1796356800, writes ok 1 skipped 0 failed 0
+v2 192.168.120.189 nvs: used_entries 11780 (before 11780), free_entries 4348, old engine segments 1080, last_persist_epoch 1796356800 (before 1796353200), uptime 3572 s
+v2 PASS: 192.168.120.189, the first after the upload, boot 1796354016, uptime 3572 s
+```
+
+### v2170after
+
+```text
+v2 192.168.120.170 office: ok, meta_key dm_aa8eba31, valid_segments 24, next_slot 7, last_persist_epoch 1796356800, writes ok 1 skipped 0 failed 0
+v2 192.168.120.170 first_floor: ok, meta_key dm_9ed41104, valid_segments 24, next_slot 7, last_persist_epoch 1796356800, writes ok 1 skipped 0 failed 0
+v2 192.168.120.170 outside: ok, meta_key dm_c38eecc4, valid_segments 24, next_slot 7, last_persist_epoch 1796356800, writes ok 1 skipped 0 failed 0
+v2 192.168.120.170 wan_ping: ok, meta_key dm_7a81c392, valid_segments 24, next_slot 7, last_persist_epoch 1796356800, writes ok 1 skipped 0 failed 0
+v2 192.168.120.170 nvs: used_entries 11780 (before 11780), free_entries 4348, old engine segments 1080, last_persist_epoch 1796356800 (before 1796353200), uptime 2772 s
+v2 192.168.120.170 heap: free_heap 26576 B, min_free_heap 7252 B before /api/storage-stats; free_heap 26584 B, min_free_heap 7252 B after it; uptime 2772 s
+v2 PASS: 192.168.120.170, the first after the upload, boot 1796354821, uptime 2772 s
+```
+
+### dev191before
+
+```text
+dev 192.168.120.191: version v7.7.1.1, uptime 461555 s, free_heap 63628 B, min_free_heap 8445964 B, boot 1795896058
+dev PASS
+```
+
+### v2191before
+
+```text
+v2 192.168.120.191 before: version v7.7.1.1, used_entries 0, free_entries 129024, old engine segments 0, last_persist_epoch 0, boot 1795896058, rings none (-1: not known)
+v2 PASS (before)
+```
+
+### dev191after
+
+```text
+dev 192.168.120.191: version v7.7.1.4, uptime 149 s, free_heap 63584 B, min_free_heap 8451264 B, boot 1796358123
+dev PASS
+```
+
+### restore191initial
+
+```text
+restore 192.168.120.191: psram True, budget_total 11928
+restore 192.168.120.191 wan_ping: budget_slots 360, restore empty, meta slots 0, segments 0, rejected 0, points 0, newest 0, old points 0, old newest 0, compared 0, matched 0
+restore PASS: 192.168.120.191, boot 1796358123, wan_ping empty 0 segments 0 points
+```
+
+### v2191after
+
+```text
+v2 192.168.120.191 wan_ping: ok, meta_key dm_7a81c392, valid_segments 2, next_slot 2, last_persist_epoch 1796364000, writes ok 2 skipped 0 failed 0
+v2 192.168.120.191 nvs: used_entries 25 (before 0), free_entries 128999, old engine segments 0, last_persist_epoch 0 (before 0), uptime 9419 s
+v2 PASS: 192.168.120.191, the first after the upload, boot 1796358123, uptime 9419 s
+```
+
+### reboot191
+
+```text
+reboot PASS: 192.168.120.191, boot 1796367552
+```
+
+### restore191reboot
+
+```text
+restore 192.168.120.191: psram True, budget_total 11928
+restore 192.168.120.191 wan_ping: budget_slots 360, restore filled, meta slots 360, segments 2, rejected 0, points 14, newest 1796364000, old points 0, old newest 0, compared 0, matched 0
+restore PASS: 192.168.120.191, boot 1796367552, wan_ping filled 2 segments 14 points
+```
+
+## Browser-test jobs
+
+Before the first PRE-PR PASS, results for its head are pending. This table will be refreshed at the end of the inline round.
+
+| Job | Head | Result |
+|---|---|---|
+| browser-tests (3sensor) | pending | pending |
+| browser-tests (1sensor) | pending | pending |
+| browser-tests (2sensor) | pending | pending |
+| browser-tests (4sensor) | pending | pending |
+| browser-tests (mixed) | pending | pending |
+| browser-tests (aggregator) | pending | pending |
+| browser-tests (system) | pending | pending |
+
+## Remaining gates
+
+CHECKPOINT F, PRE-PR, inline review and external reviews pending. The operator-triggered wroom24 and both later v2 checks are pending; their PASS lines will be copied unchanged after item 5.7. No accepted exception.
+

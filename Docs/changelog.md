@@ -2,6 +2,20 @@
 
 All notable changes to the ESP32-C3 Multi-Sensor BLE Gateway.
 
+## [v7.7.1.4] - 2026-12-03 - Phase 7: Per-Device Boot Restore and Retention Budget
+
+### Added
+- `calculate_retention_budget_()` counts NVS pages, the old engine's full ring, metas and reserved room; rings stay at 24 slots without PSRAM and can reach 360 with PSRAM.
+- `dev_ring_plan_()` preserves write order while resizing; changed ring metadata is saved before its first segment. `dev_layout_mark_()` marks the history metric layout in metadata and segment headers. The last persisted epoch never decreases.
+- `restore_all_devices_v2()` runs read-only after the old restore: environmental devices are `compared` point by point without changing their RAM; other devices are `filled`. The comparison establishes membership of compared ring points in RAM, with the limits tracked in issue #248.
+- `persist_v2` adds `psram` and `budget_total`; requests with `restore` also expose `budget_slots`, `restore`, `restore_meta_slots`, `restore_segments`, `restore_rejected`, `restore_points`, `restore_newest`, `old_points`, `old_newest`, `restore_common` and `restore_matched` from RAM. The restore report is never requested from .170.
+- Supplied compile-time test T4 and host test H2; four clean builds and initial device checks passed, including wan_ping restoration after .191's prescribed reboot. The operator-triggered 24-hour observations remain pending.
+
+### Changed
+- A failed `nvs_get_stats()` is an error; actual low free space remains `nvs_low` (PR #247, Copilot C1). The guard stays at 252 free entries.
+- Version sources and pipeline artifacts updated to 7.7.1.4. The old engine remains primary; no keys are erased by the new engine.
+- Copied the nine supplied PLAN-049 method, decision, operator, review, audit and handoff texts. Inline and external review rounds remain pending.
+
 ## [v7.7.1.3] - 2026-11-25 - Phase 7: Per-Device Persist Write Path
 
 ### Added
