@@ -337,21 +337,44 @@ restore PASS: 192.168.120.191, boot 1796367552, wan_ping filled 2 segments 14 po
 
 ## Browser-test jobs
 
-The first PRE-PR PASS named 9a8e4364aac368fd51ed5881f79d905e26fe89a7. All seven browser jobs on that head succeeded in run 47286380395. The inline round updates this evidence without claiming the round-completion commit has already tested itself.
+The last PRE-PR before the A/C round-completion commit names bf0d2d8a9f5ccea9437c31f523b1394e1c70cbb6. All seven browser jobs on that head succeeded in run 47290040623. The table records that reviewed head; the new audit commit is checked separately before assessment.
 
 | Job | Head | Result |
 |---|---|---|
-| browser-tests (3sensor) | 9a8e4364aac368fd51ed5881f79d905e26fe89a7 | success |
-| browser-tests (1sensor) | 9a8e4364aac368fd51ed5881f79d905e26fe89a7 | success |
-| browser-tests (2sensor) | 9a8e4364aac368fd51ed5881f79d905e26fe89a7 | success |
-| browser-tests (4sensor) | 9a8e4364aac368fd51ed5881f79d905e26fe89a7 | success |
-| browser-tests (mixed) | 9a8e4364aac368fd51ed5881f79d905e26fe89a7 | success |
-| browser-tests (aggregator) | 9a8e4364aac368fd51ed5881f79d905e26fe89a7 | success |
-| browser-tests (system) | 9a8e4364aac368fd51ed5881f79d905e26fe89a7 | success |
+| browser-tests (3sensor) | bf0d2d8a9f5ccea9437c31f523b1394e1c70cbb6 | success |
+| browser-tests (1sensor) | bf0d2d8a9f5ccea9437c31f523b1394e1c70cbb6 | success |
+| browser-tests (2sensor) | bf0d2d8a9f5ccea9437c31f523b1394e1c70cbb6 | success |
+| browser-tests (4sensor) | bf0d2d8a9f5ccea9437c31f523b1394e1c70cbb6 | success |
+| browser-tests (mixed) | bf0d2d8a9f5ccea9437c31f523b1394e1c70cbb6 | success |
+| browser-tests (aggregator) | bf0d2d8a9f5ccea9437c31f523b1394e1c70cbb6 | success |
+| browser-tests (system) | bf0d2d8a9f5ccea9437c31f523b1394e1c70cbb6 | success |
 
 ## Remaining gates
 
 CHECKPOINT F and PRE-PR on 9a8e436 passed. The inline block printed inline PASS before any review-round edit or push. The first run and subsequent runs printed inline WAIT until Copilot posted; no file changed during that wait. Gemini review 6184885487 and Copilot review 6185094808 both name 9a8e436; Codex status comment 7404290425 completed on that head with no findings. All reviews and comments were refreshed and the single review thread read; all pagination flags were false. Copilot C1 (Low, discussion 4796790934) was warranted: the agent's plan-of-record sentence described R8 as both merged and pending. It now states R6 is last merged while PR #249 is open, and R8 becomes last merged on this PR's merge, preserving item 6.2's destination and next step. Copilot withdrew its arithmetic-test candidate as incorrect; no fixed firmware text changed. Gemini and Codex had no findings. Copilot explicitly could not complete its selected-tier review due to model policy or plan restrictions; no complete Copilot review is claimed. External reviews A, C and B have not posted.
 
 The latest pr-body-check, prompt-lint and preflight-and-compile succeeded on 9a8e436. An earlier pr-body-check failed before the required draft body was populated; two newer runs passed. This is CI/body timing, not a failed supplied checkpoint. The round-completion commit will run F and PRE-PR, update the PR body and run body before posting the assessment. The operator-triggered wroom24 and both later v2 checks remain pending; their PASS lines will be copied unchanged after item 5.7. No accepted exception and no new board reading for the inline round.
+
+## Review A/C round — 2026-12-04
+
+Reviewed head: bf0d2d8a9f5ccea9437c31f523b1394e1c70cbb6. Review A: Claude Opus 5.5, effort xhigh, comment 7405593885. Review C: Muse Spark 1.3, effort not shown, comment 7405601232. The later Gemini review 6185499808 and thread 4797112660 also address bf0d2d8. All reviews, comments and both threads were refreshed; pagination has no further pages. Copilot's earlier review remains incomplete. Review B has not posted.
+
+A-L1 and A-L2 (Low) and A-C1 (Cosmetic) are warranted. Item 6.2's intended post-merge plan wording and simple Done in PR #249 row are restored; temporary inline history is kept in the audit instead. All six recommendation description cells were restored verbatim from main, retaining their current status cells and original historical measurements. Criterion 13 now records the already observed inline PASS and body PASS on bf0d2d8. These are agent documentation errors, not a bundle defect or firmware fix.
+
+Gemini G-M1 is not warranted: handle_storage_stats_ declares char num[160], not 128. For dev_restore_json_, part 0 has four uint16_t numeric fields and the longest result name collision (9 characters), for at most 120 characters; part 1 has four uint16_t counts and two uint32_t epochs, for at most 141. Including NUL they require 121 and 142 bytes, both below 160. A temporary string-length calculation confirmed these bounds without changing code or adding a permanent test. The existing parsed restore PASS outputs are additional live evidence of valid JSON for the actual reports.
+
+Question dispositions:
+
+- A-Q1: no earlier post-upload v2 .191 invocation occurred before the saved PASS at uptime 9419 s. No WAIT or ERROR was omitted. The post-upload dev and initial restore ran, then the wait; after the operator's resume instruction, the first v2 PASS recorded two successful writes, followed by reboot PASS and immediate restore reboot PASS. No measurements are being inferred or replaced.
+- A-Q2: the R10 plan does not explicitly specify the retained-history reader beyond the newest 24-slot RAM restore window. Routed to CURRENT-STATE.md, row "PR #249 review A Q2", for R10 production. No future reader is implemented here.
+- C-Q1: dev_buffer_newest_ uses the last logical epoch; it is not a maximum scan for arbitrary pre-populated out-of-order buffers. R8 invokes restore once at boot after the old restore; this is not proof of the helper's correctness for future reuse. Routed as a question, without asserting a live-board defect, to CURRENT-STATE.md, row "PR #249 review C Q1" for R10 production/tests. Fixed R1 and H2 stay unchanged.
+- C-Q2: the .170 before and after lines came from commands addressed to 192.168.120.170, independently of .189. The recorded boot epochs and heap lines identify .170. Matching full-ring NVS totals and persist epochs reflect matching configurations and scheduled writes; nothing was copied from .189.
+- C-Q3: the body block explicitly excludes Bot authors and logins ending in [bot] when scanning discussion text; bot boilerplate does not permit agent/operator mentions or new bot tasks. The checked agent-authored text remains compliant.
+
+Review C reports no findings. Its readiness advice is evidence, not authorization to merge or a waiver of issue #248 before R10. No board was contacted, no upload or reboot performed, and no 24-hour block run for this round. The explicit item 5.7 trigger and review B remain pending.
+
+All required checks on the reviewed head succeeded: seven browser jobs in run 47290040623, preflight-and-compile in 47290040605, prompt-lint in 47290040651 and latest pr-body-check in 47290255304. The browser table above now names that last PRE-PR head before this commit. The new round head is validated by F, PRE-PR and body before its assessment comment; no audit commit is claimed to test itself.
+
+Tooling recovery: the PR metadata connector expects repository_full_name, unlike the comments connector's repo_full_name; a failed parameter-validation read was corrected immediately. A gh API read also appended its event-listener hint to the combined terminal output. The PR body was fetched again through structured connector metadata so that this local CLI hint is never copied into the body.
+
 
