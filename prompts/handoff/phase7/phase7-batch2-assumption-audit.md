@@ -127,3 +127,61 @@ _Written 2026-11-24 by the planning session for R6 (PLAN-044, PLAN-046). Read fr
 | PR #246 review A Q5 | the same | Decided: the full `DeviceSegment` in this step; the blob size and the EventLog format return in v7.7.1.4 |
 | The C3 baseline of 52,080 B | PR #246, operator decision 7088682835 | Replaced by the reading before the upload (PLAN-046) |
 | H-1, declaration order; L-1, boot test on both satellites (PR #233) | v7.7.1.4 | Still deferred to the bundle of v7.7.1.4 |
+
+## 5. v7.7.1.4 (R8): live-extract table and the six answers
+
+_Written 2026-11-27 by the planning session for R8 (PLAN-044, PLAN-049). Read from `origin/main` at `aa77d9e` (PR #247), unless the source says otherwise._
+
+| Value | Live value | Source |
+|---|---|---|
+| `VERSION` | 7.7.1.3 | `git show origin/main:VERSION` |
+| Commit of `origin/main` | `aa77d9e`; tag `v7.7.1.3` on it | `git rev-parse --short origin/main`; `git rev-parse --short 'v7.7.1.3^{commit}'` |
+| Fragments | 9 | `ls firmware/core/*.h \| wc -l` |
+| Rule 61 delay in `maybe_yield_nvs_scan_()` | `pdMS_TO_TICKS(5)`, every 2 iterations (`NVS_SCAN_YIELD_INTERVAL`) | `firmware/core/nvs-persistence.h` |
+| The end of `nvs-persistence.h` | the last line of T3 of v7.7.1.3, `static_assert(dev_persist_result_name_(200)[0] == 'u', "an unknown result has a name");`, and one empty line | `tail -n 2` |
+| The write path of v7.7.1.3 | `DEV_PERSIST_PROVISIONAL_SLOTS` 24, `DEV_PERSIST_MIN_FREE_ENTRIES` 252; `persist_device_segment_()` starts a fresh ring for a meta of another ring size; a failed `nvs_get_stats()` gives `DEV_PERSIST_NVS_LOW` | `firmware/core/nvs-persistence.h` |
+| The boot path | `register_history_handler()` calls `restore_from_nvs()` once, before `base->add_handler(handler)`; the import's finish handler also calls `restore_from_nvs()` | `firmware/core/registration.h`; `firmware/core/web-handler.h` |
+| The old engine's coverage | `build_segment_snapshot_()` and `append_snapshot_to_ram_()` use `devices[0 .. NUM_SENSORS - 1]`, metrics 0 and 1 | `firmware/core/nvs-persistence.h` |
+| History readers | `/history/<id>/{temp,hum}` streams the old engine's segments and the RAM buffer, for category 0 only; `/api/v2/history/<id>/<metric>` streams the RAM buffer only | `handle_history_()`, `handle_api_v2_history_()` |
+| Generated persist constants, satellites | `PERSIST_DEVICE_COUNT` 4: `office`, `first_floor`, `outside`, `wan_ping`; `PERSIST_PRIORITIES` high, high, high, low; `NUM_SENSORS` 3; `NUM_DEVICES` 5 | `firmware/core/data-model.h` |
+| Generated persist constants, .191 | `PERSIST_DEVICE_COUNT` 1 (`wan_ping`), `NUM_ENV_SENSORS` 0, `NUM_DEVICES` 1 | `bash scripts/provision.sh aggregator`, then `dashboard/sensor_history_multi.h` |
+| wan_ping's metrics | `ping_ms`, `success_pct`, both with a history buffer | `metrics_ping` in `firmware/core/data-model.h` |
+| Phase 7 model | `DeviceHistoryMeta` 60 B with a `uint16_t reserved` field (0 in every meta of v7.7.1.3), `DeviceSegment` 228 B, `MAX_DEVICE_SLOTS` 4,096 | `firmware/core/data-model.h` |
+| History partitions | 0x80000 on the C3, WROOM and S3 4 MB tables (128 pages, 16,128 entries); 0x400000 on the S3 16 MB table of .191 (1,024 pages, 129,024 entries) | `partitions/*.csv`; `nvs_stats.total_entries` of .189 and .170 |
+| .189 and .170 | v7.7.1.3; rings full at 24 slots, 38 and 39 writes per device, none skipped or failed; `used_entries` 11,780, `free_entries` 4,348; .170 `min_free_heap` 1,824 B at 139,314 s (the reading of `v2 later`; `wroom24` read it at 139,311 s); .189 21,892 B | PR #247 (comment 7227353696); the operator's `fleet` of 2026-11-27 |
+| .173 | v7.7.1.3 since 2026-11-25, with the rings of R6 | the operator's `fleet` of 2026-11-27 |
+| .191 | v7.7.1.1; no ring of the per-device engine yet | the operator's `fleet` of 2026-11-27 |
+| PSRAM | the S3 profiles have a `psram:` block; the build of .173 has `CONFIG_SPIRAM=y`; `static_assert(DEV_BUDGET_HAS_PSRAM)` compiles for .191 and `static_assert(!DEV_BUDGET_HAS_PSRAM)` for the WROOM | `firmware/boards/*.yaml`; the planning session's compiles, 2026-11-27 |
+| Builds | C3 `firmware/esp32-c3-multi-sensor.yaml`; WROOM `firmware/esp32-wroom-32d-gw.yaml` (`provision.sh wroom`); S3 `firmware/esp32-s3-supermini-4m-gw.yaml` (`config/gateway-sat-s3-4m-173.json.bak`); aggregator `firmware/esp32-s3-devkitc1-n16r8-gw.yaml` (`provision.sh aggregator`) | the planning session's rehearsal |
+| OTA slots | 1,769,472 B on the 4 MB tables; 3,145,728 B on the 16 MB table | `partitions/*.csv` |
+| Images at `aa77d9e` with the code of an earlier revision of this prompt (planning commit `1f08132`; the code of `eef8239` measured C3 RAM 60,644 B (+112 B), image 1,442,576 B; WROOM RAM 72,376 B, image 1,289,328 B (72.9 %); this revision adds 8 B of static RAM per persistent device, and the R7 gate measures its images) | C3 RAM 60,628 B (+96 B), image 1,442,176 B (81.5 %); WROOM RAM 72,360 B, image 1,289,040 B (72.8 %); S3 RAM 66,932 B, image 1,314,464 B (74.3 %); aggregator RAM 111,056 B, image 943,744 B (30.0 %). `main` alone: C3 RAM 60,532 B, flash 1,438,422 B | the planning session's compiles and its run of the block `gate` with ESPHome 2026.4.1, 2026-11-28 |
+| The reboot endpoint | `POST /api/reboot`, Basic auth, `schedule_reboot_()` (Rule 40) | `handle_reboot_()` in `firmware/core/web-handler.h` |
+
+**1. Exact current state.** Above. The write path of v7.7.1.3 writes a ring of 24 slots per device beside the old engine; nothing reads it.
+
+**2. What the step changes.** One fragment gets the budget, the ring plan, the layout mark (B1), the boot restore (R1) and their compile-time test (T4), and seven short edits of the write path (N1 to N7); the handler of `/api/storage-stats` gets the budget and the restore of each device; the boot path gets one call; the version and its regenerated files; nine documents.
+
+**3. Simplest thing that could go wrong.** The restore crashes the board at boot. It reads at most 2 × 25 segments per device into one heap segment, checks every field before it uses it, opens the partition read-only and writes nothing; the test board .173 goes first; the old engine's restore runs before it, unchanged.
+
+**4. Three weeks of continuous operation.** On .189 and .170 nothing grows: the rings stay at 24 slots, so the NVS entries and the key RAM of R6 stay. On .173 the rings grow to 119 and 51 slots once their cursors reach slot 0 (within a day), about 3,100 more NVS entries on a partition with more than 14,000 free (R6's reading of .173: 15,368 free), and the RAM of about 310 more blob keys: about 620 hash-list items, about 3 to 4.5 KB of heap, counted as in item 4 of the section above. NVS takes it from internal RAM on every board (both S3 builds leave `CONFIG_SPIRAM_USE_MALLOC` and `CONFIG_NVS_ALLOCATE_CACHE_IN_SPIRAM` off); .173 had 126,504 B of internal heap free in its reading in the table above (`free_heap` is `esp_get_free_internal_heap_size()`), so PSRAM marks the S3 boards here, not where the key RAM lives. On .191 wan_ping's ring grows to 360 slots in 15 days: about 720 hash-list items, about 3.5 to 5.5 KB of heap. The restore reads the newest 24 segments at each boot, whatever the ring size.
+
+**5. Platform capabilities.**
+
+| Capability | Version | Source, read 2026-11-27 |
+|---|---|---|
+| "the entry size is 32 bytes"; the page bitmap has 2 bits for each of 126 entries ("256 - 2 * 126"); "Blobs are allowed to span over multiple pages by dividing them into smaller chunks", with a "blob index" entry; "each 1 MB of NVS flash partition consumes 22 KB of RAM and each 1000 keys consumes 5.5 KB of RAM"; a power loss loses at most "the new key-value pair if it was being written at the moment of powering off" | ESP-IDF v5.5 | https://docs.espressif.com/projects/esp-idf/en/v5.5/esp32/api-reference/storage/nvs_flash.html (a web-fetch sub-agent; the fetch read about 40 of the 93 K characters of the page) |
+| `free_entries` counts the reserved entries too; `available_entries` subtracts one page of 126 for garbage collection | ESP-IDF 5.5.4 | `nvs.h` and `nvs_pagemanager.cpp` of the installed ESP-IDF, as PR #247 review A Q1 and the record of R6 quote them |
+| A 228-byte blob takes 10 entries: 24 slots of 4 devices and 4 metas use 976 entries | — | R6's readings: `used_entries` 10,804 before and 11,780 with full rings on .189 and .170 |
+| The ESPHome `psram:` block sets `CONFIG_SPIRAM=y` in the ESP-IDF build | ESPHome 2026.4.1 | the generated `sdkconfig` of the S3 build, 2026-11-27 |
+
+**6. Decision changes.** PLAN-049 records the operator's decisions of 2026-11-27 to 2026-12-02 and the planning session's design of this step; it changes the R7 and R8 blocks of the plan of record, process guide §2.2 and §2.4 and `AGENTS.md`.
+
+| Leftover | Source | Disposition |
+|---|---|---|
+| H-1, declaration order (PR #233) | plan of record, R5b and R8 | Implemented: CHECKPOINT B prints the line of each definition and of its first use in the assembled header; the four compiles prove it |
+| L-1, boot test on both satellites (PR #233) | the same | Implemented: the block `restore` on .189 and .170, after .173 |
+| The NVS RAM of each key | plan of record, section 10; PLAN-046 | Decided: 24 slots on boards without PSRAM (PLAN-049, decision 9) |
+| PR #247 inline Copilot C1 | `CURRENT-STATE.md` | Implemented: edit N4 |
+| PR #247 review A F1 and Q1–Q2 | `CURRENT-STATE.md` | Decided: the budget starts from the lows and keeps the floor stop; it counts pages; the guard stays at 126 allocatable entries |
+| PR #247 reviews A/C restore contract | `CURRENT-STATE.md` | Implemented: R1 and the cases of H2; the cleanup of stale keys is routed to R10 (a new row) |
+| The blob size and the EventLog format (PR #246 review A Q5) | PLAN-046 | Kept: the full 228-byte `DeviceSegment`; no device of the manifest has a binary metric, so no EventLog is persisted |
