@@ -339,17 +339,17 @@ restore PASS: 192.168.120.191, boot 1796367552, wan_ping filled 2 segments 14 po
 
 ## Browser-test jobs
 
-The last PRE-PR before Amendment 1's document commit names 4d10a0181d2095013110656cd83efc127baa44b1. All seven browser jobs on that head succeeded in run 47296420852. The table records that already-tested head; the amendment head is checked separately before assessment.
+The last completed PRE-PR before this final Review B commit names 0012627ba0f12e0c5b453d0c79137d2df52e5a0b. All seven browser jobs on that head succeeded in run 47499233161. The table records that already-tested input head; final commit validation is in the PR body and closing comments after commit.
 
 | Job | Head | Result |
 |---|---|---|
-| browser-tests (3sensor) | 4d10a0181d2095013110656cd83efc127baa44b1 | success |
-| browser-tests (1sensor) | 4d10a0181d2095013110656cd83efc127baa44b1 | success |
-| browser-tests (2sensor) | 4d10a0181d2095013110656cd83efc127baa44b1 | success |
-| browser-tests (4sensor) | 4d10a0181d2095013110656cd83efc127baa44b1 | success |
-| browser-tests (mixed) | 4d10a0181d2095013110656cd83efc127baa44b1 | success |
-| browser-tests (aggregator) | 4d10a0181d2095013110656cd83efc127baa44b1 | success |
-| browser-tests (system) | 4d10a0181d2095013110656cd83efc127baa44b1 | success |
+| browser-tests (3sensor) | 0012627ba0f12e0c5b453d0c79137d2df52e5a0b | success |
+| browser-tests (1sensor) | 0012627ba0f12e0c5b453d0c79137d2df52e5a0b | success |
+| browser-tests (2sensor) | 0012627ba0f12e0c5b453d0c79137d2df52e5a0b | success |
+| browser-tests (4sensor) | 0012627ba0f12e0c5b453d0c79137d2df52e5a0b | success |
+| browser-tests (mixed) | 0012627ba0f12e0c5b453d0c79137d2df52e5a0b | success |
+| browser-tests (aggregator) | 0012627ba0f12e0c5b453d0c79137d2df52e5a0b | success |
+| browser-tests (system) | 0012627ba0f12e0c5b453d0c79137d2df52e5a0b | success |
 
 ## Remaining gates
 
@@ -417,8 +417,36 @@ v2 192.168.120.189 since the first v2 PASS (uptime 3572 s): old engine last_pers
 v2 192.168.120.189 PASS (later): boot 1796354016, uptime 104947 s, free_heap 39004 B, min_free_heap 26832 B, since the first v2 PASS at 1796357588: old engine last_persist_epoch 1796356800 -> 1796457600, writes_ok grew for office, first_floor, outside, wan_ping
 ```
 
-The original wroom24 command exited 1 and its prescribed failure comment is 7434229442 on PR #249. Amendment 1 is the operator's authorization to resume; the failed check was not silently waived or repaired. The operator's fleet line is the sole post-rollback source for .170. No readings of the other fleet addresses were requested by this amendment. Current copied method, decision, review, operator and handoff files remain the original supplied texts; only the amended prompt/check file and authorized state records change. Scope remains the 40-path list.
+The original wroom24 command exited 1 and its prescribed failure comment is 7434229442 on PR #249. Amendment 1 is the operator's authorization to resume; the failed check was not silently waived or repaired. The operator's supplied fleet output is the sole post-rollback source for .170 and also includes the .173 and .191 lines reproduced in the Review B section below. Only .189 was read by the agent during this amendment; no further .170 or other fleet-address read was requested. Operator-supplied evidence is distinct from agent device requests. Current copied method, decision, review, operator and handoff files remain the original supplied texts; only the amended prompt/check file and authorized state records change. Scope remains the 40-path list.
 
 The amendment setup, bundle hashes, branch and clean tree checks passed; both amendment files were copied verbatim and pushed before reading the changed task instructions. No amendment command failed and no recovery was needed. This round updates the records, then commits/pushes and runs F, PRE-PR, the PR body update and body 249 before assessment. Review B and body final remain for the next operator-led round.
+
+## Review B — Gemini 4 Neon, High, reviewed head 0012627
+
+Review comment 7435292046 names head 0012627ba0f12e0c5b453d0c79137d2df52e5a0b, model Gemini 4 Neon in Google Antigravity, effort High, context window/tokens not shown, no compaction. All comments, reviews and both threads were refreshed; pagination has no further pages. B independently reconstructed the fixed fragments and ran H2 with optimization and sanitizers; no firmware finding was raised. Its G11/G31 failures are documentation findings, addressed below.
+
+| ID | Severity | Assessment | Disposition |
+|---|---|---|---|
+| B-M1 | Medium | Warranted public evidence gap. The operator did supply the .173 and .191 fleet lines in the amendment dispatch, so the dates are supported; the PR records previously included only the .170 line. | Added the exact three relevant operator lines to this record, session log and PR body; clarified the log's distinction between operator-supplied evidence and agent device requests. Kept the correct 2026-12-05 fleet dates. No board read. |
+| B-L1 | Low | Warranted: temporary pending-observation/review sentences in the release changelog contradicted amendment 1. | Removed stale pending sentences from the v7.7.1.4 entry and recorded completed A/C/B assessments without claiming the WROOM gate passed. |
+| B-L2 | Low | Warranted: §4's note ignored the device floor stop; §5 cited old bf0d2d8 evidence as current; the A/C fix commit was unnamed. | Separated zero prompt/code-edit checkpoint saves from the one device acceptance failure, named bf0d2d8 and 4d10a01, counted this B documentation fix cycle, and refreshed evidence to verified input head 0012627. The final commit hash and its post-commit validation are in the PR body and closing comments, avoiding a self-referential audit hash. |
+| B-C1 | Cosmetic | Warranted final-round housekeeping: CURRENT-STATE.md still called review B pending. | Marked A/C/B assessed, removed the pending-B shipping-row phrase, and made the next action R18a bundle production after the operator's merge. |
+
+Operator-supplied fleet lines in the amendment dispatch dated 2026-12-05, verbatim (not agent reads):
+
+```text
+sat-esp32-4m-170  192.168.120.170 production project  v7.7.1.3 min_free_heap=11428 httpd_wm=12740
+sat-s3-4m-173     192.168.120.173 test       project  v7.7.1.4 min_free_heap=2191624 httpd_wm=12000
+agg-s3-16m-1      192.168.120.191 production project  v7.7.1.4 min_free_heap=8445344 httpd_wm=12404
+```
+
+The full operator output was already available in the task conversation. Only these in-scope lines are repeated; no other fleet address was contacted or changed. .170's post-rollback version/heap comes solely from the operator. .173 and .191's fleet dates are likewise operator evidence; the direct agent readings remain dated 2026-12-03. .189's later reading was taken directly under amendment 1.
+
+Earlier review findings retain their dispositions. Copilot's initial review remains incomplete; Gemini, Codex, A, C and B all posted and were assessed. No reviewer is absent. R10 questions remain routed, not implemented. The WROOM stop/rollback and C3 later PASS remain unchanged, and no board command, firmware edit, bot task, merge or approval was performed for review B.
+
+The latest completed PRE-PR before this final documentation commit is 0012627; all ten required jobs passed on it (browser run 47499233161, compile 47499233233, lint 47499233465, latest body check 47499455229). After committing this round, F and PRE-PR run on its actual hash, the PR body and Review B row name that hash, body runs before assessment, and body final runs only after all final-head checks complete. The PR body and the final PASS comment hold the final head's evidence; this audit commit does not claim to know its own hash in advance.
+
+
+Final-round validation sequence: commit and push these documentation/evidence fixes; run amended F and PRE-PR on that actual commit; update the PR body and Review B summary; run body before posting the assessment; wait for every final-head check to complete; tick the final CI criterion, run body 249 final and post its exact final PASS line. The final commit hash is in those external closing records rather than a self-referential source-file hash. No board commands or firmware changes are part of this round.
 
 

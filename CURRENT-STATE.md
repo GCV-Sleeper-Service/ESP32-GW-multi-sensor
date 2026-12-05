@@ -1,7 +1,7 @@
 # Current Project State
 
-_Last verified: 2026-12-05 — .189's later writer check PASS on v7.7.1.4: upload boot 1796354016, uptime 104,947 s, free_heap 39,004 B, min_free_heap 26,832 B; all four devices reached 29 successful writes with zero skipped/failed writes and the old engine advanced. The earlier wroom24 check on .170 stopped at 880 B at 101,194 s. By amendment 1 the operator rolled .170 back to v7.7.1.3 by OTA and retired it from further firmware updates; the operator's post-rollback fleet line reports min_free_heap 11,428 B and httpd_wm 12,740. No further .170 block was run. The operator's fleet also reports .173 and .191 on v7.7.1.4; .189 was read directly. Reviews A/C are assessed; review B and final validation remain pending._
-_Next action: operator review B and final validation of PR #249; after merge, the planning session produces the v7.7.1.5 bundle for R18a, new board secrets (SEC-003). That planning session removes .170 from future flash targets, decides whether .191 keeps polling it, and writes the decision row; no further firmware update is permitted on .170 (amendment 1)._
+_Last verified: 2026-12-05 — .189's later writer check PASS on v7.7.1.4: upload boot 1796354016, uptime 104,947 s, free_heap 39,004 B, min_free_heap 26,832 B; all four devices reached 29 successful writes with zero skipped/failed writes and the old engine advanced. The earlier wroom24 check on .170 stopped at 880 B at 101,194 s. Under amendment 1 the operator rolled .170 back to v7.7.1.3 by OTA and retired it from further updates; its operator fleet reading reports min_free_heap 11,428 B and httpd_wm 12,740. The operator's same dispatch also supplied .173 and .191 on v7.7.1.4; those exact fleet lines are now in the PR body, session log and record. No further .170 block or other device read was run. Reviews A/C/B are assessed and their documentation findings corrected; see PR #249 for final-head validation._
+_Next action: after the operator's merge of PR #249, the planning session produces the v7.7.1.5 bundle for R18a, new board secrets (SEC-003). That session removes .170 from future flash targets, decides whether .191 keeps polling it, and writes the decision row; no further firmware update is permitted on .170 (amendment 1)._
 
 ---
 
@@ -19,7 +19,7 @@ _Next action: operator review B and final validation of PR #249; after merge, th
 
 | Step | PR | Summary |
 |---|---|---|
-| v7.7.1.4 | #249 | Per-device boot restore, retention budgets and layout marks; four initial builds/uploads and restore checks passed. C3 later writer check PASS. WROOM's 24-hour check stopped at 880 B; operator amendment 1 records its rollback to v7.7.1.3 and retirement from further updates. Review B remains pending |
+| v7.7.1.4 | #249 | Per-device boot restore, retention budgets and layout marks; four initial builds/uploads and restore checks passed. C3 later writer check PASS. WROOM's 24-hour check stopped at 880 B; operator amendment 1 records its rollback to v7.7.1.3 and retirement from further updates. Reviews A/C/B assessed; operator fleet provenance and final documentation reconciled |
 | v7.7.1.3 | #247 | Hourly per-device dual-write into 24-slot rings with a 252-free-entry guard and synchronized RAM status; supplied host and compile-time tests passed; .173 validated first, then .189 and .170; no read path yet |
 | v7.7.1.2 | #246 | Per-device persisted structs, EventLog, FNV-1a hash, 15-character NVS keys and generated persist defaults; compiler-measured layouts verified on C3 and WROOM, both flashed; no runtime use yet |
 
