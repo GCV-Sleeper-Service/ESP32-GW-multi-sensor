@@ -24,7 +24,11 @@ ROUNDS="Inline|Review A|Review C|Review B"
 CHECKS="preflight-and-compile|prompt-lint|pr-body-check|browser-tests (3sensor)|browser-tests (1sensor)|browser-tests (2sensor)|browser-tests (4sensor)|browser-tests (mixed)|browser-tests (aggregator)|browser-tests (system)"   # the exact names of the required jobs; the latest run of each must end in success
 CRITERIA=17   # the criteria of section 7 of the prompt
 CLOSING="Fixes #216"   # the last line of the PR body (section 8)
-EVIDENCE="r24-wroom24.txt|r24-v2-192.168.120.170.txt|r24-v2-192.168.120.189.txt"   # body final: the files in $SAVE that keep the PASS lines of the 24-hour readings of item 5.7
+EVIDENCE="r24-v2-192.168.120.189.txt"   # body final: the file in $SAVE that keeps the PASS line of the 24-hour reading of .189 (item 5.7, amendment 1)
+# Amendment 1 (2026-12-05): the 24-hour reading of .170 stopped; the operator rolled .170 back to v7.7.1.3 and took it out of firmware updates.
+# body final checks these two lines of that stop, as the block wroom24 printed them, in place of the PASS lines of .170.
+WSTOP1="wroom24 192.168.120.170: version v7.7.1.4, uptime 101194 s, free_heap 25092 B, min_free_heap 880 B, boot 1796354822"
+WSTOP2="⛔ CHECKPOINT FAILED - wroom24: min_free_heap of .170 is 880 B, below the floor of 1,024 B (PLAN-046): STOP and report"
 EVLINES="image-c3|image-s3|image-wroom|image-agg|dev-192.168.120.173|dev-192.168.120.189|dev-192.168.120.170|dev-192.168.120.191|c3heap|restore-192.168.120.173|restore-192.168.120.189|restore-192.168.120.170|restore-192.168.120.191|restore-192.168.120.191-reboot|reboot-192.168.120.191|v2-192.168.120.173|v2-192.168.120.189|v2-192.168.120.170|v2-192.168.120.191"   # body final: the PASS lines of Task Groups 4 and 5 that the blocks keep in $SAVE/ev-<name>.txt; each in the session log
 P=prompts/phase7/v7.7.1.4-agent-prompt-gpt-codex.md
 CF=prompts/phase7/v7.7.1.4-checks.sh
@@ -1039,7 +1043,8 @@ b_F() {
   sed -n 3p "$CS" | grep -q '^_Last verified: 20[0-9-]* .*v7\.7\.1\.4' || fail "6.1 $CS line 3: '_Last verified: <date> ...' naming v7.7.1.4"
   grep -q "^| v7\.7\.1\.4 | #$pr |" "$CS" || fail "6.1 $CS: a row '| v7.7.1.4 | #$pr |' in What Just Shipped"
   sed -n 4p "$CS" | grep -q 'R18a' && sed -n 4p "$CS" | grep -q 'v7\.7\.1\.5' || fail "6.1 $CS line 4: the next action names R18a and v7.7.1.5"
-  test "$(grep -E '^\| (esp32-c3-multi|sat-esp32-4m-170|sat-s3-4m-173|agg-s3-16m-1) \|' "$CS" | grep -c 'v7\.7\.1\.4')" = "4" || fail "6.1 $CS: firmware_now of .173, .189, .170 and .191 is v7.7.1.4"
+  test "$(grep -E '^\| (esp32-c3-multi|sat-s3-4m-173|agg-s3-16m-1) \|' "$CS" | grep -c 'v7\.7\.1\.4')" = "3" || fail "6.1 $CS: firmware_now of .173, .189 and .191 is v7.7.1.4"
+  test "$(grep -E '^\| sat-esp32-4m-170 \|' "$CS" | grep -c 'v7\.7\.1\.3')" = "1" || fail "6.1 $CS: firmware_now of .170 is v7.7.1.3, after its rollback (amendment 1)"
   [ "$(grep '^| WROOM heap |' "$CS")" != "$(git show "$PROD:$CS" | grep '^| WROOM heap |')" ] || fail "6.1 $CS: the row 'WROOM heap' must hold the readings of v7.7.1.4"
   grep -qE '^_Observed on 20[0-9-]+ on \.189, before and after the upload of v7\.7\.1\.4 \(PLAN-046\); before the upload it ran v7\.7\.1\.[34]\._$' "$CS" || fail "6.1 $CS: the italic line of 'Phase 7 Device Validation Snapshot', as item 6.1 gives it"
   grep -qF '1. **Produce the v7.7.1.5 bundle, then R18a** — new board secrets (SEC-003), then Batch 3 (R9).' "$CS" && ! grep -qF 'Produce the v7.7.1.4 bundle' "$CS" && ! grep -qF '3. **v7.7.1.5**' "$CS" && grep -q '^2\. \*\*Phase 7 Steps v7\.7\.2\.1' "$CS" || fail "6.1 $CS: item 1 of What's Next, as item 6.1 gives it"
@@ -1049,6 +1054,8 @@ b_F() {
   done
   grep -F '| PLAN-049 (v7.7.1.4 design) |' "$P" | head -n 1 > "$TMP/row.txt"
   test -s "$TMP/row.txt" && test "$(grep -cxFf "$TMP/row.txt" "$CS")" = "1" || fail "6.1 $CS: the new row of Unimplemented Recommendations, as item 6.1 gives it"
+  grep -F '| Operator decision 2026-12-05 (.170) |' "$P" | head -n 1 > "$TMP/row.txt"
+  test -s "$TMP/row.txt" && test "$(grep -cxFf "$TMP/row.txt" "$CS")" = "1" || fail "6.1 $CS: the row of the operator's decision on .170, as item 6.1 gives it (amendment 1)"
   grep '^| 11 | R8 |' "$POR" | grep -q "Done.*#$pr" || fail "6.2 $POR: row 11 says Done with #$pr"
   grep '^| 10 | R7 |' "$POR" | grep -q "Done" || fail "6.2 $POR: row 10 says Done"
   test "$(grep -c '^## \[v7\.7\.1\.4\]' "$CL")" = "1" || fail "6.3 $CL: one heading '## [v7.7.1.4]'"
@@ -1289,7 +1296,7 @@ b_body() { # body <PR#> [final]: the PR body after a round, or before the merge
     git show "$head:$rec" > "$TMP/rec.md" 2> /dev/null || fail "the head $head has no record $rec"
     git show "$head:CURRENT-STATE.md" > "$TMP/cs.md" 2> /dev/null || fail "the head $head has no CURRENT-STATE.md"
     for x in ${EVIDENCE//|/ }; do
-      test -s "$SAVE/$x" || fail "$SAVE/$x is missing: run the 24-hour readings of item 5.7 (wroom24, then v2 <IP> later for .170 and .189) on this upload first"
+      test -s "$SAVE/$x" || fail "$SAVE/$x is missing: run the 24-hour reading of item 5.7 (v2 192.168.120.189 later, amendment 1) on this upload first"
       head -n 1 "$SAVE/$x" >> "$TMP/r24.txt"
     done
     for x in ${EVLINES//|/ }; do   # the PASS lines of Task Groups 4 and 5 that the blocks kept
@@ -1301,9 +1308,10 @@ b_body() { # body <PR#> [final]: the PR body after a round, or before the merge
       echo "dev $x $(cut -d' ' -f3 "$SAVE/dev-$x-v7.7.1.4.txt")" >> "$TMP/r24.txt"
     done
   fi
-  out="$(python3 -I - "$TMP" "$mode" "$ROUNDS" "$CHECKS" "$CRITERIA" "$CLOSING" "$P" <<'PYEOF'
+  out="$(python3 -I - "$TMP" "$mode" "$ROUNDS" "$CHECKS" "$CRITERIA" "$CLOSING" "$P" "$WSTOP1" "$WSTOP2" <<'PYEOF'
 import json, re, sys
 d, mode, rounds, checks = sys.argv[1], sys.argv[2], sys.argv[3].split("|"), sys.argv[4].split("|")
+wstop = [sys.argv[8], sys.argv[9]]   # the two lines of the 24-hour stop of .170 (amendment 1)
 criteria, closing, prompt = int(sys.argv[5]), sys.argv[6], sys.argv[7]
 norm = lambda t: re.sub(r"\s+", " ", t).strip()
 sec7 = open(prompt, encoding="utf-8").read().split("\n## §7 — ", 1)[1].split("\n## §8 — ", 1)[0]
@@ -1340,10 +1348,8 @@ if mode == "final":
             bad.append("the section Acceptance Criteria holds the criterion %d time(s) ticked, not once: %s" % (n, c[:100]))
 if mode == "final":   # the 24-hour readings of 5.7, as the blocks printed and saved them, for the upload of Task Group 5 (R6 re-audit 2, H03)
     r24 = [l.rstrip("\n") for l in open(d + "/r24.txt", encoding="utf-8")]
-    lines, boots = r24[:3], {l.split()[1]: int(l.split()[2]) for l in r24[3:]}
-    forms = [r"wroom24 PASS: (192\.168\.120\.170), boot ([0-9]+), uptime ([0-9]+) s, min_free_heap [0-9]+ B",
-             r"v2 (192\.168\.120\.170) PASS \(later\): boot ([0-9]+), uptime ([0-9]+) s, .*, writes_ok grew for [a-z_]+, [a-z_]+, [a-z_]+.*",
-             r"v2 (192\.168\.120\.189) PASS \(later\): boot ([0-9]+), uptime ([0-9]+) s, .*, writes_ok grew for [a-z_]+, [a-z_]+, [a-z_]+.*"]
+    lines, boots = r24[:1], {l.split()[1]: int(l.split()[2]) for l in r24[1:]}
+    forms = [r"v2 (192\.168\.120\.189) PASS \(later\): boot ([0-9]+), uptime ([0-9]+) s, .*, writes_ok grew for [a-z_]+, [a-z_]+, [a-z_]+.*"]
     docs = {"the PR body": body, "the session log at the head": open(d + "/log.md", encoding="utf-8").read(),
             "the record at the head": open(d + "/rec.md", encoding="utf-8").read()}
     for line, form in zip(lines, forms):
@@ -1355,13 +1361,17 @@ if mode == "final":   # the 24-hour readings of 5.7, as the blocks printed and s
         for name, t in docs.items():
             if line not in [x.strip().strip("`").strip() for x in t.replace("\r\n", "\n").split("\n")]:
                 bad.append("%s holds no line '%s' (item 5.7)" % (name, line[:60]))
-    m = re.fullmatch(forms[0], lines[0]) if lines else None
-    if m:   # the row F1 of CURRENT-STATE.md names the min_free_heap and the uptime of the line wroom24 PASS, and no longer says pending (6.1)
-        heap, up = re.search(r"min_free_heap ([0-9]+) B$", lines[0]).group(1), m.group(3)
+    for line in wstop:   # amendment 1: the two lines of the 24-hour stop of .170, unchanged, in place of its PASS lines
+        for name, t in docs.items():
+            if line not in [x.strip().strip("`").strip() for x in t.replace("\r\n", "\n").split("\n")]:
+                bad.append("%s holds no line '%s' (item 5.7, amendment 1)" % (name, line[:60]))
+    m = re.search(r"uptime ([0-9]+) s, .*min_free_heap ([0-9]+) B", wstop[0])
+    if m:   # the row F1 of CURRENT-STATE.md names the min_free_heap and the uptime of the 24-hour reading of .170, and no longer says pending (6.1)
+        heap, up = m.group(2), m.group(1)
         f1 = [x for x in open(d + "/cs.md", encoding="utf-8").read().split("\n") if x.startswith("| PR #247 review A F1 |")]
         row = f1[0].replace(",", "") if len(f1) == 1 else ""
         if not re.search(r"(?<![0-9])%s B\b" % heap, row) or not re.search(r"(?<![0-9])%s s\b" % up, row) or "pending (item 5.7)" in row:
-            bad.append("CURRENT-STATE.md at the head: the row 'PR #247 review A F1' must name the 24-hour min_free_heap of .170, %s B, and its uptime, %s s, and no longer say pending (6.1)" % (heap, up))
+            bad.append("CURRENT-STATE.md at the head: the row 'PR #247 review A F1' must name the 24-hour min_free_heap of .170, %s B, and its uptime, %s s, and no longer say pending (6.1, amendment 1)" % (heap, up))
     loglines = [x.strip().strip("`").strip() for x in open(d + "/log.md", encoding="utf-8").read().replace("\r\n", "\n").split("\n")]
     for line in [l.rstrip("\n") for l in open(d + "/ev.txt", encoding="utf-8") if l.strip()]:   # the kept PASS lines of Task Groups 4 and 5 (6.5)
         if line not in loglines:
