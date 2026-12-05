@@ -30,7 +30,7 @@ Who starts where: a planning or prompt-producing session starts at `Docs/planner
 
 ## 2. You are here
 
-After PR #247 merges, the last merged step is **R6**, v7.7.1.3: the per-device persist write path and dual-write validation on .173, .189 and .170. The next action is production of the **v7.7.1.4** bundle by the planning session from R6's merged code and readings, then **R7**, its compile gate and backups (PLAN-044). PR #247 records the completed same-boot 24-hour observations and assessed reviews A, C and B; final validation precedes operator merge.
+The last merged step is **R8**, v7.7.1.4: per-device boot restore and retention budgets (PR #249). Amendment 1 records the operator's rollback of .170 to v7.7.1.3 and its exclusion from further firmware updates after the 880 B heap-floor stop. Next is production of the **v7.7.1.5** bundle by the planning session, then **R18a**, new board secrets (SEC-003), then Batch 3 (R9); that planning session removes .170 from later flash targets and decides whether .191 keeps polling it.
 
 ## 3. The ladder
 
@@ -52,9 +52,9 @@ The steps in the order they run. Every step is on the path to v1.0, except R15, 
 | 6b | R5a.2 | Method fixes from the reviews of R5a.1 (LOW, PLAN-043): an internal round at every tier, dispatch by a setup file, the checks `inline` and `body` of the review round | Dispatch, review and merge one documentation PR | R5a.1 | Unchanged | 1 to 2 | planning 2, operator 1 | Done: the pull request that adds PLAN-043 |
 | 7 | R5b | Batch 2, rolling (PLAN-044): the method fixes from the reviews of PR #244, the assumption audit and the bundle of v7.7.1.2; the bundles of v7.7.1.3 and v7.7.1.4 follow after R4 and R6 | Dispatch, review and merge one documentation PR | R5a.2 | Unchanged | 4 to 6 | planning 2, operator 1 | Done: the pull request that adds PLAN-044 |
 | 8 | R4 | v7.7.1.2: per-device structs, keys, hash (LOW) | SP | R5b | 7.7.1.2 (`v7.7.1.2`) | 2 to 3 | planning 3, operator 1 | Done 2026-11-24, PR #246 (`a33a5cc`) |
-| 9 | R6 | v7.7.1.3: persist write path (MEDIUM), dual-write into a one-day ring; the test board .173 first; the new MAC of the sensor "outside" (PLAN-046) | SP; before dispatch, erase .173 and flash it over USB | R4; its bundle, produced after R4 merges, and one auditor session | 7.7.1.3 (`v7.7.1.3`) | 3 to 5 |  | Done: PR #247 |
-| 10 | R7 | Compile gate for v7.7.1.4; backups | Backups copied off the build host; USB cable ready | R6 | 7.7.1.3 | 1 to 2 |  | Waiting |
-| 11 | R8 | v7.7.1.4: restore engine and retention budgets (HIGH); .173 first, then the production boards | SP; stand by for USB recovery | R7; its bundle, produced after R6 merges, and two auditor sessions | 7.7.1.4 (`v7.7.1.4`) | 3 to 5 |  | Waiting |
+| 9 | R6 | v7.7.1.3: persist write path (MEDIUM), dual-write into a one-day ring; the test board .173 first; the new MAC of the sensor "outside" (PLAN-046) | SP; before dispatch, erase .173 and flash it over USB | R4; its bundle, produced after R4 merges, and one auditor session | 7.7.1.3 (`v7.7.1.3`) | 3 to 5 | planning 3, operator 3 | Done 2026-11-27, PR #247 (`aa77d9e`) |
+| 10 | R7 | Compile gate for v7.7.1.4; backups | Backups copied off the build host; USB cable ready | R6 | 7.7.1.3 | 1 to 2 |  | Done 2026-12-03 Pacific (gate comment on #216: 2026-12-04 01:40 UTC, comment 7398103438; correction 7398357665) |
+| 11 | R8 | v7.7.1.4: restore engine and retention budgets (HIGH); .173 first, then the production boards | SP; stand by for USB recovery | R7; its bundle, produced after R6 merges, and two auditor sessions | 7.7.1.4 (`v7.7.1.4`) | 3 to 5 |  | Done in PR #249; .170 rolled back to v7.7.1.3 and excluded from further firmware updates (amendment 1) |
 | 12 | R18a | v7.7.1.5: new board secrets, per-board API key and OTA password (LOW) | New values; flash every project board in one sitting; paste the check output | R8 | 7.7.1.5 (`v7.7.1.5`) | 1 to 2 |  | Waiting |
 | 13 | R9 | Batch 3 prompts produced and audited | The auditor sessions; dispatch, review and merge one documentation PR | R18a | 7.7.1.5 | 2 to 3 |  | Waiting |
 | 14 | R10 | v7.7.2.1: engine switchover (MEDIUM) | SP | R9 | 7.7.2.1 (`v7.7.2.1`) | 3 to 5 |  | Waiting |
@@ -195,31 +195,31 @@ One block for each step from R3c on. A prompt may narrow a scope. Only a decisio
 
 ### R7: compile gate and backups before v7.7.1.4
 
-- Why: v7.7.1.4 is prescriptive, and its restore code runs on boot. The tier rule has its embedded code compiled before dispatch. The coding agent gets this instruction; the task-group numbers are checked against the new prompt on the day:
+- Why: v7.7.1.4 is prescriptive, and its restore code runs on boot. The tier rule has its embedded code compiled before dispatch. The coding agent gets this instruction; the check file of the bundle holds the gate as its block `gate` (PLAN-049):
 
 ```text
-On a branch scratch/v7.7.1.4-compile-gate from origin/main (VERSION 7.7.1.3):
-1. Apply ONLY the C++ code blocks of Task Groups 1-3 of
-   prompts/phase7/v7.7.1.4-agent-prompt-gpt-codex.md to firmware/core/nvs-persistence.h,
-   at the insertion points the prompt names. Do not fix anything.
-2. bash scripts/assemble-sensor-history.sh --write && bash scripts/assemble-sensor-history.sh --check
-3. bash scripts/provision.sh satellite && esphome clean firmware/esp32-c3-multi-sensor.yaml \
-   && timeout 900 esphome compile firmware/esp32-c3-multi-sensor.yaml
-4. Report PASS or FAIL, the first 40 lines of any compiler error, and the .bin size.
-Do not open a PR. Push nothing except the scratch branch, and delete it afterwards.
+In the checkout /root/config/ESP32-GW-multi-sensor on main (VERSION 7.7.1.3), with the bundle of v7.7.1.4 unpacked in
+/root/v7714 by step 0 of its setup file only (no branch, no PR, no other step of the setup file):
+1. bash /root/v7714/v7.7.1.4-checks.sh gate
+   It applies the code of prompts/phase7/v7.7.1.4-agent-prompt-gpt-codex.md (B1, R1, T4 and the ten edits, taken from
+   the prompt by a tool) to a copy of origin/main, runs the host test H2, and compiles the C3, the WROOM, the S3 (.173)
+   and the aggregator (.191) builds in that copy. It changes nothing in the checkout and pushes nothing.
+2. Report its whole output: the line gate PASS with the four image sizes, or the failure with the first 40 lines of a
+   compiler error. Do not fix anything. Do not open a PR. Push nothing.
 ```
 
 - If the gate fails, the prompt is wrong: it is fixed in a documentation PR, and the gate runs again. If the fix changes more than the failing lines, the two auditors check the changed part again.
-- The operator backs up the history of every project board and copies the backups off the build host. A USB cable and the serial port for .189, .170 and .191 are ready.
+- The operator backs up the history of every project board and copies the backups off the build host. A USB cable and the serial port for .173, .189, .170 and .191 are ready.
 - Done when: the gate passed and is recorded on #216, and the backups are off the build host.
 
 ### R8: v7.7.1.4, restore engine and retention budgets (HIGH)
 
 - Flash over OTA. The partition tables do not change in this step (PLAN-015).
 - Bundle: produced after R6 merges, from the code on `main`; one internal round, a further one when a round or an external audit finds a new HIGH or MEDIUM (at most three per planning session, PLAN-048), and two auditors; its compile gate is R7; it reaches `main` in this step's PR, and its reconciliation file records the batch metrics of Batch 2 (audit template §9, PLAN-044).
-- Extra checks: boot restore works on .173 first; only after .173 has booted and served its history, on .189, .170 and .191; a retention-budget line is logged for each device; the declaration-order check is in the PR body; the `.bin` size is recorded.
-- Recovery: if a board boot-loops, flash the v7.7.1.3 build over USB with `timeout 300 esphome upload <yaml> --device=<serial port>`, post the boot log to the PR, and stop the step. If a board comes back with empty history, import its history again from the R7 backup with `scripts/history_backup.py import`; the login comes from the operator's environment.
-- Done when: tag `v7.7.1.4` exists, #216 is closed, the three production boards report 7.7.1.4, and each dashboard shows its history.
+- Scope (PLAN-049): the retention budget at boot, the ring size of each device from it (24 slots on a board without PSRAM, up to 360 with PSRAM) and the order of a ring when its size changes; a layout mark in each meta and in each segment's header (a fresh ring takes only segments of its mark); the boot restore after the old engine's, which compares the devices that the old engine keeps and fills the others (wan_ping), read-only; the budget and the restore of each device in `/api/storage-stats`; a failed `nvs_get_stats()` in the write path is an error (PR #247, Copilot C1); the at-mention rule in `AGENTS.md`.
+- Extra checks: boot restore works on .173 first; only after .173 has booted and served its history, on .189, .170 and .191; the budget of each device is in `/api/storage-stats`, which the block `restore` checks on .173, .189 and .191 (on .170 it checks the total budget, the device list and the histories, never the restore report: PLAN-049, decision 11) (the boot log line of the budget is gone before a client can read the log); .191 restarts once by `/api/reboot` after its first persist cycle, so that its restore is seen; the declaration-order check is in the PR body; the `.bin` size of the four builds is recorded; `c3heap` on .189 and the floor of .170 at every reading, with the 24-hour reading (PLAN-046, PLAN-049).
+- Recovery: if a board boot-loops, flash the build of the version that it ran before (v7.7.1.3; v7.7.1.1 for .191) over USB, with `esptool` and the factory image of that version, as the operator page `Docs/operator/R8-restore-budget.md` gives it, post the boot log to the PR, and stop the step. The factory image ends before the history partition, which keeps its data; it writes 0xFF over the system NVS, `otadata` and `phy_init` (0x9000 to 0x10000 on the C3), so the board starts the app in `ota_0` with the system settings of a new board. If a board comes back with empty history, import its history again from the R7 backup with `scripts/history_backup.py import`; the login comes from the operator's environment. A board that went back to the version before after v7.7.1.4 ran on it gets v7.7.1.4 again only from a new bundle, which first handles the rings that the older firmware wrote (issue #248, item A1; PLAN-049 (20)).
+- Done when: tag `v7.7.1.4` exists, #216 is closed, the three production boards report 7.7.1.4, each dashboard shows its history, and wan_ping's history survives a restart.
 - State after: Batch 2 is complete. The old engine is still the one the dashboard reads, until R10.
 
 ### R18a: v7.7.1.5, new board secrets (LOW)
@@ -231,9 +231,11 @@ Do not open a PR. Push nothing except the scratch branch, and delete it afterwar
 
 - One documentation PR with every bundle of the batch, as R5b was planned before PLAN-044, with the producer contract and batch prompt v3.0. Batch 3: v7.7.2.1 (MEDIUM), v7.7.2.2 (HIGH), v7.7.2.3 (MEDIUM). Batch 4: v7.7.3.1 and v7.7.3.2 (MEDIUM), v7.7.3.3 (HIGH). One auditor for a MEDIUM step; two auditors from different model families for a HIGH step. The compile gate of a HIGH step waits until the step before it is on `main`; a prompt of another tier that carries code compiles it in its pre-dispatch gate (PLAN-042). The bundles and their audits go into one documentation PR, with the batch metrics.
 - From R9 to v1.0 the method does not change (PLAN-012, PLAN-017).
+- R9 reads issue #248, the defects that the audits of R8's bundle routed: R10's bundle fixes its items A and B, or moves one with a reason (PLAN-049 (20)).
 
 ### R10: v7.7.2.1, engine switchover and storage-stats v2 (MEDIUM)
 
+- Input: issue #248, the defects and limits that the audits of R8's bundle routed (PLAN-049 (20)). Its items A and B are fixed in R10's bundle, before the new engine is primary, or moved with a reason; item C is fixed in R10 or R11.
 - Done when: tag `v7.7.2.1`, #217 closed, the new engine is primary on .189, .170 and .191, and `/api/storage-stats` reports per device.
 - With R4 and R6, this step gives the data that compares the intent style with the prescriptive steps of May 2026.
 
@@ -357,8 +359,6 @@ Only findings that a ladder step owns, and that no issue and no row of `CURRENT-
 
 | Finding | Owner |
 |---|---|
-| The leftovers of the May 2026 Batch 2 prompts (the list in section 5, R5b) | R5b for v7.7.1.2; the bundle of v7.7.1.4 for H-1 and L-1 of PR #233 (PLAN-044) |
-| The RAM that NVS keeps for each key limits retention on boards without PSRAM, besides flash: ESP-IDF v5.5's page gives about 5.5 KB for 1,000 keys, and its source keeps one hash-list node of 4 bytes per item, in blocks of 29 nodes (128 B) per page, two items for a blob key; the per-device ring multiplies the keys by the devices | The bundle of v7.7.1.4 (PLAN-046) |
 | .180 and .184 may also run a partition table without a history partition, as .173 did (read their `/api/storage-stats`) | Before U1 |
 
 ## 11. Risks
@@ -377,7 +377,7 @@ Ordered by expected effect on the schedule.
 | 8 | The TLS client path of Phase 8 does not exist in this build | The 8.0 spike cannot post to Telegram from the S3 within 40 KB peak heap | 8.0 is a research step with a go or no-go; the fallback is the aggregator posting to the tier-2 ingest |
 | 9 | Tier-2 grows into a product | A `tier2/` PR adds a component that the reference document does not list | A not-in-scope list from the first tier-2 PR; a hard stop at the Phase 9 closure |
 | 10 | Planning produces documents and no merged steps | A session between two steps writes a methodology document; R5 or R5r grows beyond its list | PLAN-012; R5b has a session budget and a stop at two audit sessions for each producer session |
-| 11 | The WROOM .170 runs out of heap | `min_free_heap` below 1,024 B at a reading of R6 or a later step | The floor stops the step (PLAN-046); memory changes measured later (BLE connection slots, the socket cap of #224, the RAM window of PLAN-011); .170 leaves the fleet if it cannot keep the floor |
+| 11 | The WROOM .170 runs out of heap | `min_free_heap` below 1,024 B at a reading of R6 or a later step | The floor stops the step (PLAN-046); boards without PSRAM keep the ring of 24 slots until the old engine's keys go (PLAN-049); memory changes measured later (BLE connection slots, the socket cap of #224, the RAM window of PLAN-011); .170 leaves the fleet if it cannot keep the floor |
 
 ## 12. What still holds of the feature roadmap
 

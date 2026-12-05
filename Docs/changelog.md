@@ -2,6 +2,27 @@
 
 All notable changes to the ESP32-C3 Multi-Sensor BLE Gateway.
 
+## [v7.7.1.4] - 2026-12-03 - Phase 7: Per-Device Boot Restore and Retention Budget
+
+### Amendment 1 — operator decision 2026-12-05
+- The WROOM .170 24-hour gate stopped: min_free_heap 880 B at 101,194 s, below the 1,024 B floor. The operator rolled it back to v7.7.1.3 by OTA and retired it from further firmware updates. Its post-rollback fleet line reports min_free_heap 11,428 B and httpd_wm 12,740; those are the operator's readings, not a rerun of the failed gate.
+- The amended, checksum-verified prompt and check file replace .170's missing PASS lines with the unchanged stop evidence and operator decision. No .170 block was rerun. C3 .189's later check passed on the upload boot at 104,947 s: minimum heap 26,832 B, 29 successful writes per device, zero skips/failures, and old-engine progress. No firmware changed in the amendment.
+- R18a's planning session must remove .170 from later flash targets, decide whether .191 keeps polling it, and write the decision row.
+
+### Added
+- `calculate_retention_budget_()` counts NVS pages, the old engine's full ring, metas and reserved room; rings stay at 24 slots without PSRAM and can reach 360 with PSRAM.
+- `dev_ring_plan_()` preserves write order while resizing; changed ring metadata is saved before its first segment. `dev_layout_mark_()` marks the history metric layout in metadata and segment headers. The last persisted epoch never decreases.
+- `restore_all_devices_v2()` runs read-only after the old restore: environmental devices are `compared` point by point without changing their RAM; other devices are `filled`. The comparison establishes membership of compared ring points in RAM, with the limits tracked in issue #248.
+- `persist_v2` adds `psram` and `budget_total`; requests with `restore` also expose `budget_slots`, `restore`, `restore_meta_slots`, `restore_segments`, `restore_rejected`, `restore_points`, `restore_newest`, `old_points`, `old_newest`, `restore_common` and `restore_matched` from RAM. The restore report is never requested from .170.
+- Supplied compile-time test T4 and host test H2; four clean builds and initial device checks passed, including wan_ping restoration after .191's prescribed reboot.
+
+### Changed
+- A failed `nvs_get_stats()` is an error; actual low free space remains `nvs_low` (PR #247, Copilot C1). The guard stays at 252 free entries.
+- Version sources and pipeline artifacts updated to 7.7.1.4. The old engine remains primary; no keys are erased by the new engine.
+- Copied the nine supplied PLAN-049 method, decision, operator, review, audit and handoff texts. Inline review on 9a8e436 completed: Copilot's one Low finding corrected the plan-of-record's pre-merge/post-merge wording; its review was explicitly incomplete. Gemini and Codex reported no findings. No firmware changed in that round.
+- Reviews A/C on bf0d2d8: corrected two Low documentation findings and one Cosmetic record mismatch. The plan now uses item 6.2's post-merge state without temporary round history, and recommendation descriptions retain their original measurements. The later Gemini buffer warning is not warranted: the existing 160-byte buffer holds both report parts (maximum 120/141 characters). Five reviewer questions are answered or routed in the record, with the retained-history reader and filled-buffer precondition assigned to R10 production. No firmware or device state changed in that round; amendment 1 above records the subsequent device-observation outcome.
+- Review B reconciled the public operator-fleet evidence for .173 and .191, removed stale pending-observation prose, and aligned audit references and checkpoint accounting with the completed rounds. All four findings were documentation/evidence corrections; fixed firmware and tests remain unchanged. The exact operator fleet lines are retained in the PR body, session log and record.
+
 ## [v7.7.1.3] - 2026-11-25 - Phase 7: Per-Device Persist Write Path
 
 ### Added

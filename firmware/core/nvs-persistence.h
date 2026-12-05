@@ -648,11 +648,11 @@ static void persist_hourly_segment(uint32_t saved_at_epoch = 0) {
 // ═══════════════════════════════════════════════════════════════════
 // Phase 7 — per-device persist write path (v7.7.1.3, PLAN-046)
 //   Each hourly persist also writes one DeviceSegment per persistent
-//   device (dual-write). Nothing reads these blobs until v7.7.1.4.
+//   device (dual-write). The boot restore of v7.7.1.4 reads them.
 // ═══════════════════════════════════════════════════════════════════
 
-// The ring of each device in this step: one day of hourly segments. v7.7.1.4
-// replaces it by the retention budget (PLAN-046: the 360 slots of May 2026 do not fit).
+// The ring of a board without PSRAM, and of a ring without a budget: one day of hourly
+// segments (PLAN-046). v7.7.1.4 sizes the rings by the retention budget (PLAN-049).
 static constexpr uint16_t DEV_PERSIST_PROVISIONAL_SLOTS = 24;
 // A v2 write needs this many free NVS entries in the history partition, so that the
 // old engine keeps room for its hourly overwrite: two pages of 126 entries.
@@ -798,6 +798,284 @@ static bool save_device_meta_(nvs_handle_t handle, const char *device_id, const 
   return true;
 }
 
+// ═══════════════════════════════════════════════════════════════════
+// Phase 7 — retention budget and ring size (v7.7.1.4, PLAN-049)
+//   At boot the budget gives each persistent device its ring size from the
+//   history partition, the room of the old engine and the priority tiers.
+//   A board without PSRAM keeps the ring of 24 slots. NVS keeps the index of every
+//   key in internal RAM on every board (both S3 builds leave CONFIG_SPIRAM_USE_MALLOC
+//   and CONFIG_NVS_ALLOCATE_CACHE_IN_SPIRAM off); PSRAM only marks the S3 boards.
+// ═══════════════════════════════════════════════════════════════════
+
+#if defined(CONFIG_SPIRAM)
+static constexpr bool DEV_BUDGET_HAS_PSRAM = true;
+#else
+static constexpr bool DEV_BUDGET_HAS_PSRAM = false;
+#endif
+// The ring of a board without PSRAM: R6's ring, whose key RAM .170 kept above its floor (PLAN-049).
+static constexpr uint16_t DEV_BUDGET_NO_PSRAM_SLOTS = DEV_PERSIST_PROVISIONAL_SLOTS;
+// The largest ring of a board with PSRAM: 15 days of hourly segments (PLAN-049).
+static constexpr uint16_t DEV_BUDGET_PSRAM_MAX_SLOTS = 360;
+// One NVS page holds 126 entries of 32 bytes (ESP-IDF 5.5: 32-byte entries; the page bitmap of 2 bits for each of 126 entries).
+static constexpr uint32_t DEV_NVS_PAGE_ENTRIES = 126;
+static constexpr uint32_t DEV_NVS_ENTRY_BYTES = 32;
+// Pages that the budget leaves free: the page that NVS keeps for its garbage collection and the page of the guard of 252 free entries.
+static constexpr uint32_t DEV_BUDGET_RESERVED_PAGES = 2;
+// Shares of the priority tiers in percent: high, normal, low (architecture doc §7.2).
+static constexpr uint32_t DEV_TIER_SHARE[3] = {70, 20, 10};
+
+// The entries of one blob: its index entry, the header of its one data chunk, and the data.
+static constexpr uint32_t dev_nvs_blob_entries_(uint32_t bytes) {
+  return 2 + (bytes + DEV_NVS_ENTRY_BYTES - 1) / DEV_NVS_ENTRY_BYTES;
+}
+
+// The pages that n blobs of `entries` entries each need, counted in whole blobs per page. ESP-IDF 5.5 starts a blob of up
+// to 400 bytes on a new page when it does not fit in the rest of a page, so such a blob is never split; T4 checks that every
+// blob of the budget fits one page. 0 for blobs of 0 entries or of more than one page.
+static constexpr uint32_t dev_nvs_pages_for_(uint32_t n, uint32_t entries) {
+  return entries == 0 || entries > DEV_NVS_PAGE_ENTRIES ? 0
+       : (n + DEV_NVS_PAGE_ENTRIES / entries - 1) / (DEV_NVS_PAGE_ENTRIES / entries);
+}
+
+// The segment slots that a history partition of total_entries gives all persistent devices together: its pages less the
+// reserved pages, the pages of the old engine's full ring (old_slots blobs of old_blob_bytes, and one page for its meta and
+// the namespace), and the pages of the device metas; 0 when nothing is left.
+static constexpr uint32_t dev_budget_total_slots_(uint32_t total_entries, uint32_t old_slots, uint32_t old_blob_bytes,
+                                                  uint32_t device_count) {
+  const uint32_t pages = total_entries / DEV_NVS_PAGE_ENTRIES;
+  const uint32_t used = DEV_BUDGET_RESERVED_PAGES + dev_nvs_pages_for_(old_slots, dev_nvs_blob_entries_(old_blob_bytes)) + 1 +
+                        dev_nvs_pages_for_(device_count, dev_nvs_blob_entries_(sizeof(DeviceHistoryMeta)));
+  return pages > used ? (pages - used) * (DEV_NVS_PAGE_ENTRIES / dev_nvs_blob_entries_(sizeof(DeviceSegment))) : 0;
+}
+
+// A priority outside the three tiers counts as low.
+static constexpr int dev_tier_of_(uint8_t priority) {
+  return priority <= PERSIST_PRIORITY_LOW ? (int) priority : (int) PERSIST_PRIORITY_LOW;
+}
+
+// The ring size of persistent device `index` of `count`: its tier's share of total_slots, divided among the devices of that tier;
+// the shares of the tiers without a device go to the others in proportion. Capped at DEV_BUDGET_NO_PSRAM_SLOTS without PSRAM,
+// at DEV_BUDGET_PSRAM_MAX_SLOTS with it, and at MAX_DEVICE_SLOTS; at least 1. 0 for an index outside 0 .. count - 1.
+static constexpr uint16_t dev_budget_slots_(uint32_t total_slots, const PersistPriority *priorities, int count, int index,
+                                            bool has_psram) {
+  if (priorities == nullptr || index < 0 || index >= count) return 0;
+  uint32_t in_tier[3] = {0, 0, 0};
+  for (int i = 0; i < count; i++) in_tier[dev_tier_of_(priorities[i])]++;
+  uint32_t share_sum = 0;
+  for (int t = 0; t < 3; t++) {
+    if (in_tier[t] > 0) share_sum += DEV_TIER_SHARE[t];
+  }
+  const int tier = dev_tier_of_(priorities[index]);
+  uint32_t slots = total_slots * DEV_TIER_SHARE[tier] / share_sum / in_tier[tier];
+  const uint32_t cap = has_psram ? DEV_BUDGET_PSRAM_MAX_SLOTS : DEV_BUDGET_NO_PSRAM_SLOTS;
+  if (slots > cap) slots = cap;
+  if (slots > (uint32_t) MAX_DEVICE_SLOTS) slots = MAX_DEVICE_SLOTS;
+  return (uint16_t) (slots < 1 ? 1 : slots);
+}
+
+// The ring of a meta under a new size `target` (0: no budget, the ring stays). The newest segment stays the one behind
+// next_slot, so that the restore reads the newest segments in order. A ring that never wrapped (valid_segments < max_slots
+// and next_slot == valid_segments) grows at once, and shrinks at once while its segments fit (when they fill the new ring,
+// its cursor wraps to slot 0); a full ring whose cursor is
+// at slot 0 grows with its new slots after the newest; a full ring with its cursor elsewhere grows when the cursor comes
+// back to slot 0; any other shrink starts a fresh ring of the new size.
+struct DevRingPlan {
+  uint16_t max_slots;
+  uint16_t next_slot;
+  uint16_t valid_segments;
+  bool fresh;
+};
+
+static constexpr DevRingPlan dev_ring_plan_(uint16_t max_slots, uint16_t next_slot, uint16_t valid, uint16_t target) {
+  if (target > MAX_DEVICE_SLOTS) target = MAX_DEVICE_SLOTS;
+  if (target == 0 || target == max_slots) return {max_slots, next_slot, valid, false};
+  const bool never_wrapped = valid < max_slots && next_slot == valid;
+  if (target > max_slots) {
+    if (never_wrapped) return {target, next_slot, valid, false};
+    if (valid == max_slots && next_slot == 0) return {target, max_slots, valid, false};
+    return {max_slots, next_slot, valid, false};
+  }
+  if (never_wrapped && valid <= target) return {target, (uint16_t) (next_slot % target), valid, false};
+  return {target, 0, 0, true};
+}
+
+// Ring sizes of this boot: 0 until calculate_retention_budget_() ran, and 0 when it could not read the partition, so that each
+// ring keeps its size. Written once by restore_all_devices_v2() in register_history_handler(), before the HTTP handler exists;
+// read only after that, by the persist path and through dev_budget_get_() by the handler.
+static uint16_t g_dev_budget_slots[PERSIST_DEVICE_ARRAY_LEN] = {};
+static uint32_t g_dev_budget_total = 0;
+
+static uint16_t dev_budget_get_(int persist_index) {
+  return persist_index >= 0 && persist_index < PERSIST_DEVICE_COUNT ? g_dev_budget_slots[persist_index] : 0;
+}
+
+static uint32_t dev_budget_total_get_() {
+  return g_dev_budget_total;
+}
+
+static constexpr const char *dev_tier_name_(uint8_t priority) {
+  return priority == PERSIST_PRIORITY_HIGH ? "high" : priority == PERSIST_PRIORITY_NORMAL ? "normal" : "low";
+}
+
+// The budget of this boot, from the size of the history partition; one line in the log for each device (plan of record, R8).
+static void calculate_retention_budget_() {
+  nvs_stats_t stats{};
+  esp_err_t err = nvs_get_stats(HISTORY_PARTITION_LABEL, &stats);
+  if (err != ESP_OK || stats.total_entries == 0) {
+    ESP_LOGE(TAG, "V2 budget: nvs_get_stats(%s) failed: %s; every ring keeps its size", HISTORY_PARTITION_LABEL,
+             esp_err_to_name(err));
+    return;
+  }
+  g_dev_budget_total = dev_budget_total_slots_((uint32_t) stats.total_entries, PERSIST_SLOTS, sizeof(SegmentSnapshot),
+                                               PERSIST_DEVICE_COUNT);
+  for (int i = 0; i < PERSIST_DEVICE_COUNT; i++) {
+    g_dev_budget_slots[i] = dev_budget_slots_(g_dev_budget_total, PERSIST_PRIORITIES, PERSIST_DEVICE_COUNT, i,
+                                              DEV_BUDGET_HAS_PSRAM);
+    ESP_LOGI(TAG, "V2 budget %s: tier %s, %u slots (%u for all devices, psram %s)", PERSIST_DEVICE_IDS[i],
+             dev_tier_name_(PERSIST_PRIORITIES[i]), (unsigned) g_dev_budget_slots[i], (unsigned) g_dev_budget_total,
+             DEV_BUDGET_HAS_PSRAM ? "yes" : "no");
+  }
+}
+
+// The layout mark of a device: FNV-1a over the keys of its metrics with a history buffer, in order, each key followed by a
+// 0 byte, folded to 16 bits; never 0. It rides in the meta's field `reserved`, where 0 marks a meta of v7.7.1.3, written with
+// the layout of this firmware (PLAN-049). 0 for an index outside devices[].
+static uint16_t dev_layout_mark_(int device_index) {
+  if (device_index < 0 || device_index >= NUM_DEVICES) return 0;
+  const SensorEntity &device = devices[device_index];
+  uint32_t hash = 0x811c9dc5u;
+  for (int m = 0; m < device.metric_count; m++) {
+    if (device.metric_states[m].history == nullptr) continue;
+    const char *key = device.metric_defs[m].key;
+    for (; key != nullptr && *key != '\0'; key++) {
+      hash ^= (uint8_t) *key;
+      hash *= 16777619u;
+    }
+    hash *= 16777619u;
+  }
+  const uint16_t mark = (uint16_t) ((hash >> 16) ^ (hash & 0xFFFFu));
+  return mark == 0 ? 1 : mark;
+}
+
+// A ring that this writer can leave behind: full (valid_segments == max_slots, any cursor), or partial with its cursor at
+// valid_segments (it starts at slot 0 and has not wrapped). Every ring that dev_ring_plan_() returns is one of them.
+static constexpr bool dev_ring_consistent_(uint16_t max_slots, uint16_t next_slot, uint16_t valid) {
+  return max_slots >= 1 && max_slots <= MAX_DEVICE_SLOTS && next_slot < max_slots && valid <= max_slots &&
+         (valid == max_slots || next_slot == valid);
+}
+
+// A meta whose ring v7.7.1.4 started fresh carries this bit in reserved_tail[0]: every segment of its ring carries the
+// meta's layout mark in its header's field `reserved`, so the restore refuses a segment of mark 0, which v7.7.1.3 wrote.
+// A ring that v7.7.1.3 started keeps the bit 0 and the segments of mark 0 that its old writer left (PLAN-049).
+static constexpr uint8_t DEV_META_MARKED_RING = 0x01;
+
+// What the boot restore saw of the ring of a device, for its write path: the newest point of the segments that it took
+// (0: none), and whether it took the segment at the meta's cursor whose newest point is newer than the meta's
+// last_persist_epoch: a write whose meta write did not happen (in a ring of v7.7.1.3 after a clock that went back, another
+// slot may be newer still; in a full ring of v7.7.1.3 after a clock that ran ahead, it may be the ring's oldest write, which
+// is then kept, and the next write replaces the slot after it, whatever its epoch). Written by restore_all_devices_v2() at
+// boot and, when a meta write after its segment fails, by the persist path, which clears it after its next committed meta
+// and when the device has no meta (a partition erased without a restart); read only by the persist path, which runs on one
+// task after the boot restore.
+struct DevRingSeen {
+  uint32_t newest_epoch = 0;
+  uint16_t cursor_slot = 0;
+  bool cursor_newest = false;
+};
+static DevRingSeen g_dev_ring_seen[PERSIST_DEVICE_ARRAY_LEN] = {};
+
+static void dev_ring_seen_put_(int persist_index, uint16_t cursor_slot, uint32_t newest_epoch, bool cursor_newest) {
+  if (persist_index < 0 || persist_index >= PERSIST_DEVICE_COUNT) return;
+  g_dev_ring_seen[persist_index].newest_epoch = newest_epoch;
+  g_dev_ring_seen[persist_index].cursor_slot = cursor_slot;
+  g_dev_ring_seen[persist_index].cursor_newest = cursor_newest;
+}
+
+// A device whose boot restore could not read its ring holds its writes until the next restart: a failed meta read, a first
+// read that failed for another reason than a missing key or a blob of another size, of the cursor slot or of any slot of a
+// ring of v7.7.1.3, or a failed allocation or open. The write path then knows neither a segment whose meta write did not
+// happen nor the ring's newest point, so a write could replace that segment or go behind that point (third re-audit, H5). Written only by restore_all_devices_v2() at boot; read
+// only by the persist path, which runs on one task after it.
+static bool g_dev_ring_held[PERSIST_DEVICE_ARRAY_LEN] = {};
+
+static void dev_ring_hold_put_(int persist_index, bool held) {
+  if (persist_index < 0 || persist_index >= PERSIST_DEVICE_COUNT) return;
+  g_dev_ring_held[persist_index] = held;
+}
+
+static bool dev_ring_held_(int persist_index) {
+  return persist_index >= 0 && persist_index < PERSIST_DEVICE_COUNT && g_dev_ring_held[persist_index];
+}
+
+// The newest point of a segment, at any position of its rows: a clock that went back leaves a row out of order, so its
+// last point, and the header's last_epoch, need not be its newest. The last persisted epoch of a device is the newest
+// point of its newest write (PLAN-049, decision 12). 0 for a segment without a point.
+static uint32_t dev_segment_newest_(const DeviceSegment &seg) {
+  uint32_t newest = 0;
+  for (int k = 0; k < MAX_PERSIST_METRICS; k++) {
+    const int n = seg.counts[k] < PERSIST_POINTS_PER_SEGMENT ? seg.counts[k] : PERSIST_POINTS_PER_SEGMENT;
+    for (int p = 0; p < n; p++) {
+      if (seg.data[k][p].epoch > newest) newest = seg.data[k][p].epoch;
+    }
+  }
+  return newest;
+}
+
+// The meta that the next write of a device uses. `loaded` is true for a meta of this device that load_device_meta_() read.
+// The ring of such a meta with this device's metric count, points and layout, and a consistent ring, first takes in a
+// segment at its cursor that is newer than the meta and that the restore used (dev_ring_seen_put_()): the cursor moves past
+// it and the count grows by one, as the meta write that did not happen would have left them, so that the next write neither
+// overwrites that segment nor leaves it behind a moved cursor. Its last_persist_epoch rises to the newest point that the
+// restore saw, also for a ring of v7.7.1.3, whose writer let that epoch go back after a clock that went back. Then the ring
+// follows dev_ring_plan_() for the budget of this boot. Otherwise, and when the plan says fresh, a fresh ring of the budget
+// (24 slots without a budget) starts at slot 0, with DEV_META_MARKED_RING; it keeps the old meta's last_persist_epoch
+// (raised as above when the restore used the old ring), and the write path never lowers that epoch (a segment whose newest
+// point is not newer is a dedup), so the restore never takes a segment of the old ring for a new one. Both carry the layout mark.
+// Returns true when the ring differs from the loaded meta's (a segment taken in, another size, cursor or count, or a fresh
+// ring): the write path saves such a meta before the segment of its first slot. Without a meta (`loaded` false: none yet,
+// or a partition that clear_persisted_history_() erased without a restart), what the restore saw belongs to no ring now and
+// is cleared, so that a later write neither raises the epoch to it nor takes in a slot that is gone.
+static bool dev_prepare_meta_(int persist_index, int device_index, uint8_t metric_count, bool loaded, DeviceHistoryMeta *meta) {
+  if (meta == nullptr || persist_index < 0 || persist_index >= PERSIST_DEVICE_COUNT) return false;
+  if (!loaded) dev_ring_seen_put_(persist_index, 0, 0, false);
+  const uint16_t mark = dev_layout_mark_(device_index);
+  const uint16_t target = dev_budget_get_(persist_index);
+  const DevRingSeen seen = g_dev_ring_seen[persist_index];
+  if (loaded && meta->metric_count == metric_count && meta->points_per_segment == PERSIST_POINTS_PER_SEGMENT &&
+      (meta->reserved == 0 || meta->reserved == mark) &&
+      dev_ring_consistent_(meta->max_slots, meta->next_slot, meta->valid_segments)) {
+    const bool taken_in = seen.cursor_newest && seen.cursor_slot == meta->next_slot &&
+                          seen.newest_epoch > meta->last_persist_epoch;
+    if (taken_in) {
+      meta->last_written_slot = meta->next_slot;
+      meta->next_slot = dev_ring_next_(meta->next_slot, meta->max_slots);
+      meta->valid_segments = dev_ring_valid_(meta->valid_segments, meta->max_slots);
+    }
+    if (seen.newest_epoch > meta->last_persist_epoch) meta->last_persist_epoch = seen.newest_epoch;
+    const DevRingPlan plan = dev_ring_plan_(meta->max_slots, meta->next_slot, meta->valid_segments, target);
+    if (!plan.fresh) {
+      const bool reshaped = taken_in || plan.max_slots != meta->max_slots || plan.next_slot != meta->next_slot ||
+                            plan.valid_segments != meta->valid_segments;
+      meta->max_slots = plan.max_slots;
+      meta->next_slot = plan.next_slot;
+      meta->valid_segments = plan.valid_segments;
+      meta->reserved = mark;
+      return reshaped;
+    }
+  }
+  const uint32_t kept_epoch = loaded ? meta->last_persist_epoch : 0;
+  *meta = DeviceHistoryMeta();
+  meta->metric_count = metric_count;
+  meta->points_per_segment = PERSIST_POINTS_PER_SEGMENT;
+  meta->max_slots = target != 0 ? target : DEV_PERSIST_PROVISIONAL_SLOTS;
+  meta->reserved = mark;
+  meta->reserved_tail[0] = DEV_META_MARKED_RING;
+  meta->last_persist_epoch = kept_epoch;
+  std::strncpy(meta->device_id, PERSIST_DEVICE_IDS[persist_index], DEVICE_ID_MAX_LEN);
+  meta->device_id[DEVICE_ID_MAX_LEN] = '\0';
+  return true;
+}
+
 static uint8_t persist_device_segment_(nvs_handle_t handle, int persist_index, uint32_t saved_at_epoch, DeviceSegment *seg) {
   if (persist_index < 0 || persist_index >= PERSIST_DEVICE_COUNT) return DEV_PERSIST_ERROR;
   const char *id = PERSIST_DEVICE_IDS[persist_index];
@@ -824,27 +1102,29 @@ static uint8_t persist_device_segment_(nvs_handle_t handle, int persist_index, u
       result = DEV_PERSIST_COLLISION;
       break;
     }
-    if (loaded == 0 || meta.metric_count != metric_count ||
-        meta.points_per_segment != PERSIST_POINTS_PER_SEGMENT ||
-        meta.max_slots != DEV_PERSIST_PROVISIONAL_SLOTS) {
-      meta = DeviceHistoryMeta();
-      meta.metric_count = metric_count;
-      meta.points_per_segment = PERSIST_POINTS_PER_SEGMENT;
-      meta.max_slots = DEV_PERSIST_PROVISIONAL_SLOTS;
-      std::strncpy(meta.device_id, id, DEVICE_ID_MAX_LEN);
-      meta.device_id[DEVICE_ID_MAX_LEN] = '\0';
-    }
+    // The boot restore could not read this ring: nothing is written until the next restart (PLAN-049).
+    if (dev_ring_held_(persist_index)) break;
+    const bool reshaped = dev_prepare_meta_(persist_index, device_index, metric_count, loaded == 1, &meta);
+    seg->header.reserved = meta.reserved;  // the layout mark, which the restore checks (PLAN-049)
     have_meta = true;
-    if (meta.last_persist_epoch == seg->header.last_epoch) {
+    // The newest point, at any position of a row, is persisted already, or is older (a clock that went back):
+    // last_persist_epoch never goes back, which the boot restore relies on (PLAN-049, decision 12).
+    if (dev_segment_newest_(*seg) <= meta.last_persist_epoch) {
       result = DEV_PERSIST_DEDUP;
       break;
     }
     nvs_stats_t stats{};
-    if (nvs_get_stats(HISTORY_PARTITION_LABEL, &stats) != ESP_OK ||
-        stats.free_entries < DEV_PERSIST_MIN_FREE_ENTRIES) {
+    if (nvs_get_stats(HISTORY_PARTITION_LABEL, &stats) != ESP_OK) {
+      ESP_LOGE(TAG, "V2 nvs_get_stats(%s) failed", HISTORY_PARTITION_LABEL);
+      break;
+    }
+    if (stats.free_entries < DEV_PERSIST_MIN_FREE_ENTRIES) {
       result = DEV_PERSIST_NVS_LOW;
       break;
     }
+    // A ring of a new size, cursor or count, or a fresh ring, is saved before the segment of its first slot: a restart
+    // between the two writes then finds that segment at the saved cursor (PLAN-049).
+    if (reshaped && !save_device_meta_(handle, id, meta)) break;
     uint16_t slot = meta.next_slot < meta.max_slots ? meta.next_slot : 0;
     const NvsKey key = device_segment_key_(id, slot);
     esp_err_t err = nvs_set_blob(handle, key.s, seg, sizeof(*seg));
@@ -856,8 +1136,13 @@ static uint8_t persist_device_segment_(nvs_handle_t handle, int persist_index, u
     written.last_written_slot = slot;
     written.next_slot = dev_ring_next_(slot, meta.max_slots);
     written.valid_segments = dev_ring_valid_(meta.valid_segments, meta.max_slots);
-    written.last_persist_epoch = seg->header.last_epoch;
-    if (!save_device_meta_(handle, id, written)) break;
+    written.last_persist_epoch = dev_segment_newest_(*seg);  // its newest point, not its last (PLAN-049, decision 12)
+    if (!save_device_meta_(handle, id, written)) {
+      // The segment is in its slot and its meta write failed: the next write takes it into the ring (PLAN-049).
+      dev_ring_seen_put_(persist_index, slot, written.last_persist_epoch, true);
+      break;
+    }
+    dev_ring_seen_put_(persist_index, 0, 0, false);  // the meta holds the ring now: nothing is left to take in
     meta = written;
     result = DEV_PERSIST_OK;
   } while (false);
@@ -927,4 +1212,443 @@ static_assert(dev_ring_valid_(0, 0) == 0, "a ring of no slot has no valid segmen
 static_assert(DEV_PERSIST_PROVISIONAL_SLOTS >= 1 && DEV_PERSIST_PROVISIONAL_SLOTS <= MAX_DEVICE_SLOTS, "the ring fits the 3-hex-digit slot suffix");
 static_assert(dev_persist_result_name_(DEV_PERSIST_OK)[0] == 'o' && dev_persist_result_name_(DEV_PERSIST_NVS_LOW)[0] == 'n', "result names");
 static_assert(dev_persist_result_name_(200)[0] == 'u', "an unknown result has a name");
+
+// ═══════════════════════════════════════════════════════════════════
+// Phase 7 — per-device boot restore (v7.7.1.4, PLAN-049)
+//   At boot, after the old engine's restore, each device's ring is read and
+//   checked. A device that the old engine keeps (devices[0 .. NUM_SENSORS-1])
+//   is compared, point by point, with what the old engine restored, and its RAM stays as it is;
+//   any other device (wan_ping) gets its newest segments in RAM. It never writes NVS.
+// ═══════════════════════════════════════════════════════════════════
+
+// The result of the boot restore of one device.
+enum DevRestoreResult : uint8_t {
+  DEV_RESTORE_PENDING = 0,    // no restore since the boot
+  DEV_RESTORE_FILLED = 1,     // segments read into RAM: a device that the old engine does not keep
+  DEV_RESTORE_COMPARED = 2,   // segments read and compared with the old engine's restore; RAM unchanged
+  DEV_RESTORE_EMPTY = 3,      // no meta, or no valid segment
+  DEV_RESTORE_MISSING = 4,    // the id is not in devices[]
+  DEV_RESTORE_COLLISION = 5,  // the meta blob of the key holds another device id
+  DEV_RESTORE_LAYOUT = 6,     // the meta's metric count, points or layout mark differ from this firmware: nothing read
+  DEV_RESTORE_INVALID = 7,    // the meta's ring fields are out of range: nothing read
+  DEV_RESTORE_ERROR = 8,      // an allocation, the open or the read of the meta failed
+};
+
+static constexpr const char *dev_restore_result_name_(uint8_t result) {
+  return result == DEV_RESTORE_PENDING ? "pending"
+       : result == DEV_RESTORE_FILLED ? "filled"
+       : result == DEV_RESTORE_COMPARED ? "compared"
+       : result == DEV_RESTORE_EMPTY ? "empty"
+       : result == DEV_RESTORE_MISSING ? "missing"
+       : result == DEV_RESTORE_COLLISION ? "collision"
+       : result == DEV_RESTORE_LAYOUT ? "layout"
+       : result == DEV_RESTORE_INVALID ? "invalid"
+       : result == DEV_RESTORE_ERROR ? "error" : "unknown";
+}
+
+// What the boot restore found for one device. Written once by restore_all_devices_v2() in register_history_handler(), before
+// the HTTP handler exists; read only after that, through dev_restore_get_().
+struct DeviceRestoreReport {
+  uint32_t newest_epoch = 0;      // the newest point taken from the ring
+  uint32_t old_newest_epoch = 0;  // COMPARED: the newest point that the old engine restored for the device, at any position
+  uint16_t points = 0;            // points taken: added to RAM (FILLED) or that would be added (COMPARED)
+  uint16_t old_points = 0;        // COMPARED: the points that the old engine restored for the device
+  uint16_t common = 0;            // COMPARED: points of the used segments, overlaps included, not older than the oldest point
+                                  // of their row in RAM; and one for each row that RAM holds in their time and the ring does not
+  uint16_t matched = 0;           // COMPARED: of the points, those that RAM holds with the same epoch and the same value
+  uint16_t segments_used = 0;     // valid segments taken, at most RAM_SEGMENTS
+  uint16_t segments_rejected = 0; // segments read and refused: format, counts or epochs, or a read that failed
+  uint16_t meta_max_slots = 0;    // the ring size in the meta at boot
+  uint8_t result = DEV_RESTORE_PENDING;
+};
+static DeviceRestoreReport g_dev_restore[PERSIST_DEVICE_ARRAY_LEN] = {};
+
+static DeviceRestoreReport dev_restore_get_(int persist_index) {
+  return persist_index >= 0 && persist_index < PERSIST_DEVICE_COUNT ? g_dev_restore[persist_index] : DeviceRestoreReport();
+}
+
+// A segment of the ring of a device with metric_count metrics: this format, metric_count rows of at most
+// PERSIST_POINTS_PER_SEGMENT points and no other row, at least one point, no point of epoch 0; first_epoch the oldest of the
+// rows' first points and last_epoch the newest of the rows' last points, as build_device_segment_() sets them. The writer
+// copies a row in the order of its points, which a clock that went back leaves out of order, at any position of the row:
+// so a point may lie outside first_epoch and last_epoch, and first_epoch may be after last_epoch. The layout mark `mark`
+// in the header, or 0 (a segment of v7.7.1.3) when `unmarked_ok`.
+static bool dev_segment_valid_(const DeviceSegment &seg, uint8_t metric_count, uint16_t mark, bool unmarked_ok) {
+  if (seg.header.magic != DEV_HIST_MAGIC || seg.header.version != DEV_HIST_VERSION ||
+      seg.header.metric_count != metric_count || seg.header.points_per_segment != PERSIST_POINTS_PER_SEGMENT ||
+      (seg.header.reserved != mark && !(unmarked_ok && seg.header.reserved == 0))) {
+    return false;
+  }
+  int total = 0;
+  uint32_t first = 0;
+  uint32_t last = 0;
+  for (int k = 0; k < MAX_PERSIST_METRICS; k++) {
+    const int n = seg.counts[k];
+    if (n > PERSIST_POINTS_PER_SEGMENT || (k >= metric_count && n != 0)) return false;
+    for (int p = 0; p < n; p++) {
+      if (seg.data[k][p].epoch == 0) return false;
+    }
+    if (n > 0) {
+      if (first == 0 || seg.data[k][0].epoch < first) first = seg.data[k][0].epoch;
+      if (seg.data[k][n - 1].epoch > last) last = seg.data[k][n - 1].epoch;
+    }
+    total += n;
+  }
+  return total > 0 && seg.header.first_epoch == first && seg.header.last_epoch == last;
+}
+
+// The history buffer of row k of a device: its k-th metric with a history buffer (as the write path), or nullptr.
+static HistoryBuffer *dev_row_buffer_(int device_index, int row) {
+  if (device_index < 0 || device_index >= NUM_DEVICES || row < 0) return nullptr;
+  int k = 0;
+  for (int m = 0; m < devices[device_index].metric_count; m++) {
+    HistoryBuffer *history = devices[device_index].metric_states[m].history;
+    if (history == nullptr) continue;
+    if (k == row) return history;
+    k++;
+  }
+  return nullptr;
+}
+
+static uint32_t dev_buffer_newest_(const HistoryBuffer *history) {
+  return history == nullptr || history->count() == 0 ? 0 : history->at_logical(history->count() - 1).epoch;
+}
+
+// COMPARED: one point of row k against the old engine's RAM of that row. A point older than every point in RAM is not
+// compared; any other point matches when RAM holds a point of the same epoch with the same value (a gap, NAN, matches a gap).
+// RAM is searched whole: a clock that went back leaves its points out of order. Returns whether the point was compared.
+static bool dev_compare_point_(const HistoryBuffer *history, const HistEntry &entry, DeviceRestoreReport *report) {
+  const int n = history->count();
+  bool compared = false;
+  bool found = false;
+  for (int i = 0; i < n; i++) {
+    const HistEntry old = history->at_logical(i);
+    if (old.epoch <= entry.epoch) compared = true;
+    if (old.epoch == entry.epoch && (old.value == entry.value || (std::isnan(old.value) && std::isnan(entry.value)))) {
+      found = true;
+    }
+  }
+  if (!compared) return false;
+  report->common++;
+  if (found) report->matched++;
+  return true;
+}
+
+// COMPARED: whether RAM holds a point of a row between first and last.
+static bool dev_ram_has_point_(const HistoryBuffer *history, uint32_t first, uint32_t last) {
+  for (int i = 0; i < history->count(); i++) {
+    const uint32_t epoch = history->at_logical(i).epoch;
+    if (epoch >= first && epoch <= last) return true;
+  }
+  return false;
+}
+
+// One slot of the ring that the restore takes: its slot, its place in the order of the ring's writes (0 the oldest), and its
+// segment's first_epoch and last_epoch as the header holds them.
+struct DevRestoreSlot {
+  uint32_t first_epoch;
+  uint32_t last_epoch;
+  uint16_t slot;
+  uint16_t order;
+};
+
+// Restores one persistent device, as the comment of this section says, with the one segment buffer seg; fills *report.
+// The segments read: the min(valid_segments, RAM_SEGMENTS) slots behind next_slot, newest first, and next_slot itself when
+// it is not one of them. "Newer" compares a segment's newest point, at any position of its rows (dev_segment_newest_()),
+// with the meta's last_persist_epoch, which the write path sets to that newest point. A segment at next_slot that is newer
+// is the segment of a write whose meta write did not happen (or, in a full ring of v7.7.1.3 after a clock that ran ahead,
+// the ring's oldest write), and is taken; whether the restore took it is decided here, before any segment is trimmed, and
+// goes to the write path, which takes it into the ring. Any other blob at next_slot outside the window, valid or not,
+// lies outside the ring and is skipped. Any other slot of a ring that v7.7.1.4 wrote must not be newer; a meta of v7.7.1.3
+// (mark 0) owns every slot of its window, because its writer let last_persist_epoch go back after a clock that went back.
+// Every segment carries the meta's layout mark, or 0 in a ring that v7.7.1.3 started (DEV_META_MARKED_RING). The meta's ring
+// must be one that the write path leaves behind (dev_ring_consistent_()); the write path saves a meta of a new size before
+// the segment of its first slot. The taken segments are ordered as the ring's writes were, oldest first: by their place
+// behind the cursor, the segment at the cursor first when it is the ring's oldest and last when it is the newer one; not by
+// their epochs, because a clock that went back leaves a segment whose newest point is new and whose last point is old, and
+// ordered by that last point it would hide the points of the writes before it. None is dropped for its epochs: after a clock
+// that went back, the sampling times repeat, and v7.7.1.3 writes a segment of the same first and last epoch with other
+// values; the newest RAM_SEGMENTS writes remain. Row k of a segment
+// goes to the k-th metric with a history buffer; a point goes in only when its epoch is newer than the newest point of that
+// buffer (overlaps go once, a gap stays a gap).
+// A compared device has each point of the used segments checked against its RAM, overlaps included, and a row that RAM
+// holds between the oldest and the newest point of the used segments, at any position of their rows, and of which the
+// ring has no compared point, counts as one compared point that does not match. The newest point of the taken segments,
+// and whether the newer segment at the cursor was taken, go to the write path (dev_ring_seen_put_()). A failed meta read,
+// or a first read that fails for another reason than a missing key or a blob of another size, of the cursor slot or of any
+// slot of a ring of v7.7.1.3, holds the device's writes until the next restart (dev_ring_hold_put_()) and is counted as
+// refused: that slot may hold a segment whose meta write did not happen, or the ring's newest point; another slot of a
+// ring of v7.7.1.4 cannot raise the last persisted epoch, since a newer one is refused. Reads: at most 2 × (RAM_SEGMENTS + 1).
+static void restore_device_v2_(nvs_handle_t handle, int persist_index, DeviceSegment *seg, DeviceRestoreReport *report,
+                               int *reads) {
+  if (report == nullptr || reads == nullptr) return;
+  *report = DeviceRestoreReport();
+  dev_ring_hold_put_(persist_index, seg == nullptr);
+  if (seg == nullptr || persist_index < 0 || persist_index >= PERSIST_DEVICE_COUNT) {
+    report->result = DEV_RESTORE_ERROR;
+    return;
+  }
+  dev_ring_seen_put_(persist_index, 0, 0, false);
+  const char *id = PERSIST_DEVICE_IDS[persist_index];
+  const uint8_t metric_count = PERSIST_METRIC_COUNTS[persist_index];
+  const int device_index = find_device_index_(id);
+  if (device_index < 0) {
+    report->result = DEV_RESTORE_MISSING;
+    return;
+  }
+  DeviceHistoryMeta meta;
+  const int loaded = load_device_meta_(handle, id, &meta);
+  if (loaded < 0) {
+    dev_ring_hold_put_(persist_index, true);
+    report->result = DEV_RESTORE_ERROR;
+    return;
+  }
+  if (loaded == 0) {
+    report->result = DEV_RESTORE_EMPTY;
+    return;
+  }
+  if (std::strncmp(meta.device_id, id, sizeof(meta.device_id)) != 0) {
+    report->result = DEV_RESTORE_COLLISION;
+    return;
+  }
+  report->meta_max_slots = meta.max_slots;
+  if (meta.metric_count != metric_count || meta.points_per_segment != PERSIST_POINTS_PER_SEGMENT ||
+      (meta.reserved != 0 && meta.reserved != dev_layout_mark_(device_index)) ||
+      dev_row_buffer_(device_index, metric_count - 1) == nullptr) {
+    report->result = DEV_RESTORE_LAYOUT;
+    return;
+  }
+  if (!dev_ring_consistent_(meta.max_slots, meta.next_slot, meta.valid_segments)) {
+    report->result = DEV_RESTORE_INVALID;
+    return;
+  }
+  const uint16_t mark = dev_layout_mark_(device_index);
+  const bool unmarked_ok = (meta.reserved_tail[0] & DEV_META_MARKED_RING) == 0;
+
+  DevRestoreSlot taken[RAM_SEGMENTS + 1] = {};
+  int count = 0;
+  uint32_t seen_newest = 0;
+  bool cursor_newest = false;
+  const int window = meta.valid_segments < RAM_SEGMENTS ? meta.valid_segments : RAM_SEGMENTS;
+  const bool cursor_in_window = window == meta.max_slots;
+  for (int j = cursor_in_window ? 1 : 0; j <= window; j++) {
+    const uint16_t slot = (uint16_t) ((meta.next_slot + meta.max_slots - j) % meta.max_slots);
+    const NvsKey key = device_segment_key_(id, slot);
+    maybe_yield_nvs_scan_(++*reads);
+    size_t size = sizeof(DeviceSegment);
+    esp_err_t err = nvs_get_blob(handle, key.s, seg, &size);
+    if (err != ESP_OK && err != ESP_ERR_NVS_NOT_FOUND && err != ESP_ERR_NVS_INVALID_LENGTH &&
+        (slot == meta.next_slot || meta.reserved == 0)) {
+      ESP_LOGW(TAG, "V2 restore %s: reading %s failed (%s): writes held until the next restart", id, key.s, esp_err_to_name(err));
+      dev_ring_hold_put_(persist_index, true);
+      if (j == 0) report->segments_rejected++;   // the window's own slots are counted below
+    }
+    const bool valid = err == ESP_OK && size == sizeof(DeviceSegment) && dev_segment_valid_(*seg, metric_count, mark, unmarked_ok);
+    if (!valid && j == 0) continue;
+    if (!valid) {
+      report->segments_rejected++;
+      continue;
+    }
+    const uint32_t newest = dev_segment_newest_(*seg);
+    const bool newer = newest > meta.last_persist_epoch;
+    if (j == 0 && !newer) continue;
+    if (newer && slot != meta.next_slot && meta.reserved != 0) {
+      report->segments_rejected++;
+      continue;
+    }
+    if (newer && slot == meta.next_slot) cursor_newest = true;
+    if (newest > seen_newest) seen_newest = newest;
+    taken[count].first_epoch = seg->header.first_epoch;
+    taken[count].last_epoch = seg->header.last_epoch;
+    taken[count].slot = slot;
+    // The order of the writes: slot next_slot - j is the j-th newest (0 the oldest of the window); the newer segment at the
+    // cursor is the last write.
+    taken[count].order = (uint16_t) (newer && slot == meta.next_slot ? window + 1 : window - j);
+    count++;
+  }
+  for (int a = 1; a < count; a++) {
+    const DevRestoreSlot item = taken[a];
+    int b = a - 1;
+    while (b >= 0 && taken[b].order > item.order) {
+      taken[b + 1] = taken[b];
+      b--;
+    }
+    taken[b + 1] = item;
+  }
+  const int first = count > RAM_SEGMENTS ? count - RAM_SEGMENTS : 0;
+  dev_ring_seen_put_(persist_index, meta.next_slot, seen_newest, cursor_newest);
+
+  const bool compare = device_index < NUM_SENSORS;
+  uint32_t row_newest[MAX_PERSIST_METRICS] = {};
+  uint16_t row_compared[MAX_PERSIST_METRICS] = {};
+  uint32_t span_first = 0;
+  uint32_t span_last = 0;
+  for (int k = 0; k < metric_count; k++) {
+    const HistoryBuffer *history = dev_row_buffer_(device_index, k);
+    if (compare) {
+      report->old_points += (uint16_t) history->count();
+      for (int i = 0; i < history->count(); i++) {   // RAM's last point is not its newest after a clock that went back
+        const uint32_t epoch = history->at_logical(i).epoch;
+        if (epoch > report->old_newest_epoch) report->old_newest_epoch = epoch;
+      }
+    } else {
+      row_newest[k] = dev_buffer_newest_(history);
+    }
+  }
+  for (int a = first; a < count; a++) {
+    const NvsKey key = device_segment_key_(id, taken[a].slot);
+    maybe_yield_nvs_scan_(++*reads);
+    size_t size = sizeof(DeviceSegment);
+    if (nvs_get_blob(handle, key.s, seg, &size) != ESP_OK || size != sizeof(DeviceSegment) ||
+        !dev_segment_valid_(*seg, metric_count, mark, unmarked_ok) || seg->header.first_epoch != taken[a].first_epoch ||
+        seg->header.last_epoch != taken[a].last_epoch) {
+      report->segments_rejected++;
+      continue;
+    }
+    report->segments_used++;
+    for (int k = 0; k < metric_count; k++) {
+      HistoryBuffer *history = dev_row_buffer_(device_index, k);
+      for (int p = 0; p < seg->counts[k]; p++) {
+        const HistEntry &entry = seg->data[k][p];
+        if (span_first == 0 || entry.epoch < span_first) span_first = entry.epoch;   // every point: a row may be out of order
+        if (entry.epoch > span_last) span_last = entry.epoch;
+        if (compare && dev_compare_point_(history, entry, report)) row_compared[k]++;
+        if (entry.epoch <= row_newest[k]) continue;
+        if (!compare) history->add(entry.epoch, entry.value);
+        row_newest[k] = entry.epoch;
+        report->points++;
+        if (entry.epoch > report->newest_epoch) report->newest_epoch = entry.epoch;
+      }
+    }
+  }
+  if (report->segments_used == 0) {
+    report->result = DEV_RESTORE_EMPTY;
+    return;
+  }
+  if (compare) {
+    for (int k = 0; k < metric_count; k++) {
+      if (row_compared[k] == 0 && dev_ram_has_point_(dev_row_buffer_(device_index, k), span_first, span_last)) report->common++;
+    }
+  }
+  report->result = compare ? DEV_RESTORE_COMPARED : DEV_RESTORE_FILLED;
+}
+
+// The boot restore of the per-device engine: the budget of this boot, then every persistent device in order. It opens the
+// history partition read-only with nvs_open_from_partition() and never initializes, erases or writes it: the old engine's
+// restore, which runs first, owns that. Called once, from register_history_handler(), after restore_from_nvs().
+static void restore_all_devices_v2() {
+  calculate_retention_budget_();
+  if (PERSIST_DEVICE_COUNT == 0) return;
+  DeviceSegment *seg = new (std::nothrow) DeviceSegment();
+  nvs_handle_t handle;
+  esp_err_t err = ESP_FAIL;
+  if (seg != nullptr) {
+    err = nvs_open_from_partition(HISTORY_PARTITION_LABEL, HISTORY_NAMESPACE, NVS_READONLY, &handle);
+  }
+  if (seg == nullptr || err != ESP_OK) {
+    // A partition without the namespace has had no write yet: every ring is empty. A failed allocation or open is an error,
+    // which holds every device's writes until the next restart.
+    const uint8_t result = seg != nullptr && err == ESP_ERR_NVS_NOT_FOUND ? DEV_RESTORE_EMPTY : DEV_RESTORE_ERROR;
+    for (int i = 0; i < PERSIST_DEVICE_COUNT; i++) {
+      g_dev_restore[i] = DeviceRestoreReport();
+      g_dev_restore[i].result = result;
+      dev_ring_hold_put_(i, result == DEV_RESTORE_ERROR);
+    }
+    ESP_LOGW(TAG, "V2 restore: %s", seg == nullptr ? "allocation failed" : esp_err_to_name(err));
+    delete seg;
+    return;
+  }
+  int reads = 0;
+  for (int i = 0; i < PERSIST_DEVICE_COUNT; i++) {
+    restore_device_v2_(handle, i, seg, &g_dev_restore[i], &reads);
+    const DeviceRestoreReport &r = g_dev_restore[i];
+    ESP_LOGI(TAG, "V2 restore %s: %s, %u segments, %u rejected, %u points, newest %u, old %u points, newest %u, %u of %u match",
+             PERSIST_DEVICE_IDS[i], dev_restore_result_name_(r.result), (unsigned) r.segments_used,
+             (unsigned) r.segments_rejected, (unsigned) r.points, (unsigned) r.newest_epoch, (unsigned) r.old_points,
+             (unsigned) r.old_newest_epoch, (unsigned) r.matched, (unsigned) r.common);
+  }
+  nvs_close(handle);
+  delete seg;
+}
+
+// The members that v7.7.1.4 adds to one device's entry of /api/storage-stats, from RAM only: part 0 the budget and the
+// restore's counts, part 1 its epochs, the comparison and the closing brace. Writes at most len - 1 characters and a NUL; returns snprintf's
+// result, or -1 for a null buffer or another part.
+static int dev_restore_json_(int persist_index, char *buf, size_t len, int part) {
+  if (buf == nullptr || len == 0) return -1;
+  const DeviceRestoreReport r = dev_restore_get_(persist_index);
+  if (part == 0) {
+    return snprintf(buf, len, "\"budget_slots\":%u,\"restore\":\"%s\",\"restore_meta_slots\":%u,\"restore_segments\":%u,"
+                    "\"restore_rejected\":%u,", (unsigned) dev_budget_get_(persist_index), dev_restore_result_name_(r.result),
+                    (unsigned) r.meta_max_slots, (unsigned) r.segments_used, (unsigned) r.segments_rejected);
+  }
+  if (part == 1) {
+    return snprintf(buf, len, "\"restore_points\":%u,\"restore_newest\":%u,\"old_points\":%u,\"old_newest\":%u,"
+                    "\"restore_common\":%u,\"restore_matched\":%u}", (unsigned) r.points, (unsigned) r.newest_epoch,
+                    (unsigned) r.old_points, (unsigned) r.old_newest_epoch, (unsigned) r.common, (unsigned) r.matched);
+  }
+  buf[0] = '\0';
+  return -1;
+}
+
+// ── Phase 7 compile-time test of the budget and the ring size (v7.7.1.4): a supplied test; do not change it ──
+static constexpr PersistPriority P7_PRIO_SAT[4] = {PERSIST_PRIORITY_HIGH, PERSIST_PRIORITY_HIGH, PERSIST_PRIORITY_HIGH, PERSIST_PRIORITY_LOW};
+static constexpr PersistPriority P7_PRIO_AGG[1] = {PERSIST_PRIORITY_LOW};
+static constexpr PersistPriority P7_PRIO_HNL[3] = {PERSIST_PRIORITY_HIGH, PERSIST_PRIORITY_NORMAL, PERSIST_PRIORITY_LOW};
+static constexpr PersistPriority P7_PRIO_NL[2] = {PERSIST_PRIORITY_NORMAL, PERSIST_PRIORITY_LOW};
+static constexpr PersistPriority P7_PRIO_ODD[2] = {PERSIST_PRIORITY_HIGH, (PersistPriority) 7};
+static_assert(dev_nvs_blob_entries_(sizeof(DeviceSegment)) == 10, "a DeviceSegment blob uses 10 entries");
+static_assert(dev_nvs_blob_entries_(sizeof(DeviceHistoryMeta)) == 4, "a DeviceHistoryMeta blob uses 4 entries");
+static_assert(dev_nvs_blob_entries_(230) == 10 && dev_nvs_blob_entries_(32) == 3 && dev_nvs_blob_entries_(33) == 4, "entries of a blob");
+static_assert(dev_nvs_pages_for_(1080, 10) == 90 && dev_nvs_pages_for_(1081, 10) == 91 && dev_nvs_pages_for_(4, 4) == 1, "pages of n blobs");
+static_assert(dev_nvs_pages_for_(5, 0) == 0 && dev_nvs_pages_for_(5, 127) == 0 && dev_nvs_pages_for_(0, 10) == 0, "pages of no blob");
+static_assert(sizeof(SegmentSnapshot) <= 400 && sizeof(DeviceSegment) <= 400 && sizeof(DeviceHistoryMeta) <= 400,
+              "every blob of the budget fits one page: NVS never splits it");
+static_assert(dev_budget_total_slots_(16128, 1080, 232, 4) == 408, "a 512 KB partition: 34 pages of 12 segments");
+static_assert(dev_budget_total_slots_(129024, 1080, 28, 1) == 11928, "a 4 MB partition with the aggregator's old engine");
+static_assert(dev_budget_total_slots_(126 * 94, 1080, 232, 4) == 0 && dev_budget_total_slots_(0, 1080, 232, 4) == 0, "no room: 0");
+static_assert(dev_budget_slots_(408, P7_PRIO_SAT, 4, 0, true) == 119 && dev_budget_slots_(408, P7_PRIO_SAT, 4, 2, true) == 119, "PSRAM: high 87.5 % over three");
+static_assert(dev_budget_slots_(408, P7_PRIO_SAT, 4, 3, true) == 51, "PSRAM: low 12.5 %");
+static_assert(dev_budget_slots_(408, P7_PRIO_SAT, 4, 0, false) == 24 && dev_budget_slots_(408, P7_PRIO_SAT, 4, 3, false) == 24, "no PSRAM: 24 slots");
+static_assert(dev_budget_slots_(11928, P7_PRIO_AGG, 1, 0, true) == 360, "PSRAM: at most 360 slots");
+static_assert(dev_budget_slots_(100, P7_PRIO_HNL, 3, 0, true) == 70 && dev_budget_slots_(100, P7_PRIO_HNL, 3, 1, true) == 20 &&
+              dev_budget_slots_(100, P7_PRIO_HNL, 3, 2, true) == 10, "the three shares");
+static_assert(dev_budget_slots_(100, P7_PRIO_NL, 2, 0, true) == 66 && dev_budget_slots_(100, P7_PRIO_NL, 2, 1, true) == 33, "an empty tier's share goes to the others");
+static_assert(dev_budget_slots_(100, P7_PRIO_ODD, 2, 1, true) == 12, "a priority outside the tiers counts as low");
+static_assert(dev_budget_slots_(0, P7_PRIO_SAT, 4, 0, true) == 1 && dev_budget_slots_(408, P7_PRIO_SAT, 4, 4, true) == 0 &&
+              dev_budget_slots_(408, nullptr, 4, 0, true) == 0, "at least 1 slot; 0 for no device");
+static_assert(dev_ring_plan_(24, 5, 24, 24).max_slots == 24 && dev_ring_plan_(24, 5, 24, 24).next_slot == 5 && !dev_ring_plan_(24, 5, 24, 24).fresh, "the same size: the ring stays");
+static_assert(dev_ring_plan_(24, 5, 24, 0).max_slots == 24 && !dev_ring_plan_(24, 5, 24, 0).fresh, "no budget: the ring stays");
+static_assert(dev_ring_plan_(24, 10, 10, 119).max_slots == 119 && dev_ring_plan_(24, 10, 10, 119).next_slot == 10 &&
+              dev_ring_plan_(24, 10, 10, 119).valid_segments == 10 && !dev_ring_plan_(24, 10, 10, 119).fresh, "a ring that never wrapped grows at once");
+static_assert(dev_ring_plan_(24, 0, 24, 119).max_slots == 119 && dev_ring_plan_(24, 0, 24, 119).next_slot == 24 &&
+              dev_ring_plan_(24, 0, 24, 119).valid_segments == 24 && !dev_ring_plan_(24, 0, 24, 119).fresh, "a full ring at slot 0 grows after its newest slot");
+static_assert(dev_ring_plan_(24, 7, 24, 119).max_slots == 24 && dev_ring_plan_(24, 7, 24, 119).next_slot == 7 &&
+              !dev_ring_plan_(24, 7, 24, 119).fresh, "a full ring elsewhere waits for slot 0");
+static_assert(dev_ring_plan_(24, 3, 24, 5000).max_slots == 24 && dev_ring_plan_(24, 0, 24, 5000).max_slots == MAX_DEVICE_SLOTS, "the target stops at MAX_DEVICE_SLOTS");
+static_assert(dev_ring_plan_(119, 10, 10, 24).max_slots == 24 && dev_ring_plan_(119, 10, 10, 24).next_slot == 10 &&
+              !dev_ring_plan_(119, 10, 10, 24).fresh, "a ring that never wrapped shrinks at once while it fits");
+static_assert(dev_ring_plan_(119, 24, 24, 24).max_slots == 24 && dev_ring_plan_(119, 24, 24, 24).next_slot == 0 &&
+              dev_ring_plan_(119, 24, 24, 24).valid_segments == 24 && !dev_ring_plan_(119, 24, 24, 24).fresh,
+              "a ring that never wrapped and fills the new size: kept, its cursor at slot 0");
+static_assert(dev_ring_plan_(119, 30, 30, 24).fresh && dev_ring_plan_(119, 30, 30, 24).max_slots == 24 &&
+              dev_ring_plan_(119, 30, 30, 24).next_slot == 0 && dev_ring_plan_(119, 30, 30, 24).valid_segments == 0, "a ring that does not fit: fresh");
+static_assert(dev_ring_plan_(119, 5, 119, 24).fresh && dev_ring_plan_(119, 5, 119, 24).max_slots == 24, "a wrapped ring that shrinks: fresh");
+static_assert(dev_tier_of_(7) == PERSIST_PRIORITY_LOW && dev_tier_name_(PERSIST_PRIORITY_NORMAL)[0] == 'n', "tiers");
+static_assert(dev_restore_result_name_(DEV_RESTORE_COMPARED)[0] == 'c' && dev_restore_result_name_(DEV_RESTORE_FILLED)[0] == 'f' &&
+              dev_restore_result_name_(200)[0] == 'u', "restore result names");
+static_assert(DEV_BUDGET_NO_PSRAM_SLOTS == 24 && DEV_BUDGET_PSRAM_MAX_SLOTS <= MAX_DEVICE_SLOTS, "the two caps");
+#if defined(CONFIG_SPIRAM)
+static_assert(DEV_BUDGET_HAS_PSRAM, "a build with PSRAM (the S3 boards): the cap of 360 slots");
+#else
+static_assert(!DEV_BUDGET_HAS_PSRAM, "a build without PSRAM (C3, WROOM): 24 slots");
+#endif
+static_assert(dev_ring_consistent_(24, 0, 24) && dev_ring_consistent_(24, 7, 24) && dev_ring_consistent_(24, 3, 3) && dev_ring_consistent_(119, 24, 24) &&
+              dev_ring_consistent_(24, 0, 0) && dev_ring_consistent_(1, 0, 1) &&
+              !dev_ring_consistent_(24, 12, 4) && !dev_ring_consistent_(24, 24, 24) && !dev_ring_consistent_(0, 0, 0) &&
+              !dev_ring_consistent_(MAX_DEVICE_SLOTS + 1, 0, 0), "the rings that the write path leaves");
+static_assert(dev_ring_consistent_(dev_ring_plan_(24, 0, 24, 119).max_slots, dev_ring_plan_(24, 0, 24, 119).next_slot, dev_ring_plan_(24, 0, 24, 119).valid_segments) &&
+              dev_ring_consistent_(dev_ring_plan_(119, 24, 24, 24).max_slots, dev_ring_plan_(119, 24, 24, 24).next_slot, dev_ring_plan_(119, 24, 24, 24).valid_segments) &&
+              dev_ring_consistent_(dev_ring_plan_(119, 10, 10, 24).max_slots, dev_ring_plan_(119, 10, 10, 24).next_slot, dev_ring_plan_(119, 10, 10, 24).valid_segments),
+              "every ring of the plan is consistent");
 
