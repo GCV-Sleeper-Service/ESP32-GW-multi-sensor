@@ -3,6 +3,8 @@
 Coding agent: Codex, GPT-6, context window not shown, reasoning effort not shown.
 PR #249, feature/v7.7.1.4-restore-budget. Dates in this log use America/Los_Angeles unless UTC is explicit.
 
+This log preserves the initial implementation and dated review rounds as history. Amendment 1 below is the current item 5.7 disposition: .170 STOP/rollback and no further updates, .189 later PASS. Earlier pending references and the stored .170 boot argument are historical; do not run a .170 block again.
+
 ## Setup and execution
 
 The setup checksum matched a8358374caab325771ebfee0aa7c9f5a0ca82f933677839afc851401e1896860 before reading or executing it. All eleven bundle files printed OK. No other planning-clone files were read except the bundle through the setup's authorized tar command. The prompt and check file were committed verbatim after the bootstrap commit. The nine copied documents passed their checksum gate. Firmware changes are exactly B1, R1, T4 and N1–N7, G1, W1 and W2; generated files came only from the pipeline. Version bump preflight ended with playwright_manifest_spec: PASS and all checks passed.
@@ -337,17 +339,17 @@ restore PASS: 192.168.120.191, boot 1796367552, wan_ping filled 2 segments 14 po
 
 ## Browser-test jobs
 
-The last PRE-PR before the A/C round-completion commit names bf0d2d8a9f5ccea9437c31f523b1394e1c70cbb6. All seven browser jobs on that head succeeded in run 47290040623. The table records that reviewed head; the new audit commit is checked separately before assessment.
+The last PRE-PR before Amendment 1's document commit names 4d10a0181d2095013110656cd83efc127baa44b1. All seven browser jobs on that head succeeded in run 47296420852. The table records that already-tested head; the amendment head is checked separately before assessment.
 
 | Job | Head | Result |
 |---|---|---|
-| browser-tests (3sensor) | bf0d2d8a9f5ccea9437c31f523b1394e1c70cbb6 | success |
-| browser-tests (1sensor) | bf0d2d8a9f5ccea9437c31f523b1394e1c70cbb6 | success |
-| browser-tests (2sensor) | bf0d2d8a9f5ccea9437c31f523b1394e1c70cbb6 | success |
-| browser-tests (4sensor) | bf0d2d8a9f5ccea9437c31f523b1394e1c70cbb6 | success |
-| browser-tests (mixed) | bf0d2d8a9f5ccea9437c31f523b1394e1c70cbb6 | success |
-| browser-tests (aggregator) | bf0d2d8a9f5ccea9437c31f523b1394e1c70cbb6 | success |
-| browser-tests (system) | bf0d2d8a9f5ccea9437c31f523b1394e1c70cbb6 | success |
+| browser-tests (3sensor) | 4d10a0181d2095013110656cd83efc127baa44b1 | success |
+| browser-tests (1sensor) | 4d10a0181d2095013110656cd83efc127baa44b1 | success |
+| browser-tests (2sensor) | 4d10a0181d2095013110656cd83efc127baa44b1 | success |
+| browser-tests (4sensor) | 4d10a0181d2095013110656cd83efc127baa44b1 | success |
+| browser-tests (mixed) | 4d10a0181d2095013110656cd83efc127baa44b1 | success |
+| browser-tests (aggregator) | 4d10a0181d2095013110656cd83efc127baa44b1 | success |
+| browser-tests (system) | 4d10a0181d2095013110656cd83efc127baa44b1 | success |
 
 ## Remaining gates
 
@@ -376,5 +378,47 @@ Review C reports no findings. Its readiness advice is evidence, not authorizatio
 All required checks on the reviewed head succeeded: seven browser jobs in run 47290040623, preflight-and-compile in 47290040605, prompt-lint in 47290040651 and latest pr-body-check in 47290255304. The browser table above now names that last PRE-PR head before this commit. The new round head is validated by F, PRE-PR and body before its assessment comment; no audit commit is claimed to test itself.
 
 Tooling recovery: the PR metadata connector expects repository_full_name, unlike the comments connector's repo_full_name; a failed parameter-validation read was corrected immediately. A gh API read also appended its event-listener hint to the combined terminal output. The PR body was fetched again through structured connector metadata so that this local CLI hint is never copied into the body.
+
+## Amendment 1 — 2026-12-05, operator decision after the .170 stop
+
+The original wroom24 failure stopped the step exactly as required; neither later writer check ran at that stop. The operator rolled .170 back to v7.7.1.3 by OTA and decided it is unsuitable for further development and receives no further firmware update. The checksum-verified amendment authorizes resumption under a changed acceptance contract, not a rerun of .170 or a claim that its 24-hour gate passed.
+
+Amendment setup SHA-256: 11f3aeee13d8bfdae6cce8d0a64b3c25ec8d75efa13ea119b45a76616e4cb64f. All eleven bundle files printed OK. Amended prompt SHA-256: 74115b7c4c24dc3ce5dfd803bebcfa29f90472787dda52467d0ae55a54412543; check file: cd1c05e0bd2dad3a6f3e371a28745dcf9dcbfd213d9ac609ebd995d9cde9c357. Both were committed verbatim in 695d29a. The nine supplied copied documents and all firmware texts remain unchanged.
+
+The only live board command in this amendment was v2 192.168.120.189 later. It passed on the upload boot: 104947 s uptime, free_heap 39004 B, min_free_heap 26832 B; all four devices have 29 successful writes and zero skipped or failed writes, and the old engine advanced. No .170 block, wroom24 rerun, later .170 check, upload or reboot was performed.
+
+The stop lines and C3 PASS line are preserved unchanged:
+
+```text
+wroom24 192.168.120.170: version v7.7.1.4, uptime 101194 s, free_heap 25092 B, min_free_heap 880 B, boot 1796354822
+⛔ CHECKPOINT FAILED - wroom24: min_free_heap of .170 is 880 B, below the floor of 1,024 B (PLAN-046): STOP and report
+v2 192.168.120.189 PASS (later): boot 1796354016, uptime 104947 s, free_heap 39004 B, min_free_heap 26832 B, since the first v2 PASS at 1796357588: old engine last_persist_epoch 1796356800 -> 1796457600, writes_ok grew for office, first_floor, outside, wan_ping
+```
+
+Operator's supplied post-rollback fleet reading, dated 2026-12-05 (not an agent device read):
+
+```text
+sat-esp32-4m-170  192.168.120.170 production project  v7.7.1.3 min_free_heap=11428 httpd_wm=12740
+```
+
+The lower since-boot minimum is an acceptance failure, not proof of a memory leak or a diagnosed firmware root cause. Amendment 1 replaces the missing .170 PASS lines with this stop evidence, rollback and operator decision; it retains .189's actual later PASS. Future retirement work is routed to CURRENT-STATE.md, row "Operator decision 2026-12-05 (.170)": R18a's planning session removes .170 from later flash targets, decides whether .191 keeps polling it, and writes the decision row. No copied decision log, future board list or aggregator configuration is changed here.
+
+The record, state, changelog and log now distinguish .170's historical v7.7.1.4 validation from its operator-reported v7.7.1.3 rollback. Review A/C history remains unchanged. This operator amendment is not a review finding or another firmware fix cycle. Review B and the final body gate remain pending.
+
+### C3 later block — full verbatim output
+
+```text
+v2 192.168.120.189 office: ok, meta_key dm_aa8eba31, valid_segments 24, next_slot 11, last_persist_epoch 1796457600, writes ok 29 skipped 0 failed 0
+v2 192.168.120.189 first_floor: ok, meta_key dm_9ed41104, valid_segments 24, next_slot 11, last_persist_epoch 1796457600, writes ok 29 skipped 0 failed 0
+v2 192.168.120.189 outside: ok, meta_key dm_c38eecc4, valid_segments 24, next_slot 11, last_persist_epoch 1796457600, writes ok 29 skipped 0 failed 0
+v2 192.168.120.189 wan_ping: ok, meta_key dm_7a81c392, valid_segments 24, next_slot 11, last_persist_epoch 1796457600, writes ok 29 skipped 0 failed 0
+v2 192.168.120.189 nvs: used_entries 11780 (before 11780), free_entries 4348, old engine segments 1080, last_persist_epoch 1796457600 (before 1796353200), uptime 104947 s
+v2 192.168.120.189 since the first v2 PASS (uptime 3572 s): old engine last_persist_epoch 1796356800 -> 1796457600; writes_ok grew for ['office', 'first_floor', 'outside', 'wan_ping']
+v2 192.168.120.189 PASS (later): boot 1796354016, uptime 104947 s, free_heap 39004 B, min_free_heap 26832 B, since the first v2 PASS at 1796357588: old engine last_persist_epoch 1796356800 -> 1796457600, writes_ok grew for office, first_floor, outside, wan_ping
+```
+
+The original wroom24 command exited 1 and its prescribed failure comment is 7434229442 on PR #249. Amendment 1 is the operator's authorization to resume; the failed check was not silently waived or repaired. The operator's fleet line is the sole post-rollback source for .170. No readings of the other fleet addresses were requested by this amendment. Current copied method, decision, review, operator and handoff files remain the original supplied texts; only the amended prompt/check file and authorized state records change. Scope remains the 40-path list.
+
+The amendment setup, bundle hashes, branch and clean tree checks passed; both amendment files were copied verbatim and pushed before reading the changed task instructions. No amendment command failed and no recovery was needed. This round updates the records, then commits/pushes and runs F, PRE-PR, the PR body update and body 249 before assessment. Review B and body final remain for the next operator-led round.
 
 

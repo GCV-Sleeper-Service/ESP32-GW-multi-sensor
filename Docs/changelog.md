@@ -4,6 +4,11 @@ All notable changes to the ESP32-C3 Multi-Sensor BLE Gateway.
 
 ## [v7.7.1.4] - 2026-12-03 - Phase 7: Per-Device Boot Restore and Retention Budget
 
+### Amendment 1 — operator decision 2026-12-05
+- The WROOM .170 24-hour gate stopped: min_free_heap 880 B at 101,194 s, below the 1,024 B floor. The operator rolled it back to v7.7.1.3 by OTA and retired it from further firmware updates. Its post-rollback fleet line reports min_free_heap 11,428 B and httpd_wm 12,740; those are the operator's readings, not a rerun of the failed gate.
+- The amended, checksum-verified prompt and check file replace .170's missing PASS lines with the unchanged stop evidence and operator decision. No .170 block was rerun. C3 .189's later check passed on the upload boot at 104,947 s: minimum heap 26,832 B, 29 successful writes per device, zero skips/failures, and old-engine progress. No firmware changed in the amendment.
+- R18a's planning session must remove .170 from later flash targets, decide whether .191 keeps polling it, and write the decision row. Review B and the final body gate remain pending.
+
 ### Added
 - `calculate_retention_budget_()` counts NVS pages, the old engine's full ring, metas and reserved room; rings stay at 24 slots without PSRAM and can reach 360 with PSRAM.
 - `dev_ring_plan_()` preserves write order while resizing; changed ring metadata is saved before its first segment. `dev_layout_mark_()` marks the history metric layout in metadata and segment headers. The last persisted epoch never decreases.
