@@ -24,12 +24,12 @@ logger:
 # Enable Home Assistant API
 api:
   encryption:
-    key: "n8KAEVEKePlMSdQoMfCUjVTufCvYZYYPo1SmzOHa960="
+    key: !secret api_encryption_key_esp32_wroom_32d
   reboot_timeout: 0s
 
 ota:
   - platform: esphome
-    password: "0199fed747569ed73d2064ea0d88a0d0"
+    password: !secret ota_password_esp32_wroom_32d
 
 wifi:
   ssid: !secret wifi_ssid
@@ -38,7 +38,7 @@ wifi:
   # Enable fallback hotspot (captive portal) in case wifi connection fails
   ap:
     ssid: "Esp32-Wroom-32D Fallback Hotspot"
-    password: "mbjNHsaKg85X"
+    password: !secret fallback_ap_password_esp32_wroom_32d
 
 captive_portal:
 

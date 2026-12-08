@@ -937,13 +937,15 @@ def generate_board_yaml(
     # OTA
     lines.append("ota:")
     lines.append("  - platform: esphome")
+    secret_suffix = esphome_name.replace("-", "_")
+    lines.append(f"    password: !secret ota_password_{secret_suffix}")
     lines.append("")
 
     # API
     lines.append("# ─── Home Assistant API ──────────────────────────────────────────")
     lines.append("api:")
     lines.append("  encryption:")
-    lines.append('    key: "6+Hp4ywnRtYt7IEjB/BpsKbjsI9guOoJeSXJ47ya3/k="')
+    lines.append(f"    key: !secret api_encryption_key_{secret_suffix}")
     lines.append("  reboot_timeout: 0s")
     lines.append("")
 

@@ -34,13 +34,13 @@ logger:
 # Enable Home Assistant API
 api:
   encryption:
-    key: "xa17TRAwg+9fuPTjyT2RIrTvCHpkJbNDi4xTwXM1BGI="
+    key: !secret api_encryption_key_esp32_n16r8_gw_1
   reboot_timeout: 0s
 
 
 ota:
   - platform: esphome
-    password: "8a8f2a070ca3576c5cf6a30dc58dfe91"
+    password: !secret ota_password_esp32_n16r8_gw_1
 
 wifi:
   ssid: !secret wifi_ssid
@@ -49,7 +49,7 @@ wifi:
   # Enable fallback hotspot (captive portal) in case wifi connection fails
   ap:
     ssid: "Esp32-N16R8-Gw-1"
-    password: "t09IBUQTlsJL"
+    password: !secret fallback_ap_password_esp32_n16r8_gw_1
 
 captive_portal:
 

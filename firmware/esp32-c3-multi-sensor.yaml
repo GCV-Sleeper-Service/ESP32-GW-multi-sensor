@@ -139,6 +139,7 @@ debug:
 
 ota:
   - platform: esphome
+    password: !secret ota_password_esp32_c3_multi
 
 # ─── Embedded dashboard approach ─────────────────────────────────
 # The dashboard is compiled into ../dashboard/dashboard.h and served by
@@ -155,7 +156,7 @@ ota:
 # reboot_timeout: 0s — CRITICAL: prevents reboot when no HA connected.
 api:
   encryption:
-    key: "6+Hp4ywnRtYt7IEjB/BpsKbjsI9guOoJeSXJ47ya3/k="
+    key: !secret api_encryption_key_esp32_c3_multi
   reboot_timeout: 0s
 
 # ─── WiFi ────────────────────────────────────────────────────────
