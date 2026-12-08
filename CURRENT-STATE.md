@@ -142,6 +142,7 @@ _Items from postmortems or phase closures that have NOT been acted on._
 | PR #249 review C Q1 | Verify the precondition for dev_buffer_newest_(): it returns the last logical epoch, not the maximum of a pre-populated out-of-order filled buffer. Decide maximum-epoch seeding or an enforced empty/ordered-buffer precondition before reuse. | **Open question** — route to R10 production and tests. R8 calls the fixed restore once at boot after the old restore; no live-board failure is established and R1/H2 remain unchanged. |
 | Process review after R8 (operator, 2026-12-08) | Try Gemini 4 Hydrogen as a coding agent: replay a completed public step on a machine that is not the build host, and compare its diff and its usage with Codex's PR | **Deferred** — revisit at R17; the Antigravity extension is disabled on the build host |
 | SEC-ADR-001 amendment 2026-12 (v7.7.1.5) | ESPHome's OTA page now recommends encryption in place of a password, from ESPHome 2026.9.0 on; ESPHome 2026.4.1, pinned through v1.0 (PLAN-016), offers only the password | **Deferred** — the upgrade spike U1 |
+| R18a review C Q1 | Move live device-test authentication out of curl command arguments to reduce local exposure during process startup | **Deferred** — script hardening. R18a updates the login source and preserves the existing curl call sites. |
 
 ## Stale Documents Requiring Update Before Use
 

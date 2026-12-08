@@ -73,7 +73,7 @@ All three OTA uploads succeeded. The checkout returned to satellite mode and `gi
 
 ## GitHub browser jobs
 
-Observed on version-bump head `4221fc9`. Final-head checks are pending.
+All seven jobs passed on version-bump head `4221fc9`. The table records the independently verified results on `d74434e`, the head reviewed by A and C. Final-head checks are pending Review B.
 
 | Fixture | Result |
 |---|---|
