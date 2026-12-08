@@ -143,6 +143,7 @@ _Items from postmortems or phase closures that have NOT been acted on._
 | Process review after R8 (operator, 2026-12-08) | Try Gemini 4 Hydrogen as a coding agent: replay a completed public step on a machine that is not the build host, and compare its diff and its usage with Codex's PR | **Deferred** — revisit at R17; the Antigravity extension is disabled on the build host |
 | SEC-ADR-001 amendment 2026-12 (v7.7.1.5) | ESPHome's OTA page now recommends encryption in place of a password, from ESPHome 2026.9.0 on; ESPHome 2026.4.1, pinned through v1.0 (PLAN-016), offers only the password | **Deferred** — the upgrade spike U1 |
 | R18a review C Q1 | Move live device-test authentication out of curl command arguments to reduce local exposure during process startup | **Deferred** — script hardening. R18a updates the login source and preserves the existing curl call sites. |
+| R18a inline Copilot 4847751770 | Reorder the allowed punctuation in the management password placeholder in `secrets/secrets-example.yaml` so the final hyphen cannot be mistaken for part of the closing delimiter | **Deferred** — next update to the secrets example. The R18a example is a checksum-verified supplied file. |
 
 ## Stale Documents Requiring Update Before Use
 

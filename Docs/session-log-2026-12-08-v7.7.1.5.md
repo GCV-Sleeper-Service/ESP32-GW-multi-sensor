@@ -73,7 +73,7 @@ All three OTA uploads succeeded. The checkout returned to satellite mode and `gi
 
 ## GitHub browser jobs
 
-All seven jobs passed on version-bump head `4221fc9`. The table records the independently verified results on `d74434e`, the head reviewed by A and C. Final-head checks are pending Review B.
+All seven jobs passed on version-bump head `4221fc9` and A/C-reviewed head `d74434e`. The table records the verified check runs on `3388c96`, the head reviewed by B. The closing documentation commit is checked separately by the final PR body gate.
 
 | Fixture | Result |
 |---|---|
