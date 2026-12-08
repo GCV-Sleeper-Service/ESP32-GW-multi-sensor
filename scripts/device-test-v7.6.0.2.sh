@@ -21,8 +21,12 @@ set -uo pipefail
 
 AGG_IP="${1:-192.168.120.191}"
 AGG_HOST="http://${AGG_IP}"
-AUTH_USER="ESPadmin"
-AUTH_PASS="ESPpass100"
+if [[ -z "${ESP_USER:-}" || -z "${ESP_PASS:-}" ]]; then
+  echo "ERROR: ESP_USER and ESP_PASS must be set in your shell (SEC-003). This script holds no login." >&2
+  exit 1
+fi
+AUTH_USER="${ESP_USER}"
+AUTH_PASS="${ESP_PASS}"
 REBOOT_WAIT=40
 POLL_WAIT=10
 

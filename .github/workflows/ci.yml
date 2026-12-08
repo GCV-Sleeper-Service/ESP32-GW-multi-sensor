@@ -103,6 +103,7 @@ jobs:
           gateway_mgmt_username: "ci-user"
           gateway_mgmt_password: "ci-password"
           EOF_SECRETS
+          python -c 'import base64, os, secrets; print("api_encryption_key_esp32_c3_multi: \"%s\"" % base64.b64encode(os.urandom(32)).decode()); print("ota_password_esp32_c3_multi: \"%s\"" % secrets.token_hex(16))' >> firmware/secrets.yaml
 
       - name: Minify dashboard
         if: steps.paths.outputs.docs_only != 'true'
