@@ -82,19 +82,9 @@ BUG-078 (v7.6.0.1) fixed the `init_response_()` HTTP status code mapping that wa
 
 ---
 
-### RV-04 — History Endpoint: First-Pass Mitigation Only
+### RV-04 — History Endpoint: Resolved in v7.7.1.1
 
-**Risk rating:** LOW (post-V2), MEDIUM (pre-V2)  
-**Status:** Partially mitigated by V2-E  
-
-**Description:**  
-Issue #139 identifies a heap exhaustion crash when `/api/v2/history/` is called on an ESP32-C3 with a large history payload. The full fix (chunked streaming, Phase 7) requires changes to `SegmentSnapshot` and the persistence architecture that are out of scope for Phase V.
-
-**Mitigation in V2-E:**  
-`csv.reserve()` in `handle_history_()` is capped at `MIN(estimated_bytes, 60000)`. Auth is added to `/history/` and `/api/v2/history/` so that anonymous callers cannot trigger the allocation. This reduces (but does not eliminate) the risk: an authenticated attacker with valid credentials could still trigger a large allocation.
-
-**Full resolution path:**  
-Phase 7 per-device persistence engine with chunked CSV streaming (tracked in #139 and `Docs/archive/planning-2026-05/v7.7-implementation-plan.md`).
+**Status:** Resolved in v7.7.1.1 (PR #226): chunked history streaming fixed the heap exhaustion of issue #139 (amendment 2026-11, item 6). The history endpoints are public since v7.6.9.0 (SEC-002). The first-pass mitigation that this section described, and its resolution path, are history; v7.7.1.5 removed them from this file (amendment 2026-12).
 
 ---
 
@@ -206,12 +196,12 @@ Rationale:
 | RV-01 Basic Auth eavesdropping | mbedTLS integration (Phase E) | v8.0.x |
 | RV-02 TLS infeasibility | Same as RV-01 | v8.0.x |
 | RV-03 Status field exposure | V2-D (partial) + Phase E (full) | v7.6.8.0 partial / v8.0.x full |
-| RV-04 History heap exhaustion | Phase 7 chunked streaming (#139) | v7.7.x |
+| RV-04 History heap exhaustion | Resolved: chunked streaming (#139, PR #226) | v7.7.1.1 |
 | RV-05 Import session timeout | Phase E rewrite or timeout guard | v8.0.x or later |
 | RV-06 Manifest topology disclosure | Phase E credential propagation | v8.0.x |
 | RV-07 `/api/v2/live` unauthenticated | Phase E credential propagation | v8.0.x |
-| RV-08 Secrets in the public repository | Management login removed from seven named files (restart housekeeping PR); live-script cleanup and board-secret rotation remain pending (SEC-003) | v7.7.1.5 |
-| RV-09 Native OTA without a password | Per-board OTA password (SEC-003) | v7.7.1.5 |
+| RV-08 Secrets in the public repository | Resolved for .173, .189 and .191: per-board `!secret` entries, new values and a new management login, live test scripts without a login (SEC-004, amendment 2026-12) | v7.7.1.5 |
+| RV-09 Native OTA without a password | Resolved for .173, .189 and .191: a per-board OTA password (SEC-004, amendment 2026-12) | v7.7.1.5 |
 
 ---
 
@@ -225,6 +215,16 @@ _Added 2026-11-14 by the restart housekeeping PR. It records what changed since 
 4. **RV-08, secrets in the public repository.** The management password, the native API key and the bootstrap OTA and fallback-AP passwords are in tracked files. The restart housekeeping PR removes the management login only from the seven files listed in the housekeeping record §3. Live test scripts and historical prompts/session logs still contain literals; this is not a repository-wide scrub. Live-script cleanup and changing every board secret remain work for v7.7.1.5 (SEC-003). Git history keeps the old values, so only rotation makes them useless.
 5. **RV-09, native OTA without a password.** The `ota:` block of `firmware/esp32-c3-multi-sensor.yaml` sets no password, so any device on the LAN can upload firmware to a board on project firmware. v7.7.1.5 adds a per-board OTA password (SEC-003).
 6. **RV-04 is resolved.** v7.7.1.1 (PR #226) fixed history heap exhaustion with chunked streaming. The two history coverage rows retain the RV-04 identifier for traceability to the original risk, not as an active residual heap-exhaustion claim. The older RV-04 narrative and resolution-tracking target above are superseded by this amendment. Their cleanup is routed to v7.7.1.5; the separate WROOM export acceptance measurement remains routed to the Phase 7 closure step (v7.7.3.3) in `CURRENT-STATE.md`.
+
+## Amendment 2026-12 (v7.7.1.5, R18a)
+
+_Added 2026-12-08 by the planning session for R18a; it reaches `main` with the pull request of v7.7.1.5. The amendment 2026-11 above stays as written._
+
+1. **RV-08 and RV-09 are resolved for .173, .189 and .191 (SEC-004).** The native API key and the OTA password of each board are per-board `!secret` entries of the git-ignored `firmware/secrets.yaml`: the render template, `firmware/esp32-c3-multi-sensor.yaml` and both bootstrap YAMLs, whose fallback-AP passwords move too. The three boards get new values and a new management login in one sitting, and the session log of v7.7.1.5 records their status codes. The live test scripts take the login from `$ESP_USER` and `$ESP_PASS`. Git history keeps the old values; after this step they no longer open these three boards.
+2. **Boards outside R18a.** The WROOM .170 is retired on v7.7.1.3 (PLAN-050). The test boards .180 and .184 get the new secrets when they next get project firmware (PLAN-054). Before any Internet route, the re-publish gate of `Docs/plan-of-record.md` section 8 is checked again.
+3. **The aggregator's satellites.** .191 polls .189 alone: R18a removes .170 from its compile-time list, which sets the number of its satellite slots to one; at its first boot v7.7.1.5 replaces the saved list of two satellites by that list.
+4. **RV-04.** Its superseded narrative and resolution target are replaced by the resolution of v7.7.1.1 (item 6 of the amendment 2026-11), and its heading names the resolution. The WROOM export measurement that item 6 routed to v7.7.3.3 is a recorded coverage gap: no WROOM board stays in the plan (PLAN-053).
+5. **OTA encryption.** ESPHome's OTA page now recommends encryption in place of a password ("Not recommended for new devices, use encryption instead"); encryption needs ESPHome 2026.9.0 or newer. ESPHome 2026.4.1, pinned through v1.0 (PLAN-016), offers only the password; the upgrade spike U1 looks at it again.
 
 ---
 
