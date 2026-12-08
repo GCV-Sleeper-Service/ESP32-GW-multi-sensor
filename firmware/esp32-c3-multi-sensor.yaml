@@ -1,4 +1,4 @@
-# ESP32-C3 Multi-Sensor Gateway - v7.7.1.4
+# ESP32-C3 Multi-Sensor Gateway - v7.7.1.5
 #
 # Current package summary
 # - ESP32-C3 SuperMini gateway for multiple ThermoPro TP357 BLE sensors
@@ -53,7 +53,7 @@ esphome:
       priority: -100
       then:
         - lambda: |-
-            register_history_handler(id(web_base), "${mgmt_auth_username}", "${mgmt_auth_password}", "v7.7.1.4");
+            register_history_handler(id(web_base), "${mgmt_auth_username}", "${mgmt_auth_password}", "v7.7.1.5");
             id(dashboard_link).publish_state(
               "Dashboard: /dashboard or /dashboard.html — Download: /dashboard-download");
     - # Priority 600: run after WiFi and SNTP are available.
@@ -139,6 +139,7 @@ debug:
 
 ota:
   - platform: esphome
+    password: !secret ota_password_esp32_c3_multi
 
 # ─── Embedded dashboard approach ─────────────────────────────────
 # The dashboard is compiled into ../dashboard/dashboard.h and served by
@@ -155,7 +156,7 @@ ota:
 # reboot_timeout: 0s — CRITICAL: prevents reboot when no HA connected.
 api:
   encryption:
-    key: "6+Hp4ywnRtYt7IEjB/BpsKbjsI9guOoJeSXJ47ya3/k="
+    key: !secret api_encryption_key_esp32_c3_multi
   reboot_timeout: 0s
 
 # ─── WiFi ────────────────────────────────────────────────────────

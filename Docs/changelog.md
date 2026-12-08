@@ -2,6 +2,14 @@
 
 All notable changes to the ESP32-C3 Multi-Sensor BLE Gateway.
 
+## [v7.7.1.5] - 2026-12-08 - Phase 7: Per-Board Secrets
+
+- `firmware/esp32-c3-multi-sensor.yaml`, `scripts/render_sensor_config.py` and the bootstrap files `firmware/bootstrap/esp32-n16r8-gw-1.yaml` and `firmware/bootstrap/esp32-wroom-32d.yaml` use per-board `api_encryption_key_` and `ota_password_` entries. Both bootstrap files also use per-board `fallback_ap_password_` entries (SEC-004).
+- `scripts/device-test-v7.6.0.1.sh`, `scripts/device-test-v7.6.0.2.sh` and `scripts/device-test-v7.6.0.3.sh` read the management login from the environment. The Python command in the `Create temporary compile secrets` step of `.github/workflows/ci.yml` generates temporary C3 API and OTA values.
+- `.191` polls only `.189` with `MAX_SATELLITES` set to 1. `.170` is retired (PLAN-050).
+- OTA images used 1,316,624 B (74.4%) for .173, 1,443,776 B (81.6%) for .189 and 944,768 B (30.0%) for .191. All three deployments passed login, history and OTA authentication checks.
+- Applied the supplied agent guidance, decision log, plan of record, security ADR, secrets example, review prompt, operator guide and session handoff.
+
 ## [v7.7.1.4] - 2026-12-03 - Phase 7: Per-Device Boot Restore and Retention Budget
 
 ### Amendment 1 — operator decision 2026-12-05

@@ -23,8 +23,12 @@ set -uo pipefail
 AGG_IP="${1:-192.168.120.191}"
 SAT_URL="${2:-http://192.168.120.189}"
 AGG_HOST="http://${AGG_IP}"
-REBOOT_USER="ESPadmin"
-REBOOT_PASS="ESPpass100"
+if [[ -z "${ESP_USER:-}" || -z "${ESP_PASS:-}" ]]; then
+  echo "ERROR: ESP_USER and ESP_PASS must be set in your shell (SEC-003). This script holds no login." >&2
+  exit 1
+fi
+REBOOT_USER="${ESP_USER}"
+REBOOT_PASS="${ESP_PASS}"
 REBOOT_WAIT=40          # seconds to wait after reboot
 POLL_WAIT=35            # seconds to wait for poll cycle pickup
 

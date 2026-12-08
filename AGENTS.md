@@ -123,8 +123,9 @@ A template sensor that has a `lambda:` MUST NOT use `update_interval: never`: ES
 
 Production boards:
 - C3 satellite: `192.168.120.189`
-- WROOM satellite: `192.168.120.170`  
 - S3 aggregator: `192.168.120.191`
+
+The WROOM `192.168.120.170` is retired on v7.7.1.3: never flash, test or poll it (PLAN-050).
 
 Flash via OTA (never use `esphome run`, use `esphome upload --device=IP`):
 ```bash

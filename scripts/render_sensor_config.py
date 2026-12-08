@@ -11,7 +11,7 @@ from typing import Dict, List
 
 from sensor_manifest_lib import ManifestError, fixture_manifest, load_aggregator_config, load_board_profile, load_gateway_config, load_manifest, manifest_v2
 
-VERSION = "7.7.1.4"
+VERSION = "7.7.1.5"
 ROOT = Path(__file__).resolve().parents[1]
 GATEWAY_MANIFEST_H_PATH = ROOT / "src" / "gateway_manifest.h"
 AGGREGATOR_CONFIG_H_PATH = ROOT / "src" / "aggregator_config.h"
@@ -937,13 +937,15 @@ def generate_board_yaml(
     # OTA
     lines.append("ota:")
     lines.append("  - platform: esphome")
+    secret_suffix = esphome_name.replace("-", "_")
+    lines.append(f"    password: !secret ota_password_{secret_suffix}")
     lines.append("")
 
     # API
     lines.append("# ─── Home Assistant API ──────────────────────────────────────────")
     lines.append("api:")
     lines.append("  encryption:")
-    lines.append('    key: "6+Hp4ywnRtYt7IEjB/BpsKbjsI9guOoJeSXJ47ya3/k="')
+    lines.append(f"    key: !secret api_encryption_key_{secret_suffix}")
     lines.append("  reboot_timeout: 0s")
     lines.append("")
 
