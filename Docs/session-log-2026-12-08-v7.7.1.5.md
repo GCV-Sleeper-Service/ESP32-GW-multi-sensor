@@ -87,4 +87,4 @@ Observed on version-bump head `4221fc9`. Final-head checks are pending.
 
 ## Review waits
 
-Pending.
+2026-12-08, approximately 13:06 PST. Ended the turn at `inline WAIT` after Gemini posted and while Copilot remained outstanding. The operator requested the rerun. It returned `inline PASS` with a partial Copilot review, the Gemini review and Codex's completed status on `6e10deb`.
