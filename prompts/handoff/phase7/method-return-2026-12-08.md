@@ -64,6 +64,7 @@ Lessons 1 to 4 are one row of "Unimplemented Recommendations" in `CURRENT-STATE.
 | Review C | Muse Spark | `5a39795adcd4e01e337d48d850f91d7ad1c3d6c9` | 3 MEDIUM, 4 questions | Three documentation findings upheld and referred to the operator for a planning decision. Questions answered and routed below. |
 | Review B | Gemini 4 Neon in Google Antigravity | `89b42d08383e460b05db313d7dcf07e084a65bf6` | 4 MEDIUM, 3 LOW, 1 cosmetic | Corrected NF-4. Routed fixed-text findings below, with qualifications for NF-7. |
 | Amendment 2 | the planning session | `ab410260edaf2be43f62c99cff23ad3e1f1a247f` | review C F1 to F3, review B NF-1 to NF-3, NF-5, NF-7, NF-8, Copilot's LOW | fixed in the supplied texts |
+| Review B follow-up | Gemini 4 Neon in Google Antigravity | `fc2ffb40e7372b439aeba1a695fec183b48cd7df` | 0 new findings | Confirmed the Amendment 2 fixes and the existing follow-up routes. |
 
 - Before pushing task group 1: `screen PASS at 4d086762dde1ccd91a8d933e1edd67d362be8eb7`
 - Before pushing task group 2: `screen PASS at 434e8e8e646d50e86cf8302d41f0569f72cb855e`
@@ -85,6 +86,10 @@ Lessons 1 to 4 are one row of "Unimplemented Recommendations" in `CURRENT-STATE.
 - screen of pr252-body.md: PASS
 - screen of pr252-final.md: PASS
 - screen PASS at ab410260edaf2be43f62c99cff23ad3e1f1a247f
+- screen PASS at fc2ffb40e7372b439aeba1a695fec183b48cd7df
+- screen of pr252-body.md: PASS
+- screen of pr252-amend2-assessment.md: PASS
+- screen of pr252-amend2-final.md: PASS
 
 ## §7 Process metrics
 
