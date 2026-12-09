@@ -60,7 +60,7 @@ Lessons 1 to 4 are one row of "Unimplemented Recommendations" in `CURRENT-STATE.
 |---|---|---|---|---|
 | Inline | Copilot (incomplete), Gemini, Codex | `434e8e8` (all three) | 1 HIGH, 1 MEDIUM, 1 LOW | Three findings on fixed texts recorded in §8. Codex completed with no findings. |
 | Review C | Muse Spark | `5a39795adcd4e01e337d48d850f91d7ad1c3d6c9` | 3 MEDIUM, 4 questions | Three documentation findings upheld and referred to the operator for a planning decision. Questions answered and routed below. |
-| Review B | Gemini 4 Neon in Google Antigravity | pending | pending | pending |
+| Review B | Gemini 4 Neon in Google Antigravity | `89b42d08383e460b05db313d7dcf07e084a65bf6` | 4 MEDIUM, 3 LOW, 1 cosmetic | Corrected NF-4. Routed fixed-text findings below, with qualifications for NF-7. |
 
 - Before pushing task group 1: `screen PASS at 4d086762dde1ccd91a8d933e1edd67d362be8eb7`
 - Before pushing task group 2: `screen PASS at 434e8e8e646d50e86cf8302d41f0569f72cb855e`
@@ -73,6 +73,9 @@ Lessons 1 to 4 are one row of "Unimplemented Recommendations" in `CURRENT-STATE.
 - screen PASS at 5a39795adcd4e01e337d48d850f91d7ad1c3d6c9
 - screen of pr252-body.md: PASS
 - screen of pr252-inline-assessment.md: PASS
+- screen PASS at 89b42d08383e460b05db313d7dcf07e084a65bf6
+- screen of pr252-body.md: PASS
+- screen of pr252-review-c-assessment.md: PASS
 
 ## §7 Process metrics
 
@@ -80,8 +83,8 @@ Lessons 1 to 4 are one row of "Unimplemented Recommendations" in `CURRENT-STATE.
 |---|---|
 | Producer sessions for this step's prompt (n of N); internal rounds; external rounds (m of M); auditor sessions (PLAN-061) | 1 (session 24; LOW has no session budget); 1; 0 of 0 (LOW: no external audit); 0 |
 | Allowance stops; plan usage before and after each session; open deferred HIGH (PLAN-058, PLAN-061) | 0; the operator's readings of each session, in a comment on this PR; 1 (#248 A1) |
-| Fix-cycle commits after the first review round | 2 |
-| Defects that escaped the prompt gates into agent execution | 7 |
+| Fix-cycle commits after the first review round | 1 (Review B NF-4; excludes record-only disposition commits and Amendment 1) |
+| Defects that escaped the prompt gates into agent execution | 14 |
 | Defects that escaped to devices | 0 (no board) |
 
 ## §8 Recommendations and where each was routed
@@ -98,3 +101,11 @@ Lessons 1 to 4 of R18a (section 5): CURRENT-STATE.md, row "R18a lessons (R8r rec
 - Review C Q2. The audit template distinguishes reconciliation from a new auditor verdict but does not say how to count a separate reconciliation session. Route to R17's reality check.
 - Review C Q3. PLAN-062 and PLAN-063 state new decisions, and the record points to the corresponding guide sections. Route the question about explicit amend targets to R17's reality check.
 - Review C Q4. Rule 5.5 requires narrowing or splitting when containment fails. It does not grant automatic budget resets or authorize repeated narrowing without operator decisions. Route that policy question to R17's reality check.
+- Review B NF-1 through NF-3. The guide loses MEDIUM optionality, the planning-session tally still includes auditors, and the guide's old four-metric requirement conflicts with the expanded list. Refer all three to the operator for a planning decision.
+- Review B NF-4. Corrected the fix-cycle count from two to one. The metrics correction itself is the first review-driven fix.
+- Review B NF-5. PLAN-062 replaces the guide's earlier method check, so the omitted amend target is a traceability gap. Route to R17's reality check.
+- Review B NF-6. File-mode screening lacks the added-line literal and bot-mention checks. Refer to the operator for the check-file production issue.
+- Review B NF-7. The audit-template order repeats Review C F1 and follows the same planning route. Lane coverage still applies before reconciliation is complete; the verdict wording warrants clarification at R17, with no separate dispatch defect recorded.
+- Review B NF-8. Route the stale check output to future check-file production and the missing PLAN-060 changelog reference to R17's reality check.
+
+The escaped-defect count counts the shared ordering defect once, counts the two distinct cosmetic omissions in NF-8 separately, and excludes the agent's NF-4 counting error.
