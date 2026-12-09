@@ -56,6 +56,26 @@ Lessons 1 to 4 are one row of "Unimplemented Recommendations" in `CURRENT-STATE.
 
 ## §6 Review findings by severity
 
+| Round | Reviewers | Head reviewed | Findings by severity | Disposition |
+|---|---|---|---|---|
+| Inline | Copilot, Gemini | pending | pending | pending |
+| Review C | Muse | pending | pending | pending |
+| Review B | Gemini 4 Neon in Google Antigravity | pending | pending | pending |
+
+- Before pushing task group 1: `screen PASS at 4d086762dde1ccd91a8d933e1edd67d362be8eb7`
+
 ## §7 Process metrics
 
+| Metric | Value |
+|---|---|
+| Producer sessions for this step's prompt (n of N); internal rounds; external rounds (m of M); auditor sessions (PLAN-061) | 1 (session 24; LOW has no session budget); 1; 0 of 0 (LOW: no external audit); 0 |
+| Allowance stops; plan usage before and after each session; open deferred HIGH (PLAN-058, PLAN-061) | 0; the operator's readings of each session, in a comment on this PR; 1 (#248 A1) |
+| Fix-cycle commits after the first review round | 0 |
+| Defects that escaped the prompt gates into agent execution | 0 |
+| Defects that escaped to devices | 0 (no board) |
+
 ## §8 Recommendations and where each was routed
+
+Lessons 1 to 4 of R18a (section 5): CURRENT-STATE.md, row "R18a lessons (R8r record, §5)"
+
+none so far
