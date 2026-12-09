@@ -62,7 +62,7 @@ Give `git rev-parse` one revision in each call. Fill this table and show it to t
 | HowTo pin | The tag still names the commit in the process guide | The last command above |
 | State file | `Last verified` and `Next action` | `CURRENT-STATE.md`, lines 3 and 4 |
 | Plan of record | "You are here" agrees with `main` | `Docs/plan-of-record.md`, section 2 |
-| Runner models | Each model in the list of `.github/workflows/external-review.yml`, with its retirement date if Google names one. A model to retire or to add is a small LOW pull request, then a dry run (PLAN-041) | Google's page "Model versions and lifecycle", read today |
+| Runner models | Until September 2027, "skipped until 2027-09 (operator)" (PLAN-071). From then: each model in the list of `.github/workflows/external-review.yml`, with its retirement date if Google names one. A model to retire or to add is a small LOW pull request, then a dry run (PLAN-041) | From September 2027: Google's page "Model versions and lifecycle", read today |
 | Environment | The operator's news from the build host and the boards, or "none" | The operator's message |
 | Disagreements | Each one, and which source is wrong | The order above |
 

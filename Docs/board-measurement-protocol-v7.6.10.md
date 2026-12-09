@@ -21,7 +21,7 @@ _Updated: 2026-05-05 — corrected IPs, added BUG-084 stress test guidance._
 | Board | board_id | IP | Serial | Role |
 |---|---|---|---|---|
 | ESP32-C3 SuperMini | esp32-c3-supermini | 192.168.120.189 | — | Satellite (existing) |
-| ESP32-WROOM-32D | esp32-wroom-32d | 192.168.120.170 | — | Satellite (existing) |
+| ESP32-WROOM-32D | esp32-wroom-32d | 192.168.120.170 | — | Retired on v7.7.1.3 (PLAN-050): never polled |
 | ESP32-S3-DevKitC1-N16R8 | esp32-s3-devkitc1-n16r8 | 192.168.120.191 | /dev/ttyACM0 | Aggregator (existing) |
 | ESP32-S3 SuperMini | esp32-s3-supermini-4m | 192.168.120.173 | TBD | Satellite (new) |
 | ESP32-C5-WROOM-1U | esp32-c5-wroom1u-8m | 192.168.120.180 | TBD | Satellite (new) |
@@ -109,8 +109,8 @@ web_server:
   version: 3
   log: false
   auth:
-    username: ESPadmin
-    password: ESPpass100
+    username: !secret gateway_mgmt_username
+    password: !secret gateway_mgmt_password
 
 debug:
 
@@ -152,7 +152,7 @@ curl -s http://<BOARD_IP>/sensor/heap_fragmentation/state
 curl -s http://<BOARD_IP>/sensor/uptime/state
 
 # If the board has the full firmware with /api/status/full:
-curl -s -u ESPadmin:ESPpass100 http://<BOARD_IP>/api/status/full | jq '{
+curl -s -u "$ESP_USER:$ESP_PASS" http://<BOARD_IP>/api/status/full | jq '{
   version, httpd_stack_watermark_bytes, free_heap, min_free_heap,
   uptime_seconds, psram_size, flash_size
 }'
@@ -187,19 +187,13 @@ The v7.6.10.0 baselines are already captured (see measurement log). To refresh:
 
 ```bash
 # C3
-curl -s -u ESPadmin:ESPpass100 http://192.168.120.189/api/status/full | jq '{
+curl -s -u "$ESP_USER:$ESP_PASS" http://192.168.120.189/api/status/full | jq '{
   version, httpd_stack_watermark_bytes, free_heap, min_free_heap, uptime_seconds
 }'
 bash scripts/stress-test-httpd-stack.sh 192.168.120.189
 
-# WROOM
-curl -s -u ESPadmin:ESPpass100 http://192.168.120.170/api/status/full | jq '{
-  version, httpd_stack_watermark_bytes, free_heap, min_free_heap, uptime_seconds
-}'
-bash scripts/stress-test-httpd-stack.sh 192.168.120.170
-
 # S3
-curl -s -u ESPadmin:ESPpass100 http://192.168.120.191/api/status/full | jq '{
+curl -s -u "$ESP_USER:$ESP_PASS" http://192.168.120.191/api/status/full | jq '{
   version, httpd_stack_watermark_bytes, free_heap, min_free_heap, uptime_seconds
 }'
 bash scripts/stress-test-httpd-stack.sh 192.168.120.191 --concurrent=8
