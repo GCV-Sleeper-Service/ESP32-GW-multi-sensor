@@ -169,7 +169,7 @@ The reconciliation writer (one of the auditors, designated by the operator, OR a
 3. **List unique findings per auditor.**
 4. **Update the counts** — a HIGH that no single peer raised counts like any other.
 5. **Attribution table** — map each finding in the reconciled output to its source auditor.
-6. **Lane-coverage proof** — confirm the consolidated peer reports collectively cover all four audit lanes (Doctrine / Code-coherence / Device-evidence / Drift-lint). If a lane is uncovered, the reconciliation writer must explicitly perform that lane's checks before issuing a final verdict.
+6. **Lane-coverage proof** — confirm the consolidated peer reports collectively cover all four audit lanes (Doctrine / Code-coherence / Device-evidence / Drift-lint). If a lane is uncovered, the reconciliation writer must explicitly perform that lane's checks before completing the reconciliation.
 
 The producer decides dispatch under contract rule 5.5. No verdict calls a further auditor: the budget of contract rule 5.4 holds (PLAN-057, PLAN-058).
 
@@ -185,7 +185,7 @@ For LOW, steps 4 to 8 and the audit part of step 9 are not applicable; lint, the
 2. Open the bundle PR (status: draft or ready-for-review).
 3. Run `bash scripts/lint-prompts.sh --baseline main` and confirm exit 0.
 4. MEDIUM: launch one independent auditor using this template. HIGH: launch two independent auditors from different model families, in parallel.
-   Before step 4, the internal rounds of contract rule 5.4 run; they do not replace the audit of step 4. PLAN-037 and PLAN-041 name the auditors.
+   The internal rounds of contract rule 5.4 run within its budget, the first before step 4; they do not replace the audit of step 4. PLAN-037 and PLAN-041 name the auditors.
 5. Collect the single MEDIUM audit report or both HIGH audit reports as separate Markdown files in `prompts/handoff/<phase>/`.
 6. Assemble the action list under contract rule 5.5.
 7. Apply fixes in the bundle PR; commit and push.
@@ -223,7 +223,7 @@ For HIGH: minimum viable is NOT permitted. Full audits by both independent audit
 | v1.7 | 2026-11-24 | R6 (PLAN-046): the review-pipeline line under the tier table names the places of review B: the runner, Gemini 4 Neon in AI Studio, or Muse on a step without review C. |
 | v1.8 | 2026-11-25 | R6 (PLAN-047): review B in Google Antigravity, the runner its fallback; the auditors of each tier and their sessions; public data only for a Gemini session; the header table of every report (§3). |
 | v1.9 | 2026-11-25 | R6 (PLAN-048): at most three internal rounds per planning session, in place of at most two per step: the tier table, §7 (the note under step 4) and §9. |
-| v2.0 | 2026-12-08 | R8r (PLAN-056 to PLAN-058, PLAN-065): no zero-HIGH loop and no escalation to a third auditor; the producer decides each finding under contract rule 5.5 within the budget of rule 5.4; a Gemini session gets two staged files; §7 steps 6, 8, 9 and 10 follow; §9 removed, the metrics are the metric line of process guide §6.2. |
+| v2.0 | 2026-12-08 | R8r (PLAN-056 to PLAN-058, PLAN-060, PLAN-065): no zero-HIGH loop, no third auditor; findings decided under contract rules 5.4 and 5.5; two staged files for Gemini; §7 steps 6, 8, 9 and 10 follow; §9 removed for the metric line of process guide §6.2. |
 
 ---
 

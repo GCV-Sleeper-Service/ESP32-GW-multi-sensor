@@ -77,7 +77,7 @@ Quality, functionality and security come before speed. No estimate justifies ski
 - The unit is one session: one sitting of the operator in which one pull request is dispatched, reviewed and merged, or one operator task is done.
 - An estimate is a range. Its low end is the planned length of the step. Its high end adds 40 %, rounded up.
 - Sessions to go to a milestone: add the estimates of the rows that are not done, up to the row of the milestone. R15 is not counted.
-- "Actual (sessions)" records what a step took, as "planning N, operator M" (PLAN-045). Planning: the producer and audit sessions of the step's gate record, plus the session that closed the step. Operator: the sittings from dispatch to merge, read from the PR's timeline; the operator corrects it. The PR of the next step writes it, from a line that the planning session gives. The rows before R4 were filled from the records and the PR timelines on 2026-11-22: a sitting there is a run of activity on the PR without a gap of 3 hours.
+- "Actual (sessions)" records what a step took, as "planning N, operator M" (PLAN-045). Planning: the producer sessions of the step's gate record, plus the session that closed the step; its auditor sessions are in its metric line (PLAN-061). Operator: the sittings from dispatch to merge, read from the PR's timeline; the operator corrects it. The PR of the next step writes it, from a line that the planning session gives. The rows before R4 were filled from the records and the PR timelines on 2026-11-22: a sitting there is a run of activity on the PR without a gap of 3 hours.
 - A forecast is computed, never typed in: the day of the last completed step, plus the sessions to go divided by the operator's pace in sessions a week. It is computed again when a step completes. This file stores no forecast date, because it would be stale after every step.
 
 ## 5. Steps: scope and done-when
@@ -293,7 +293,7 @@ Eight moves. The binding text is in `Docs/development-process-guide.md` §2; thi
 5. Evidence check before the merge: the agent runs the check block `body <PR#> final` as the last step of its last round and posts its last line, `body final PASS at <commit>`; the operator confirms that the commit is the head, and runs it again only if a commit came after (PLAN-046). The PR body holds the gate outputs, the per-item verification and the device evidence. The branch holds the session log, the consolidated audit, `CURRENT-STATE.md`, the changelog entry, and this file with the step's row marked.
 6. Merge and tag, by the operator.
 7. Post-merge check: the operator updates the checkout on the build host to `main`, and the boards that the step flashed report the new version; the planning session checks `main` and `VERSION` at its next restart check (PLAN-043).
-8. Metrics and step closure. The agent fills the process-metrics block of the consolidated audit, with the producer and audit numbers of the gate record. The planning session reads the merged PR and the audit, and corrects the next prompt at its gate.
+8. Metrics and step closure. The agent fills the process-metrics block of the consolidated audit, with the metric line of the gate record (process guide §6.2). The planning session reads the merged PR and the audit, and corrects the next prompt at its gate.
 
 ## 7. One code step with reviews A, B and C
 

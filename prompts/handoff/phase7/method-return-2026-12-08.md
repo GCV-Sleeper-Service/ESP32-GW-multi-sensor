@@ -29,6 +29,8 @@ Also in this PR: the ladder row 12a of this step; R7's "Actual (sessions)" `–`
 
 Wording: the master plan's draft rows say "reviewer sessions" for the sessions of the external auditors. The rows and the rules here say "auditor sessions", so that they are not confused with reviews A, B and C of a PR.
 
+Amendment 2 (2026-12-09, after reviews C and B of PR #252) carries the same items into places that the first texts missed or got wrong: contract rule 5.4 (the first internal round comes before the first external round; review C F1), 5.5 (wording; Copilot) and 7.13 (the waits handed back; F3); process guide §3.1 (MEDIUM's further round stays optional, PLAN-044; review B NF-1), §6.2 and §2.5 item 4(c) (the metric line; NF-3); plan of record §4 (the count; NF-2) and §6 item 8 (the metric line; F2); audit template §6 item 6, §7 step 4 and its changelog (NF-7, NF-8); PLAN-062's amend target (NF-5); and two rows of `CURRENT-STATE.md` that route what stays open.
+
 ## §3 The measure of "only removes text"
 
 The five method files are `prompts/producer-contract.md`, `Docs/development-process-guide.md`, `Docs/templates/prompt-audit-template.md`, `Docs/planner-start-here.md` and `prompts/phase7/consolidated-audit-template-phase7.md`. Against `main`, they must lose more lines than they gain, and more words, because each rule here is one physical line. The check file's PRE-PR block measures both with `git diff --numstat` and `git diff --word-diff=porcelain` and prints them. The decision log, the plan of record and `CURRENT-STATE.md` are records, not rules, and are not counted. The batch prompt, a reference text under the contract, changes words in two rows and one line for item (j) and is not counted either; the gate record gives its own counts.

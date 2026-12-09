@@ -164,7 +164,7 @@ Before a PR may be marked "Ready to merge," the branch MUST contain:
    The minimum consolidated audit must contain:
    - **(a)** Review findings grouped by severity
    - **(b)** Agent autonomous decisions taken without human input
-   - **(c)** Prompt quality metrics per §6.2 — fix cycles, checkpoint saves, preventable review findings, and agent autonomous decisions (each classified as helpful / harmful / neutral). Include a one-line summary judgment.
+   - **(c)** Prompt quality metrics per §6.2 — fix cycles, checkpoint saves, preventable review findings, agent autonomous decisions (each classified as helpful / harmful / neutral), and the metric line (PLAN-061). Include a one-line summary judgment.
    - **(d)** A list of unimplemented recommendations and where each was routed (issue # / `CURRENT-STATE.md` entry / explicitly closed-as-wontfix with reason)
 5. **Next-step session handoff updates** — if the next step's prompts need changes based on what this step discovered, edit them in this PR.
 6. **Recommendation routing** — if this step produced new recommendations, each one is recorded in CURRENT-STATE.md "Unimplemented Recommendations" OR opened as a GitHub Issue. No third option.
@@ -204,7 +204,7 @@ The files of a step's bundle, their names and the rules that each must meet are 
 | Tier | Phase 7 steps | Producer audit before dispatch | Prompt style |
 |---|---|---|---|
 | LOW | v7.7.1.2 | Lint + one internal round (contract rule 5.4); embedded code compiled on a scratch branch before dispatch (PLAN-042) | Intent and acceptance criteria |
-| MEDIUM | v7.7.1.3, v7.7.2.1, v7.7.2.3, v7.7.3.1, v7.7.3.2 | Lint + internal rounds, a further one when a round or an external audit finds a new HIGH or MEDIUM, and one independent auditor (PLAN-037), within the budget of contract rule 5.4 (PLAN-057); embedded code compiled on a scratch branch before dispatch (PLAN-042) | Intent and acceptance criteria; prescribe only interface contracts |
+| MEDIUM | v7.7.1.3, v7.7.2.1, v7.7.2.3, v7.7.3.1, v7.7.3.2 | Lint + internal rounds, a further one optional when a round or an external audit finds a new HIGH or MEDIUM, and one independent auditor (PLAN-037), within the budget of contract rule 5.4 (PLAN-057); embedded code compiled on a scratch branch before dispatch (PLAN-042) | Intent and acceptance criteria; prescribe only interface contracts |
 | HIGH | v7.7.1.4, v7.7.2.2, v7.7.3.3 | Lint + internal rounds, a further one when a round or an external audit finds a new HIGH or MEDIUM, and two auditors from different model families (PLAN-037, PLAN-041), reconciled in one file, within the budget of contract rule 5.4 (PLAN-057); embedded code compiled on a scratch branch before dispatch | Prescriptive allowed |
 
 Transition (PLAN-017): the Batch 2 prompts of May 2026 (v7.7.1.2-v7.7.1.4) are not dispatched. They are re-produced under the method of record and audited at their tier before dispatch; the compile of v7.7.1.4's embedded code runs once v7.7.1.3 is on `main`. Embedded code of any tier that needs the step before it is compiled once that step is on `main`, in the pre-dispatch gate of §2.1 item 6 (PLAN-042).
@@ -340,7 +340,7 @@ Track per phase:
 
 ### 6.2 Prompt Quality Score
 
-> _The audit deliverable in §2.5 item 4(c) feeds these KPIs. Every consolidated audit must record all four metrics below._
+> _The audit deliverable in §2.5 item 4(c) feeds these KPIs. Every consolidated audit must record all the metrics below._
 
 For each consolidated audit, record:
 
