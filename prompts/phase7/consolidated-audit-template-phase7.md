@@ -91,8 +91,8 @@ List every change the agent made that was NOT explicitly specified in the prompt
 
 | Metric | Value |
 |---|---|
-| Producer sessions for this step's prompt | |
-| Audit sessions for this step's prompt | |
+| Producer sessions for this step's prompt (n of N); internal rounds; external rounds (m of M); auditor sessions (PLAN-061) | |
+| Allowance stops; plan usage before and after each session; open deferred HIGH (PLAN-058, PLAN-061) | |
 | Fix-cycle commits after the first review round | |
 | Defects that escaped the prompt gates into agent execution | |
 | Defects that escaped to devices | |
