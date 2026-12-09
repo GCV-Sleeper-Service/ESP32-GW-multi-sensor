@@ -63,6 +63,7 @@ Lessons 1 to 4 are one row of "Unimplemented Recommendations" in `CURRENT-STATE.
 | Inline | Copilot (incomplete), Gemini, Codex | `434e8e8` (all three) | 1 HIGH, 1 MEDIUM, 1 LOW | Three findings on fixed texts recorded in §8. Codex completed with no findings. |
 | Review C | Muse Spark | `5a39795adcd4e01e337d48d850f91d7ad1c3d6c9` | 3 MEDIUM, 4 questions | Three documentation findings upheld and referred to the operator for a planning decision. Questions answered and routed below. |
 | Review B | Gemini 4 Neon in Google Antigravity | `89b42d08383e460b05db313d7dcf07e084a65bf6` | 4 MEDIUM, 3 LOW, 1 cosmetic | Corrected NF-4. Routed fixed-text findings below, with qualifications for NF-7. |
+| Amendment 2 | the planning session | `ab410260edaf2be43f62c99cff23ad3e1f1a247f` | review C F1 to F3, review B NF-1 to NF-3, NF-5, NF-7, NF-8, Copilot's LOW | fixed in the supplied texts |
 
 - Before pushing task group 1: `screen PASS at 4d086762dde1ccd91a8d933e1edd67d362be8eb7`
 - Before pushing task group 2: `screen PASS at 434e8e8e646d50e86cf8302d41f0569f72cb855e`
@@ -78,6 +79,12 @@ Lessons 1 to 4 are one row of "Unimplemented Recommendations" in `CURRENT-STATE.
 - screen PASS at 89b42d08383e460b05db313d7dcf07e084a65bf6
 - screen of pr252-body.md: PASS
 - screen of pr252-review-c-assessment.md: PASS
+- screen PASS at a0b0e3a71ef0ec2005324638e9b1a1428e9bab41
+- screen of pr252-body.md: PASS
+- screen of pr252-review-b-assessment.md: PASS
+- screen of pr252-body.md: PASS
+- screen of pr252-final.md: PASS
+- screen PASS at ab410260edaf2be43f62c99cff23ad3e1f1a247f
 
 ## §7 Process metrics
 
@@ -85,7 +92,7 @@ Lessons 1 to 4 are one row of "Unimplemented Recommendations" in `CURRENT-STATE.
 |---|---|
 | Producer sessions for this step's prompt (n of N); internal rounds; external rounds (m of M); auditor sessions (PLAN-061) | 1 (session 24; LOW has no session budget); 1; 0 of 0 (LOW: no external audit); 0 |
 | Allowance stops; plan usage before and after each session; open deferred HIGH (PLAN-058, PLAN-061) | 0; the operator's readings of each session, in a comment on this PR; 1 (#248 A1) |
-| Fix-cycle commits after the first review round | 1 (Review B NF-4; excludes record-only disposition commits and Amendment 1) |
+| Fix-cycle commits after the first review round | 2 (Review B NF-4 and the Amendment 2 supplied-text fixes; excludes record-only disposition commits and Amendment 1) |
 | Defects that escaped the prompt gates into agent execution | 14 |
 | Defects that escaped to devices | 0 (no board) |
 
@@ -111,3 +118,8 @@ Lessons 1 to 4 of R18a (section 5): CURRENT-STATE.md, row "R18a lessons (R8r rec
 - Review B NF-8. Route the stale check output to future check-file production and the missing PLAN-060 changelog reference to R17's reality check.
 
 The escaped-defect count counts the shared ordering defect once, counts the two distinct cosmetic omissions in NF-8 separately, and excludes the agent's NF-4 counting error.
+
+After Amendment 2, the open items follow these two rows of `CURRENT-STATE.md`.
+
+- **PR #252 reviews (check file)** — R9, in R10's check file. This covers the secret-key name filter, the runner's local ref freshness, file-mode screening and the stale R18a message.
+- **PR #252 review C, questions 1 to 4** — R17's reality check (PLAN-062).
