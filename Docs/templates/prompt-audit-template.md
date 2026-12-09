@@ -2,7 +2,7 @@
 
 _Canonical audit-prompt skeleton for the ESP32-GW-multi-sensor prompt-audit gate._
 
-- **Template version:** v1.9
+- **Template version:** v2.0
 - **Authority:** [Docs/archive/methodology-audits-2026-05/prompt-producing-methodology-audit-claude-opus-4.7-2026-05-10.md](../archive/methodology-audits-2026-05/prompt-producing-methodology-audit-claude-opus-4.7-2026-05-10.md) §6 (as revised by §11)
 - **Worked example this template was extracted from:** [prompts/handoff/phase7/pr-233-third-independent-audit-prompt.md](../../prompts/handoff/phase7/pr-233-third-independent-audit-prompt.md)
 - **CHANGELOG:** see end of this file
@@ -27,10 +27,10 @@ The tier is set at planning time and written in the prompt header; use the Phase
 | Tier | Producer audit before dispatch | Required audit artifact |
 |---|---|---|
 | LOW | Lint + one internal round; compile embedded code on a scratch branch | No independent audit or reconciliation file; compile evidence if code is embedded |
-| MEDIUM | Lint + one internal round, a further one optional when a round or an external audit finds a new HIGH or MEDIUM (at most three internal rounds per planning session, PLAN-048), + one independent auditor; compile embedded code on a scratch branch | One audit report; no reconciliation file; compile evidence if code is embedded |
-| HIGH | Lint + one internal round, a further one when a round or an external audit finds a new HIGH or MEDIUM (at most three internal rounds per planning session, PLAN-048), + two independent auditors from different model families; compile embedded code on a scratch branch | Two audit reports and one reconciliation file; compile evidence if code is embedded |
+| MEDIUM | Lint + internal rounds within the budget of `prompts/producer-contract.md` rule 5.4, + one independent auditor; compile embedded code on a scratch branch | One audit report; no reconciliation file; compile evidence if code is embedded |
+| HIGH | Lint + internal rounds within the budget of `prompts/producer-contract.md` rule 5.4, + two independent auditors from different model families; compile embedded code on a scratch branch | Two audit reports and one reconciliation file; compile evidence if code is embedded |
 
-These producer-audit tiers do not change the PR review pipeline of `Docs/development-process-guide.md` §2.4 (PLAN-023): two inline reviewers, Copilot and Gemini (PLAN-045); reviews A and C side by side, with C required on MEDIUM and HIGH firmware steps; review B, last: Gemini 4 Neon in Google Antigravity, or the fallback that the step's prompt names (the runner where the PR fits its input limit, another Gemini surface of the subscription, or Muse on a step without review C), with part B of the review file (PLAN-046, PLAN-047). The auditors: MEDIUM, GPT Astra in a ChatGPT Cowork session; HIGH, GPT Astra (Cowork) and Gemini 4 Neon, effort High, in Google Antigravity; GPT Astra in Codex is the fallback; Muse and Gemini 4 Carbon audit no bundle (PLAN-047). A Gemini session gets only public data: the bundle and the setup file as attachments, never the private planning repository. Documentation-only PRs run the two inline reviewers, Copilot and Gemini, with external reviewers optional.
+These producer-audit tiers do not change the PR review pipeline of `Docs/development-process-guide.md` §2.4 (PLAN-023): two inline reviewers, Copilot and Gemini (PLAN-045); reviews A and C side by side, with C required on MEDIUM and HIGH firmware steps; review B, last: Gemini 4 Neon in Google Antigravity, or the fallback that the step's prompt names (the runner where the PR fits its input limit, another Gemini surface of the subscription, or Muse on a step without review C), with part B of the review file (PLAN-046, PLAN-047). The auditors: MEDIUM, GPT Astra in a ChatGPT Cowork session; HIGH, GPT Astra (Cowork) and Gemini 4 Neon, effort High, in Google Antigravity; GPT Astra in Codex is the fallback; Muse and Gemini 4 Carbon audit no bundle (PLAN-047). A Gemini session gets two staged files, the bundle's tar and the setup file, and runs `sha256sum -c` on them before it reads them; never the private planning repository (PLAN-065). Documentation-only PRs run the two inline reviewers, Copilot and Gemini, with external reviewers optional.
 
 This bundle's classification: `<<LOW | MEDIUM | HIGH>>` — justification: `<<one-sentence rationale>>`.
 
@@ -40,7 +40,7 @@ This bundle's classification: `<<LOW | MEDIUM | HIGH>>` — justification: `<<on
 
 You are an independent auditor. A separate producer session emitted a prompt bundle (`<<bundle name / PR number>>`) targeting `<<phase / batch>>` of the GitHub repository `GCV-Sleeper-Service/ESP32-GW-multi-sensor`. The operator intends to dispatch the implementation prompts in this bundle to a coding agent on the basis of your audit.
 
-**Your job:** confirm zero remaining HIGH-severity defects in the merged or proposed-merged state of this bundle. The audit is the gate; if you find HIGH-severity defects, the bundle CANNOT be dispatched until they are fixed.
+**Your job:** find the defects of this bundle, each with its evidence and its severity as PLAN-037 defines it. For each HIGH or CRITICAL, say whether it can affect the step's behaviour, data, acceptance evidence, deployment or rollback. The producer decides each finding under `prompts/producer-contract.md` rule 5.5.
 
 ### §1 Inputs to read (in order)
 
@@ -64,7 +64,7 @@ You are an independent auditor. A separate producer session emitted a prompt bun
    - `prompts/producer-contract.md` — the binding rules of a bundle (PLAN-038); `prompts/handoff/phase7-batch-production-prompt-v3.md` — the lessons of Phase 7 and the live-extract table of a batch.
 7. The PR review thread (all rounds + inline comments) **after** you have independently completed §2 (read prior audit reports only after independent inspection — preserves auditor independence).
 
-### §2 Required checks (HIGH-severity gate)
+### §2 Required checks
 
 For each item, run the listed verification command (or its read-equivalent) against the head commit. Pass = ✅, Fail = ❌ with citation.
 
@@ -118,10 +118,7 @@ Under the title, a table (PLAN-047): the model, as the interface names it; the h
 
 Required sections:
 
-1. **Verdict** — one of:
-   - **PASS** — zero HIGH and zero CRITICAL findings; merge and dispatch.
-   - **CONDITIONAL PASS** — only LOW/MEDIUM findings; merge but track findings as follow-up issues.
-   - **FAIL** — ≥ 1 HIGH or CRITICAL finding; do NOT merge until fixed.
+1. **Verdict** — the count of findings by severity, and for each HIGH or CRITICAL whether it can affect the step's behaviour, data, acceptance evidence, deployment or rollback (contract rule 5.5).
 2. **Audit lane self-attribution** (Codex §5.2) — state which of the four lanes this report primarily covers: **Doctrine** (§2.A), **Code-coherence** (§2.C declaration-order, byte-for-byte), **Device/evidence** (§2.A device-test rows + §2.B C6), **Drift/lint** (§2.B + §2.C scenario 6). A single report may cover more than one lane; the consolidated audit package must collectively prove all four are covered.
 3. **Summary table** — one row per check from §2.A / §2.B / §2.C with PASS / FAIL / N/A and a one-sentence note.
 4. **CRITICAL findings** — file path, line, verbatim quote, why CRITICAL (data loss / credential exposure / unrecoverable device risk), concrete fix.
@@ -170,16 +167,11 @@ The reconciliation writer (one of the auditors, designated by the operator, OR a
    - `decline` — peer raised, this report did not, declined with reason.
    - `disagreement-on-severity` — raised at different severity.
 3. **List unique findings per auditor.**
-4. **Update verdict** — if reconciliation reveals an additional HIGH not in any single peer's report, the bundle verdict becomes FAIL.
+4. **Update the counts** — a HIGH that no single peer raised counts like any other.
 5. **Attribution table** — map each finding in the reconciled output to its source auditor.
 6. **Lane-coverage proof** — confirm the consolidated peer reports collectively cover all four audit lanes (Doctrine / Code-coherence / Device-evidence / Drift-lint). If a lane is uncovered, the reconciliation writer must explicitly perform that lane's checks before issuing a final verdict.
 
-**Escalation rules (binding):**
-
-- Any single auditor `FAIL` → bundle FAIL.
-- Any single auditor `CONDITIONAL PASS` combined with another auditor `FAIL` → bundle FAIL.
-- Two `CONDITIONAL PASS` verdicts with **non-overlapping** findings → escalate to a third auditor before issuing a final verdict.
-- For HIGH, both independent audits must come from different model families before reconciliation may issue a final verdict. A third auditor is required by the escalation rule above, rather than by the tier alone; other additional audits are an explicit operator decision.
+The producer decides dispatch under contract rule 5.5. No verdict calls a further auditor: the budget of contract rule 5.4 holds (PLAN-057, PLAN-058).
 
 ---
 
@@ -193,14 +185,13 @@ For LOW, steps 4 to 8 and the audit part of step 9 are not applicable; lint, the
 2. Open the bundle PR (status: draft or ready-for-review).
 3. Run `bash scripts/lint-prompts.sh --baseline main` and confirm exit 0.
 4. MEDIUM: launch one independent auditor using this template. HIGH: launch two independent auditors from different model families, in parallel.
-   PLAN-040 and PLAN-043 (2026-11-21): at every tier, before step 4, one internal sub-agent audits the bundle with this audit prompt and executes it; the planning session checks each finding and fixes what holds; LOW runs one round; MEDIUM may run, and HIGH runs, a further one when a round or an external audit finds a new HIGH or MEDIUM (PLAN-044); a planning session runs at most three internal rounds in all, over every step that it produces, and when a further round is due after its third, it stops and asks the operator (PLAN-048). It does not replace the audit of step 4. PLAN-037 and PLAN-041 name the auditors.
+   Before step 4, the internal rounds of contract rule 5.4 run; they do not replace the audit of step 4. PLAN-037 and PLAN-041 name the auditors.
 5. Collect the single MEDIUM audit report or both HIGH audit reports as separate Markdown files in `prompts/handoff/<phase>/`.
-6. Assemble the action list (HIGH + CRITICAL findings → fix-in-PR; MEDIUM → track as follow-up issue under the bundle's tracking issue; LOW → triage at operator discretion).
+6. Assemble the action list under contract rule 5.5.
 7. Apply fixes in the bundle PR; commit and push.
-8. Re-audit the changed sections only (mini-audit; same template, scoped §1 input list).
-9. MEDIUM: confirm the single audit report has zero HIGH / CRITICAL findings; do not create a reconciliation file. HIGH: issue the reconciliation report (per §6) confirming zero HIGH / CRITICAL findings. Every tier: record a successful scratch-branch compile for any embedded code (PLAN-042).
-   PLAN-037 (2026-11-18): the step's audit file holds the audit prompts, the reports and the dispositions, for MEDIUM and HIGH (step 5). The planning session rates each finding by the severities of PLAN-037; where the auditor rates a finding higher, the operator decides, and dispatch needs no HIGH or CRITICAL finding that the operator confirms (step 9).
-10. Dispatch only after the tier's gate is satisfied: LOW lint passes and its internal round is done; MEDIUM's single audit report is committed; HIGH's two audit reports and reconciliation are committed. Every tier has compile evidence for any embedded code (PLAN-042) and also passes the same-day pre-dispatch gate in `Docs/development-process-guide.md` §2.1 item 6.
+8. A re-audit, HIGH's in session 2 of the budget, reads the changed parts in a new session, its first turn without the earlier report (§4 constraint 6, PLAN-037).
+9. Decide each finding under contract rule 5.5; the step's audit file holds the audit prompts, the reports and the dispositions (PLAN-037). Every tier: record a successful scratch-branch compile for any embedded code (PLAN-042).
+10. Dispatch only after the tier's gate is satisfied: LOW lint passes and its internal round is done; MEDIUM's single audit report is committed; HIGH's two audit reports and reconciliation are committed. Every tier has compile evidence for any embedded code (PLAN-042) and also passes the same-day pre-dispatch gate in `Docs/development-process-guide.md` §2.1 item 6; the last command before hand-over is the shipped-package check (contract rule 9.8, PLAN-060).
 
 ---
 
@@ -218,10 +209,6 @@ For HIGH: minimum viable is NOT permitted. Full audits by both independent audit
 
 ---
 
-## §9 Batch process metrics (record in the reconciliation or single-audit file)
-
-Producer sessions · audit sessions · fix-cycle PRs · defects escaped to agent execution · defects escaped to devices · verification:production session ratio. Tier rule (PLAN-017, PLAN-043): every tier = one internal sub-agent round, MEDIUM and HIGH a further one after a new HIGH or MEDIUM, at most three per planning session (PLAN-044, PLAN-048); LOW = lint; MEDIUM = one auditor, no reconciliation file; HIGH = two auditors from different model families, one reconciliation file; every tier = a compile gate for embedded code (PLAN-042).
-
 ## CHANGELOG
 
 | Version | Date | Change |
@@ -236,6 +223,7 @@ Producer sessions · audit sessions · fix-cycle PRs · defects escaped to agent
 | v1.7 | 2026-11-24 | R6 (PLAN-046): the review-pipeline line under the tier table names the places of review B: the runner, Gemini 4 Neon in AI Studio, or Muse on a step without review C. |
 | v1.8 | 2026-11-25 | R6 (PLAN-047): review B in Google Antigravity, the runner its fallback; the auditors of each tier and their sessions; public data only for a Gemini session; the header table of every report (§3). |
 | v1.9 | 2026-11-25 | R6 (PLAN-048): at most three internal rounds per planning session, in place of at most two per step: the tier table, §7 (the note under step 4) and §9. |
+| v2.0 | 2026-12-08 | R8r (PLAN-056 to PLAN-058, PLAN-065): no zero-HIGH loop and no escalation to a third auditor; the producer decides each finding under contract rule 5.5 within the budget of rule 5.4; a Gemini session gets two staged files; §7 steps 6, 8, 9 and 10 follow; §9 removed, the metrics are the metric line of process guide §6.2. |
 
 ---
 

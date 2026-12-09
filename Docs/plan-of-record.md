@@ -30,7 +30,7 @@ Who starts where: a planning or prompt-producing session starts at `Docs/planner
 
 ## 2. You are here
 
-The last merged step is **R18a**, v7.7.1.5: new board secrets (SEC-004). The boards .173, .189 and .191 run per-board API keys and OTA passwords and a new management login, and the aggregator .191 polls .189 alone. The WROOM .170 is retired on v7.7.1.3 (PLAN-050). Next is **R9**, Batch 3; before it, the documentation PR of the operator's process decisions of 2026-12-08 adds its own ladder row and decision rows.
+The last merged step is **R8r**, the return PR of the process review after R8 (PLAN-056): documentation only, `VERSION` 7.7.1.5. Before it, **R18a**, v7.7.1.5: new board secrets (SEC-004). The boards .173, .189 and .191 run per-board API keys and OTA passwords and a new management login, and the aggregator .191 polls .189 alone. The WROOM .170 is retired on v7.7.1.3 (PLAN-050). Next is **R9**, Batch 3, rolling: the assumption audit, the design page of v7.7.2.2 and R10's bundle, each bundle within its budget (PLAN-057, PLAN-063, PLAN-066).
 
 ## 3. The ladder
 
@@ -53,18 +53,19 @@ The steps in the order they run. Every step is on the path to v1.0, except R15, 
 | 7 | R5b | Batch 2, rolling (PLAN-044): the method fixes from the reviews of PR #244, the assumption audit and the bundle of v7.7.1.2; the bundles of v7.7.1.3 and v7.7.1.4 follow after R4 and R6 | Dispatch, review and merge one documentation PR | R5a.2 | Unchanged | 4 to 6 | planning 2, operator 1 | Done: the pull request that adds PLAN-044 |
 | 8 | R4 | v7.7.1.2: per-device structs, keys, hash (LOW) | SP | R5b | 7.7.1.2 (`v7.7.1.2`) | 2 to 3 | planning 3, operator 1 | Done 2026-11-24, PR #246 (`a33a5cc`) |
 | 9 | R6 | v7.7.1.3: persist write path (MEDIUM), dual-write into a one-day ring; the test board .173 first; the new MAC of the sensor "outside" (PLAN-046) | SP; before dispatch, erase .173 and flash it over USB | R4; its bundle, produced after R4 merges, and one auditor session | 7.7.1.3 (`v7.7.1.3`) | 3 to 5 | planning 3, operator 3 | Done 2026-11-27, PR #247 (`aa77d9e`) |
-| 10 | R7 | Compile gate for v7.7.1.4; backups | Backups copied off the build host; USB cable ready | R6 | 7.7.1.3 | 1 to 2 |  | Done 2026-12-03 Pacific (gate comment on #216: 2026-12-04 01:40 UTC, comment 7398103438; correction 7398357665) |
+| 10 | R7 | Compile gate for v7.7.1.4; backups | Backups copied off the build host; USB cable ready | R6 | 7.7.1.3 | 1 to 2 | – | Done 2026-12-03 Pacific (gate comment on #216: 2026-12-04 01:40 UTC, comment 7398103438; correction 7398357665) |
 | 11 | R8 | v7.7.1.4: restore engine and retention budgets (HIGH); .173 first, then the production boards | SP; stand by for USB recovery | R7; its bundle, produced after R6 merges, and two auditor sessions | 7.7.1.4 (`v7.7.1.4`) | 3 to 5 | planning 6, operator 3 | Done in PR #249; .170 rolled back to v7.7.1.3 and excluded from further firmware updates (amendment 1) |
-| 12 | R18a | v7.7.1.5: new board secrets, per-board API key and OTA password (LOW) | New values in `firmware/secrets.yaml` and the login variables; stand by while the agent flashes .173, .189 and .191 in one sitting | R8 | 7.7.1.5 (`v7.7.1.5`) | 1 to 2 |  | Done in PR #251 |
-| 13 | R9 | Batch 3 prompts produced and audited | The auditor sessions; dispatch, review and merge one documentation PR | R18a | 7.7.1.5 | 2 to 3 |  | Waiting |
+| 12 | R18a | v7.7.1.5: new board secrets, per-board API key and OTA password (LOW) | New values in `firmware/secrets.yaml` and the login variables; stand by while the agent flashes .173, .189 and .191 in one sitting | R8 | 7.7.1.5 (`v7.7.1.5`) | 1 to 2 | planning 3, operator 1 | Done in PR #251 |
+| 12a | R8r | Return PR of the process review after R8 (LOW, documentation only, PLAN-056): the budget per bundle and its end, the first internal round, the shipped-package check, the metric line, the wait hand-back, the reality check, the planner's venue, audit template v2.0, the Gemini inputs, the rolling order | Dispatch, review and merge one documentation PR | R18a | 7.7.1.5 | 1 to 2 |  | Done: the pull request that adds PLAN-056 |
+| 13 | R9 | Batch 3, rolling (PLAN-066): the assumption audit, the design page of v7.7.2.2 and R10's bundle | Approve the design page; the auditor session; dispatch, review and merge one documentation PR | R8r | 7.7.1.5 | 2 to 3 |  | Waiting |
 | 14 | R10 | v7.7.2.1: engine switchover (MEDIUM) | SP | R9 | 7.7.2.1 (`v7.7.2.1`) | 3 to 5 |  | Waiting |
-| 15 | R11 | Compile gate, rehearsal on .173, v7.7.2.2 migration (HIGH) | The rehearsal and the backups; SP | R10 | 7.7.2.2 (`v7.7.2.2`) | 4 to 6 |  | Waiting |
-| 16 | R12 | v7.7.2.3: per-device delete and socket cap (MEDIUM) | SP; tag `v1.0-rc1` | R11 | 7.7.2.3 (`v7.7.2.3`, `v1.0-rc1`) | 2 to 3 |  | Waiting |
-| 17 | R13 | Batch 4 prompts produced and audited | The auditor sessions; dispatch, review and merge one documentation PR | R12 | 7.7.2.3 | 1 to 2 |  | Waiting |
+| 15 | R11 | Compile gate, rehearsal on .173, v7.7.2.2 migration (HIGH) | The rehearsal and the backups; SP | R10; its bundle, produced after R10 merges from the design page approved in R9, and two auditor sessions | 7.7.2.2 (`v7.7.2.2`) | 4 to 6 |  | Waiting |
+| 16 | R12 | v7.7.2.3: per-device delete and socket cap (MEDIUM) | SP; tag `v1.0-rc1` | R11; its bundle, produced after R11 merges, and one auditor session | 7.7.2.3 (`v7.7.2.3`, `v1.0-rc1`) | 2 to 3 |  | Waiting |
+| 17 | R13 | Batch 4, rolling (PLAN-066): the assumption audit, the design page of v7.7.3.3 and R14's bundle | Approve the design page; the auditor session; dispatch, review and merge one documentation PR | R12 | 7.7.2.3 | 1 to 2 |  | Waiting |
 | 18 | R14 | v7.7.3.1: per-device export and import (MEDIUM) | SP | R13 | 7.7.3.1 (`v7.7.3.1`) | 3 to 5 |  | Waiting |
 | – | R15 | Critical-rule retirement PR, documentation only, beside Batch 4 | Dispatch, review and merge | R5a | Unchanged | 1 to 2, not counted |  | Waiting; may slip past v1.0 |
-| 19 | R16 | v7.7.3.2: bundle export and import (MEDIUM) | SP | R14 | 7.7.3.2 (`v7.7.3.2`) | 2 to 3 |  | Waiting |
-| 20 | R17 | v7.7.3.3: Phase 7 closure (HIGH) | SP and the closure checks | R16 | 7.7.3.3 (`v7.7.3.3`) | 2 to 3 |  | Waiting |
+| 19 | R16 | v7.7.3.2: bundle export and import (MEDIUM) | SP | R14; its bundle, produced after R14 merges, and one auditor session | 7.7.3.2 (`v7.7.3.2`) | 2 to 3 |  | Waiting |
+| 20 | R17 | v7.7.3.3: Phase 7 closure (HIGH) | SP and the closure checks | R16; its bundle, produced after R16 merges from the design page approved in R13, and two auditor sessions | 7.7.3.3 (`v7.7.3.3`) | 2 to 3 |  | Waiting |
 | 21 | R18 | Tag v1.0 | Tag, release, README PR | R17 | 7.7.3.3 (`v1.0`) | 1 to 2 |  | Waiting |
 
 v1.0 is v7.7.3.3 (PLAN-015). ESPHome stays at 2026.4.1 through v1.0 (PLAN-016).
@@ -228,10 +229,18 @@ In the checkout /root/config/ESP32-GW-multi-sensor on main (VERSION 7.7.1.3), wi
 - Boards: .173 first, then .189, then .191 (PLAN-054). .170 is excluded by name (PLAN-050). The test boards .180 and .184 get the new secrets when they next get project firmware (PLAN-054).
 - Done when: merged and tagged; .173, .189 and .191 answer 200 to the new management login and 401 to the old one, and ask for a password on OTA; .191 polls .189 alone; SEC-004 is in the decision log.
 
+### R8r: return PR of the process review after R8 (documentation, LOW)
+
+- Why: R8 took six producer sessions, and its audit loop had no exit. The operator decided the changes on 2026-12-08, from the master plan of the process review in the planning repository.
+- Scope: items (a) to (j) of its record `prompts/handoff/phase7/method-return-2026-12-08.md` and the rows PLAN-056 to PLAN-066, nothing more; it only removes text or turns text into checks. In the planning repository: the shipped-package check and its self-test.
+- Who: the planning session writes the prompt, with one internal round; the coding agent copies the supplied texts; the inline round, review C and review B run, review A does not.
+- Done when: merged; the five method files lose more lines and more words than they gain; the gate record shows the self-test of the shipped-package check.
+- State after: version unchanged. R9 is produced under the changed method.
+
 ### R9 and R13: Batch 3 and Batch 4 prompts
 
-- One documentation PR with every bundle of the batch, as R5b was planned before PLAN-044, with the producer contract and batch prompt v3.0. Batch 3: v7.7.2.1 (MEDIUM), v7.7.2.2 (HIGH), v7.7.2.3 (MEDIUM). Batch 4: v7.7.3.1 and v7.7.3.2 (MEDIUM), v7.7.3.3 (HIGH). One auditor for a MEDIUM step; two auditors from different model families for a HIGH step. The compile gate of a HIGH step waits until the step before it is on `main`; a prompt of another tier that carries code compiles it in its pre-dispatch gate (PLAN-042). The bundles and their audits go into one documentation PR, with the batch metrics.
-- From R9 to v1.0 the method does not change (PLAN-012, PLAN-017).
+- Rolling, as Batch 2 was (PLAN-044, PLAN-066). R9's documentation PR holds the batch's assumption audit, with the one-page design of v7.7.2.2 that the operator approves before that bundle is written (process guide §4.1 item 7, PLAN-063), and R10's bundle. R11's bundle is produced after R10 merges and R12's after R11 merges; each reaches `main` in its own step's PR. R13 does the same for Batch 4: the design of v7.7.3.3 and R14's bundle, then the bundles of R16 and R17. Batch 3: v7.7.2.1 (MEDIUM), v7.7.2.2 (HIGH), v7.7.2.3 (MEDIUM). Batch 4: v7.7.3.1 and v7.7.3.2 (MEDIUM), v7.7.3.3 (HIGH). Each bundle has the budget of contract rule 5.4 and the auditors of its tier (PLAN-057). The compile gate of a HIGH step waits until the step before it is on `main`; a prompt of another tier that carries code compiles it in its pre-dispatch gate (PLAN-042). Each step's record holds its metric line (PLAN-061).
+- From R9 to v1.0 the method does not change (PLAN-012, PLAN-017); R8r was the one exception (PLAN-056).
 - R9 reads issue #248, the defects that the audits of R8's bundle routed: R10's bundle fixes its items A and B, or moves one with a reason (PLAN-049 (20)).
 
 ### R10: v7.7.2.1, engine switchover and storage-stats v2 (MEDIUM)
@@ -265,7 +274,7 @@ In the checkout /root/config/ESP32-GW-multi-sensor on main (VERSION 7.7.1.3), wi
 ### R17: v7.7.3.3, Phase 7 closure (HIGH)
 
 - First the compile gate with the code blocks of v7.7.3.3. Do not start this step on the day before a break.
-- The PR holds the closure set (process guide §4.3): old-engine removal and the full regression suite; the stress test on .189 and .191, with the httpd watermark at or above 2,000 B; the full-length WROOM history export of the BUG-082 acceptance line is a recorded coverage gap, because no WROOM board stays in the plan (PLAN-053); an issue sweep; the KPI row and the three early-warning numbers in `CURRENT-STATE.md`; the method check of Batches 3 and 4 against Batch 2, as a decision row; the merge of `Docs/board-selection-guide-expansion.md` into the board selection guide (PLAN-025).
+- The PR holds the closure set (process guide §4.3): old-engine removal and the full regression suite; the stress test on .189 and .191, with the httpd watermark at or above 2,000 B; the full-length WROOM history export of the BUG-082 acceptance line is a recorded coverage gap, because no WROOM board stays in the plan (PLAN-053); an issue sweep; the KPI row and the three early-warning numbers in `CURRENT-STATE.md`; reality check 1 of process guide §4.3 item 8 (PLAN-062), as a decision row; the merge of `Docs/board-selection-guide-expansion.md` into the board selection guide (PLAN-025).
 - Done when: tag `v7.7.3.3` exists, #222 is closed, and no open `phase/7` issue is without a milestone.
 
 ### R18: tag v1.0

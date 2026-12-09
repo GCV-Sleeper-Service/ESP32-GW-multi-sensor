@@ -1,7 +1,7 @@
 # Current Project State
 
 _Last verified: 2026-12-08 — .173, .189 and .191 report v7.7.1.5. Each returned 200 with the new management login and 401 with the old one._
-_Next action: the planning session produces the documentation PR of the operator's process decisions of 2026-12-08, then R9 (Batch 3). The WROOM .170 is retired on v7.7.1.3 (PLAN-050): no step flashes, tests or polls it._
+_Next action: the planning session produces R9, Batch 3, rolling: the assumption audit, the design page of v7.7.2.2 for the operator's approval, and R10's bundle (PLAN-057, PLAN-063, PLAN-066). The WROOM .170 is retired on v7.7.1.3 (PLAN-050): no step flashes, tests or polls it._
 
 ---
 
@@ -27,7 +27,7 @@ _Next action: the planning session produces the documentation PR of the operator
 
 The order, the scope and the status of every step are in `Docs/plan-of-record.md` (PLAN-024). In short:
 
-1. **The process-decision PR, then R9** — the documentation PR of the operator's decisions of 2026-12-08, then the Batch 3 prompts (R9).
+1. **R9** — Batch 3, rolling (PLAN-066): the assumption audit, the design page of v7.7.2.2 and R10's bundle; R8r changed the method before it (PLAN-056).
 2. **Phase 7 Steps v7.7.2.1 to v7.7.3.3** — engine switchover, migration, export and import, and closure. v7.7.3.3 is v1.0 (PLAN-015).
 3. **After v1.0** — the ESPHome upgrade spike; v1.1 with the partition layouts and the former optimisation sprint; then Phases 8 and 9.
 
@@ -143,6 +143,7 @@ _Items from postmortems or phase closures that have NOT been acted on._
 | Process review after R8 (operator, 2026-12-08) | Try Gemini 4 Hydrogen as a coding agent: replay a completed public step on a machine that is not the build host, and compare its diff and its usage with Codex's PR | **Deferred** — revisit at R17; the Antigravity extension is disabled on the build host |
 | SEC-ADR-001 amendment 2026-12 (v7.7.1.5) | ESPHome's OTA page now recommends encryption in place of a password, from ESPHome 2026.9.0 on; ESPHome 2026.4.1, pinned through v1.0 (PLAN-016), offers only the password | **Deferred** — the upgrade spike U1 |
 | R18a review C Q1 | Move live device-test authentication out of curl command arguments to reduce local exposure during process startup | **Deferred** — script hardening. R18a updates the login source and preserves the existing curl call sites. |
+| R18a lessons (R8r record, §5) | For the next bundles: the operator page and the agent check test the login loader by its SHA-256; the operator page gives the one-line requests of reviews A and C, as for B; a whole-file checkpoint names a changed final newline; the session log records each `screen` run before a push or a post | **Open** — R9, in R10's bundle |
 | R18a inline Copilot 4847751770 | Reorder the allowed punctuation in the management password placeholder in `secrets/secrets-example.yaml` so the final hyphen cannot be mistaken for part of the closing delimiter | **Deferred** — next update to the secrets example. The R18a example is a checksum-verified supplied file. |
 
 ## Stale Documents Requiring Update Before Use

@@ -61,7 +61,7 @@ Before starting any step:
    - Don't trust line numbers from the prompt — they decay with every merge
 
 5. After a pause of more than two weeks, run the restart checklist first (HowTo v2 `templates/restart-checklist.md`): environment, repository, documents, last conversation, then one documentation-only housekeeping PR. Re-validate every unapplied fix against the current tree before applying it; code and script fixes go in their own PR with the normal reviews.
-6. Pre-dispatch gate (PLAN-017): on the day a prompt is dispatched, a session that can run commands runs the prompt's §2 commands against `origin/main` and records each output beside its expected value, runs `bash scripts/lint-prompts.sh` on the prompt file (exit 0), confirms that every fill-in left for the operator (dates, pins, R1 values, `<LIVE>` markers) has been replaced, and, for a prompt of any tier that carries code ending in a compiled artifact, compiles that code on a scratch branch from `origin/main` (`prompts/producer-contract.md` rule 3.4, PLAN-042). Device values come only from the operator's latest `fleet` output. The record (date, `main` SHA, commands, outputs, and the producer and audit numbers of the step) is the operator's first comment on the PR; an inline bot may post before it (PLAN-043). A mismatch is fixed in the prompt, never by changing an expected value to fit.
+6. Pre-dispatch gate (PLAN-017): on the day a prompt is dispatched, a session that can run commands runs the prompt's §2 commands against `origin/main` and records each output beside its expected value, runs `bash scripts/lint-prompts.sh` on the prompt file (exit 0), confirms that every fill-in left for the operator (dates, pins, R1 values, `<LIVE>` markers) has been replaced, and, for a prompt of any tier that carries code ending in a compiled artifact, compiles that code on a scratch branch from `origin/main` (`prompts/producer-contract.md` rule 3.4, PLAN-042). Device values come only from the operator's latest `fleet` output. The record (date, `main` SHA, commands, outputs, and the metric line of §6.2) is the operator's first comment on the PR; an inline bot may post before it (PLAN-043). A mismatch is fixed in the prompt, never by changing an expected value to fit.
 
 ### 2.2 Agent Execution
 
@@ -81,10 +81,10 @@ The operator pulls the planning repository on the build host and pastes the disp
 8) Apply every edit with your file-edit tool; never with a script that parses the prompt
 9) If one of your own commands fails, repair it and repeat the step; run no checkpoint while an edit before it is missing. If a checkpoint fails on your own edit, post its failure line as a PR comment, repair the edit once and run the checkpoint again
 10) Run one test command at a time: no second preflight, Playwright run or mock server while one is running
-11) After `gh pr ready`: post the comment `/gemini review` on the PR; run the check block `inline <PR#>` until it prints `inline PASS` (it waits for Copilot and Gemini, at most 30 minutes after the comment; a post of Codex's automatic review, if one comes, is read and assessed like the others), and push nothing from that comment until then; then assess each finding, fix what is warranted, and post one comment with your assessment that names any reviewer that did not post. Never merge, approve or start an external review, and never write an at-mention of a bot in any text on the PR (PLAN-049)
+11) After `gh pr ready`: post the comment `/gemini review` on the PR; run the check block `inline <PR#>` once (it waits at most 5 minutes in one run); after `inline WAIT`, end your turn with the line of the prompt and run it once more when the operator pastes `Run the block inline again.`; push nothing from that comment until `inline PASS`; then assess each finding, fix what is warranted, and post one comment with your assessment that names any reviewer that did not post. Never merge, approve or start an external review, and never write an at-mention of a bot in any text on the PR (PLAN-049)
 12) Never ask for a value: it is in the prompt. Stops: a known tooling defect with a recovery written in the prompt gets that recovery once, with the result posted, and a second failure stops; a real mismatch (a missing anchor, a different value, a path out of scope, a test failing twice) always stops with the checkpoint-failure comment of §3.2; so does a checkpoint that fails a second time after the one repair of item 9, and any mismatch of `main` (an anchor, a value or a file that is not as the prompt says)
 13) Run every gate and checkpoint from the check file that the prompt names, exactly as the prompt says; never type a check by hand
-14) End every review round with the end-of-round step of the prompt: the record, the row of the round in the Round Summary, the criteria, the PRE-PR block and its last line in the body, the check block `body <PR#>`, then your assessment, whose first line names you and your model as your harness shows them; end the last round, after your last push and once every check run of the head has completed, with the check block `body <PR#> final`, and post its last line
+14) End every review round with the end-of-round step of the prompt: the record, the row of the round in the Round Summary, the criteria, the PRE-PR block and its last line in the body, the check block `body <PR#>`, then your assessment, whose first line names you and your model as your harness shows them; end the last round, after your last push, with the check block `body <PR#> final` (if a check run of the head is still running, end your turn and run it once more when the operator pastes `Run the block body final again.`), and post its last line
 ```
 
 Items 11 and 12 hold from R3c on (PLAN-027): the coding agent starts the inline review round itself, and the stop rules are decided in advance. Item 13 holds from R5 on (PLAN-031): the planning session hands over every check in one check file with its SHA-256. The block `inline` of item 11 and item 14 hold from R5a.2 on, the dispatch paragraph from R5b on (PLAN-043). From R4 on, item 11 waits for Copilot and Gemini only, and items 9 and 12 allow one repair of a checkpoint that fails on the agent's own edit (PLAN-045). From R6 on, item 14 ends the last round with `body <PR#> final`, which the agent runs and the operator confirms before the merge (PLAN-046).
@@ -203,9 +203,9 @@ The files of a step's bundle, their names and the rules that each must meet are 
 
 | Tier | Phase 7 steps | Producer audit before dispatch | Prompt style |
 |---|---|---|---|
-| LOW | v7.7.1.2 | Lint + one internal audit round (PLAN-043); embedded code compiled on a scratch branch before dispatch (PLAN-042) | Intent and acceptance criteria |
-| MEDIUM | v7.7.1.3, v7.7.2.1, v7.7.2.3, v7.7.3.1, v7.7.3.2 | Lint + one internal audit round, a further one optional when a round or an external audit finds a new HIGH or MEDIUM (PLAN-040, PLAN-044; at most three per planning session, PLAN-048), then one independent auditor (PLAN-037); embedded code compiled on a scratch branch before dispatch (PLAN-042) | Intent and acceptance criteria; prescribe only interface contracts |
-| HIGH | v7.7.1.4, v7.7.2.2, v7.7.3.3 | Lint + one internal audit round, a further one when a round or an external audit finds a new HIGH or MEDIUM (PLAN-040, PLAN-043; at most three per planning session, PLAN-048), then two auditors from different model families (PLAN-037, PLAN-041), reconciled in one file; embedded code compiled on a scratch branch before dispatch | Prescriptive allowed |
+| LOW | v7.7.1.2 | Lint + one internal round (contract rule 5.4); embedded code compiled on a scratch branch before dispatch (PLAN-042) | Intent and acceptance criteria |
+| MEDIUM | v7.7.1.3, v7.7.2.1, v7.7.2.3, v7.7.3.1, v7.7.3.2 | Lint + internal rounds, a further one when a round or an external audit finds a new HIGH or MEDIUM, and one independent auditor (PLAN-037), within the budget of contract rule 5.4 (PLAN-057); embedded code compiled on a scratch branch before dispatch (PLAN-042) | Intent and acceptance criteria; prescribe only interface contracts |
+| HIGH | v7.7.1.4, v7.7.2.2, v7.7.3.3 | Lint + internal rounds, a further one when a round or an external audit finds a new HIGH or MEDIUM, and two auditors from different model families (PLAN-037, PLAN-041), reconciled in one file, within the budget of contract rule 5.4 (PLAN-057); embedded code compiled on a scratch branch before dispatch | Prescriptive allowed |
 
 Transition (PLAN-017): the Batch 2 prompts of May 2026 (v7.7.1.2-v7.7.1.4) are not dispatched. They are re-produced under the method of record and audited at their tier before dispatch; the compile of v7.7.1.4's embedded code runs once v7.7.1.3 is on `main`. Embedded code of any tier that needs the step before it is compiled once that step is on `main`, in the pre-dispatch gate of §2.1 item 6 (PLAN-042).
 
@@ -272,6 +272,7 @@ Before producing any phase plan or prompt set, run the assumption audit (documen
 > 4. **3-week continuous-operation impact** — if this batch's changes ran for 3 weeks unattended on the fleet, what would degrade (memory, NVS wear, partition fill, log volume)?
 > 5. **Platform capabilities** — every hardware, framework or library capability the batch relies on, with its exact version, the documentation URL and the date checked (HowTo v2 `templates/planning-assumption-audit.md` §7). A step that rests on an unsupported or unverified capability is a research step with a decision gate, not an implementation step.
 > 6. **Decision changes** — a plan or calendar that changes a logged decision writes the superseding row in `Docs/decisions/decision-log.md` before anything else.
+> 7. **HIGH design** — for each HIGH step of the batch, one page: the old data layout, the expected results after a write, a cut and a second boot, and what rollback does. The operator approves it before the bundle is written; auditors may still challenge it (PLAN-063).
 
 ### 4.2 Phase Sizing
 
@@ -290,12 +291,12 @@ Every phase ends with:
 
 1. Issue sweep — check all open issues, classify as resolved/deferred/new
 2. Closure analysis — plan vs delivery comparison, review findings summary
-3. Phase results — deliverables list, device test baselines, new critical rules
-4. Writing guide update — new gap categories and checkpoint learnings
+3. Phase results — deliverables, device baselines, and defects that escaped
+4. Guide update — when a check covers a recurring failure, leave one sentence linking its intent to the check; keep the judgment the check cannot make
 5. `CURRENT-STATE.md` update — reflect new baseline
 6. Recommendation tracking — every recommendation becomes an issue or CURRENT-STATE entry
-7. Early-warning numbers — verification:production session ratio (red flag above 2:1), fix cycles per step trend, days since `Last verified` in `CURRENT-STATE.md`
-8. Method check — compare this phase's batch process metrics with the previous phase and record keep or adjust as a decision-log row
+7. Early-warning numbers — verification:production session ratio, internal rounds included (red flag above 2:1), fix cycles per step trend, days since `Last verified` in `CURRENT-STATE.md`; a red number at a step's close starts the freeze rule of HowTo §5.5 for that step, not a review
+8. Reality check — at the closure of Phase 7 and of the next phase, then at most twice in any rolling 12 months and only when the records leave a decision to make (PLAN-062), answer from named records, against one comparable merged step: what each check caught and what escaped; what verification cost (the metric lines of §6.2); whether the method is shrinking (reading-set bytes, decision rows over one line, lint rules against prose rules); which manual action can go or must come back. The result is "keep", or at most three changes, each a lint, a deletion, a clearer word or an observation, recorded as a decision-log row
 
 ---
 
@@ -349,6 +350,8 @@ Prompt Quality Score:
 - Checkpoint saves: N  
 - Preventable review findings: N
 - Agent autonomous decisions: N (classify: helpful / harmful / neutral)
+- Verification: producer sessions n of N, internal rounds, external rounds m of M, auditor sessions (PLAN-061)
+- Allowance stops, plan usage before and after each session, open deferred HIGH (PLAN-058, PLAN-061)
 ```
 
 ---

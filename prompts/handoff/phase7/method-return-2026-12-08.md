@@ -1,0 +1,61 @@
+# Record — R8r: the return PR of the process review after R8 (2026-12-08)
+
+_The record of step R8r (row 12a of `Docs/plan-of-record.md`; PLAN-056). Sections 1 to 5 are a supplied text that the planning session wrote on 2026-12-08 (session 24); the coding agent writes sections 6 to 8._
+
+## §1 Why
+
+R8 (v7.7.1.4, HIGH) took six producer sessions and four external audit rounds, and its audit loop had no exit: each GPT Astra round found new HIGH findings, and dispatch needed none open (PLAN-037; `prompts/phase7/v7.7.1.4-audit.md`). Four reviews of the process compared the causes. The operator decided the changes on 2026-12-08. The reasoning is in the master plan of that review, in the private planning repository: `process-review/after-R8-final-reconciliation-and-plan.md` at commit `ce6ef49`, sections 4, 7 (step 3), 11 and 13.
+
+The method stays frozen from R9 to v1.0 (PLAN-012, PLAN-017). This PR is the one exception (PLAN-056). It holds items (a) to (j) below and nothing more. It only removes text or turns text into checks.
+
+## §2 What changes, item by item
+
+| Item | What | Where | Row |
+|---|---|---|---|
+| (a) | The budget per bundle, and the end of the budget with the containment test; the further internal round of PLAN-043, PLAN-044 and PLAN-048 (1) stays, within the budget | `prompts/producer-contract.md` rules 5.4 and 5.5; process guide §3.1, tier table; audit template v2.0 | PLAN-057, PLAN-058 |
+| (b) | The shipped-package check is the last command before hand-over | contract rule 9.8; planner page, step 7 | PLAN-060 |
+| (c) | The first internal round's method: expected results derived without the bundle's code, on blind-staged inputs | contract rule 5.4 | PLAN-059 |
+| (d) | The metric line: producer sessions, internal rounds, external rounds, auditor sessions, allowance stops, plan usage, open deferred HIGH | process guide §6.2 and §2.1 item 6; contract rule 9.8; `prompts/phase7/consolidated-audit-template-phase7.md`, "Process metrics" | PLAN-061 |
+| (e) | A wait of more than 5 minutes ends the agent's turn; the stop rule reads "out of context or allocation" | contract rule 7.12; process guide §2.2, block A items 11 and 14 | PLAN-056 |
+| (f) | Phase closure, items 3, 4, 7 and 8: no new rules by default; the reality check and its cadence | process guide §4.3; plan of record, the block of R17 | PLAN-062 |
+| (g) | A planning venue: Claude Code on the operator's subscription on a credential-free machine that is not the build host; step 6 of the planner page points to the contract | `Docs/planner-start-here.md` | PLAN-064 |
+| (h) | Audit template v2.0: no zero-HIGH loop and no escalation to a third auditor; the action list and the dispatch under contract rule 5.5 and the shipped-package check (§7 steps 6, 9 and 10) | `Docs/templates/prompt-audit-template.md` | PLAN-058, PLAN-060 |
+| (i) | A Gemini audit gets two staged files, the tar and the setup file, checked with `sha256sum -c` first | contract rule 5.3; audit template, tier note | PLAN-065 |
+| (j) | Batches 3 and 4 are produced rolling | plan of record: §2, the ladder (R9, R11, R12, R13, R16, R17), the block of R9 and R13; `prompts/handoff/phase7-batch-production-prompt-v3.md`, the trigger table and "Deliverables"; contract rule 2.2 | PLAN-066 |
+
+The HIGH design page (PLAN-063) is a row of the master plan's §11 "With the return PR". Its text sits in process guide §4.1 (item 7 of the assumption audit) and in the block of R9 and R13, as §13 of the master plan places it.
+
+Also in this PR: the ladder row 12a of this step; R7's "Actual (sessions)" `–` and R18a's `planning 3, operator 1` (the operator's decisions of 2026-12-08: from R18a on, the count of plan of record §4 as R6 used it, producer sessions plus the closing session); `CURRENT-STATE.md`, its next action, "What's Next" item 1 and one row of "Unimplemented Recommendations" (§5).
+
+Wording: the master plan's draft rows say "reviewer sessions" for the sessions of the external auditors. The rows and the rules here say "auditor sessions", so that they are not confused with reviews A, B and C of a PR.
+
+## §3 The measure of "only removes text"
+
+The five method files are `prompts/producer-contract.md`, `Docs/development-process-guide.md`, `Docs/templates/prompt-audit-template.md`, `Docs/planner-start-here.md` and `prompts/phase7/consolidated-audit-template-phase7.md`. Against `main`, they must lose more lines than they gain, and more words, because each rule here is one physical line. The check file's PRE-PR block measures both with `git diff --numstat` and `git diff --word-diff=porcelain` and prints them. The decision log, the plan of record and `CURRENT-STATE.md` are records, not rules, and are not counted. The batch prompt, a reference text under the contract, changes words in two rows and one line for item (j) and is not counted either; the gate record gives its own counts.
+
+Not changed, on purpose (master plan §7): the reviewer table of process guide §2.4 (review A in Antigravity waits for the pilot); orchestration; branch-first steps; new test frameworks; a shared check script in this repository; the HowTo, whose candidates are decided at R17.
+
+## §4 In the planning repository
+
+- The shipped-package check, `tools/check-package.sh`, with its three-case self-test, `tools/check-package-selftest.sh`. It unpacks the delivered tar into a clean folder through the setup file, then runs `copy`, lint and scope, and stops on the first failed stage with a non-zero exit, also through a pipe. Self-test: the intact package passes; a changed listed file, with the tar's hash updated to match, stops at the per-file hash check of step 0; a forced lint failure after the hashes pass stops the run before scope. Both tools remove only folders that hold their own marker, so on the build host they stop before they change anything. The gate record of R8r holds its output.
+- Retired by name, never to be reused: `steps/R8/setup-stage.sh` (it runs without `set -e` and exits 0 whatever fails when piped into `tee`) and `steps/R8/rehearse.sh` (it rebuilt the check file, so a stale hash survived until round 9).
+
+## §5 Lessons of R18a, and where each goes
+
+None widens this PR.
+
+| # | Lesson of R18a (PR #251) | Goes to |
+|---|---|---|
+| 1 | The operator page and the agent check test only that the login loader is readable; R4's loader was still installed. They should test it by its SHA-256 | R9, R10's bundle |
+| 2 | The operator page lost R8's one-line requests for reviews A and C | R9, R10's bundle |
+| 3 | An edit tool can add a final newline, and a whole-file checkpoint then stops (CHECKPOINT B, repaired once); its message should name the difference | R9, R10's bundle |
+| 4 | Nothing records that the agent ran `screen` before each push and post; PRE-PR's screen passed | R9, R10's bundle |
+| 5 | The review costs: review A in Antigravity with Claude Opus, 75 % of a 5-hour allocation and 38 % of the weekly Claude allocation; review B 10 % and 10 minutes; the coding agent 25 % end to end | Item (d), as the first usage readings; review A's venue waits for the pilot |
+
+Lessons 1 to 4 are one row of "Unimplemented Recommendations" in `CURRENT-STATE.md`.
+
+## §6 Review findings by severity
+
+## §7 Process metrics
+
+## §8 Recommendations and where each was routed
