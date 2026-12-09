@@ -59,7 +59,7 @@ Lessons 1 to 4 are one row of "Unimplemented Recommendations" in `CURRENT-STATE.
 | Round | Reviewers | Head reviewed | Findings by severity | Disposition |
 |---|---|---|---|---|
 | Inline | Copilot (incomplete), Gemini, Codex | `434e8e8` (all three) | 1 HIGH, 1 MEDIUM, 1 LOW | Three findings on fixed texts recorded in §8. Codex completed with no findings. |
-| Review C | Muse | pending | pending | pending |
+| Review C | Muse Spark | `5a39795adcd4e01e337d48d850f91d7ad1c3d6c9` | 3 MEDIUM, 4 questions | Three documentation findings upheld and referred to the operator for a planning decision. Questions answered and routed below. |
 | Review B | Gemini 4 Neon in Google Antigravity | pending | pending | pending |
 
 - Before pushing task group 1: `screen PASS at 4d086762dde1ccd91a8d933e1edd67d362be8eb7`
@@ -70,6 +70,9 @@ Lessons 1 to 4 are one row of "Unimplemented Recommendations" in `CURRENT-STATE.
 - screen of pr252-screen-failure.md: PASS
 - The screen failed again at local commit `1642ee1` after removal of the Markdown quoting. Amendment 1 changed the required audit-log format.
 - screen of pr252-checkpoint-stop.md: PASS
+- screen PASS at 5a39795adcd4e01e337d48d850f91d7ad1c3d6c9
+- screen of pr252-body.md: PASS
+- screen of pr252-inline-assessment.md: PASS
 
 ## §7 Process metrics
 
@@ -78,7 +81,7 @@ Lessons 1 to 4 are one row of "Unimplemented Recommendations" in `CURRENT-STATE.
 | Producer sessions for this step's prompt (n of N); internal rounds; external rounds (m of M); auditor sessions (PLAN-061) | 1 (session 24; LOW has no session budget); 1; 0 of 0 (LOW: no external audit); 0 |
 | Allowance stops; plan usage before and after each session; open deferred HIGH (PLAN-058, PLAN-061) | 0; the operator's readings of each session, in a comment on this PR; 1 (#248 A1) |
 | Fix-cycle commits after the first review round | 2 |
-| Defects that escaped the prompt gates into agent execution | 4 |
+| Defects that escaped the prompt gates into agent execution | 7 |
 | Defects that escaped to devices | 0 (no board) |
 
 ## §8 Recommendations and where each was routed
@@ -88,3 +91,10 @@ Lessons 1 to 4 of R18a (section 5): CURRENT-STATE.md, row "R18a lessons (R8r rec
 - Copilot HIGH, YAML secret-value screen coverage. The fixed extractor selects only names containing `password` or `key`. Route the coverage gap to the operator for an issue in check-file production.
 - Gemini MEDIUM, Review B runner freshness. The fixed block reads the local `origin/main` ref and can use a stale runner if that ref has not been refreshed. Route to the operator for an issue in check-file production.
 - Copilot LOW, deferred-HIGH wording. The supplied contract leaves the counted noun implicit and uses awkward phrasing for consecutive step closes. Route to R17's reality check.
+- Review C F1, MEDIUM. Contract 5.4 leaves the order of a follow-up round triggered by an external audit unclear. Refer to the operator for a planning decision on an amendment that makes the ordering per session.
+- Review C F2, MEDIUM. Plan of record §6 item 8 retains the older shorthand for the metric line. The current template gives the complete fields. Refer to the operator for a planning decision on an amendment pointing to process guide §6.2.
+- Review C F3, MEDIUM. Contract 7.13 omits the operator hand-back for both waits. Rule 7.12 supplies that requirement for the full contract. Refer to the operator for a planning decision on an amendment cross-referencing it in 7.13.
+- Review C Q1. PLAN-057 sets session ceilings for MEDIUM and HIGH. LOW has one internal round and no external round under rule 5.4. Rule 5.5 gives no LOW-specific trigger for applying the end-of-budget test. Route to R17's reality check.
+- Review C Q2. The audit template distinguishes reconciliation from a new auditor verdict but does not say how to count a separate reconciliation session. Route to R17's reality check.
+- Review C Q3. PLAN-062 and PLAN-063 state new decisions, and the record points to the corresponding guide sections. Route the question about explicit amend targets to R17's reality check.
+- Review C Q4. Rule 5.5 requires narrowing or splitting when containment fails. It does not grant automatic budget resets or authorize repeated narrowing without operator decisions. Route that policy question to R17's reality check.
