@@ -64,9 +64,12 @@ Lessons 1 to 4 are one row of "Unimplemented Recommendations" in `CURRENT-STATE.
 
 - Before pushing task group 1: `screen PASS at 4d086762dde1ccd91a8d933e1edd67d362be8eb7`
 - Before pushing task group 2: `screen PASS at 434e8e8e646d50e86cf8302d41f0569f72cb855e`
-- Before updating the initial PR body: screen PASS: /root/r8r/pr252-body.md
-- Before posting the inline review request: screen PASS: /root/r8r/pr252-inline-request.md
-- Before posting the checkpoint failure: screen PASS: /root/r8r/pr252-screen-failure.md
+- screen of pr252-body.md: PASS
+- screen of pr252-inline-request.md: PASS
+- Before the inline disposition push, the screen flagged the required audit-log paths at local commit `da5a99f`.
+- screen of pr252-screen-failure.md: PASS
+- The screen failed again at local commit `1642ee1` after removal of the Markdown quoting. Amendment 1 changed the required audit-log format.
+- screen of pr252-checkpoint-stop.md: PASS
 
 ## §7 Process metrics
 
@@ -74,8 +77,8 @@ Lessons 1 to 4 are one row of "Unimplemented Recommendations" in `CURRENT-STATE.
 |---|---|
 | Producer sessions for this step's prompt (n of N); internal rounds; external rounds (m of M); auditor sessions (PLAN-061) | 1 (session 24; LOW has no session budget); 1; 0 of 0 (LOW: no external audit); 0 |
 | Allowance stops; plan usage before and after each session; open deferred HIGH (PLAN-058, PLAN-061) | 0; the operator's readings of each session, in a comment on this PR; 1 (#248 A1) |
-| Fix-cycle commits after the first review round | 1 |
-| Defects that escaped the prompt gates into agent execution | 3 |
+| Fix-cycle commits after the first review round | 2 |
+| Defects that escaped the prompt gates into agent execution | 4 |
 | Defects that escaped to devices | 0 (no board) |
 
 ## §8 Recommendations and where each was routed
