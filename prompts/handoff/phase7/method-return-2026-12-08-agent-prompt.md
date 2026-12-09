@@ -1,7 +1,7 @@
 # R8r — The return PR of the process review after R8 (GPT/Codex Agent Prompt)
 
 _Full self-contained implementation instructions (LOW tier)_
-_Date: 2026-12-08 (R8r; PLAN-056 to PLAN-066)_
+_Date: 2026-12-08 (R8r; PLAN-056 to PLAN-066); amendment 1, 2026-12-09: item 2.2 and the lesson on the block `screen` (PR #252, comment 7536446553)_
 _Prerequisite: `main` at `a17ea31` (R18a, `VERSION` 7.7.1.5); the setup file committed this prompt and its check file_
 _Risk: LOW — documentation only: twelve supplied texts, copied and checked by their SHA-256, and three sections of the record that you write; no firmware, script, workflow or board. Tier and scope set by the operator's decisions of 2026-12-08 (PLAN-056: items (a) to (j) of the record, nothing more)_
 _Doctrinal precedence: where this prompt and `Docs/development-process-guide.md` conflict, the process guide governs; `AGENTS.md` governs both._
@@ -30,7 +30,7 @@ _Doctrinal precedence: where this prompt and `Docs/development-process-guide.md`
 - In R5a.1 the agent assessed the inline round before the reviewers had posted. Push nothing until the block `inline` prints `inline PASS` (PLAN-043).
 - Each review round ends with the block `body` (PLAN-043). Name yourself and your model as your harness shows them; answer a finding about your name, never fix it by renaming.
 - Read every review, every review thread and every comment of each reviewer before you assess, and name each finding (PR #244, review A F1).
-- Write each comment and the PR body to a file first, run `bash /root/r8r/method-return-2026-12-08-checks.sh screen <file>` on it, and post it with `--body-file` or `-F body=@<file>` only after it prints `screen PASS: <file>` (PR #244, review A F3). Before each push, run the block `screen` without a file, and push only after `screen PASS at <commit>`. Write in the record's section 6 each time that you ran it (R18a). A text on GitHub is public at once.
+- Write each comment and the PR body to a file first, run `bash /root/r8r/method-return-2026-12-08-checks.sh screen <file>` on it, and post it with `--body-file` or `-F body=@<file>` only after it prints `screen PASS: <file>` (PR #244, review A F3). Before each push, run the block `screen` without a file, and push only after `screen PASS at <commit>`. Write in the record's section 6 each time that you ran it (R18a), as item 2.2 says. Never write the line `screen PASS: <path>` into a text of the PR (the record, the body or a comment): the key screen reads `PASS:` followed by a long path with a digit as a password, so the block `screen` and review B's screen refuse it (amendment 1). A text on GitHub is public at once.
 - A check prints `⛔ CHECKPOINT FAILED - <block>: <reason>` and exits non-zero on a mismatch. If it fails on your own edit of this step, post that line as a PR comment, repair your edit once, and run the checkpoint again. A second failure of it, or any mismatch of `main` (an anchor, a value or a file that is not as this prompt says), stops: post the checkpoint-failure comment of `Docs/development-process-guide.md` §3.2 and stop. Never edit a check or an expected value to make it pass (PLAN-045).
 - Never write an at-mention of a bot in any text on the PR; name a bot without the at sign (PLAN-049).
 
@@ -149,7 +149,7 @@ Edit `prompts/handoff/phase7/method-return-2026-12-08.md` with your file-edit to
 | Allowance stops; plan usage before and after each session; open deferred HIGH (PLAN-058, PLAN-061) | 0; the operator's readings of each session, in a comment on this PR; 1 (#248 A1) |
 ```
 
-**2.2** Under `## §6 Review findings by severity`: one table with a row for each round, `| Round | Reviewers | Head reviewed | Findings by severity | Disposition |`, with `pending` in the last three cells of a round that has not run; then one line for each time that you ran the block `screen`, before a push or a post, with its last line.
+**2.2** Under `## §6 Review findings by severity`: one table with a row for each round, `| Round | Reviewers | Head reviewed | Findings by severity | Disposition |`, with `pending` in the last three cells of a round that has not run; then one line for each time that you ran the block `screen`, before a push or a post: for a push, its last line, `screen PASS at <commit>`; for a file, the line `screen of <file name>: PASS`, with the file's name and no folder (amendment 1).
 
 **2.3** Under `## §8 Recommendations and where each was routed`: the line `Lessons 1 to 4 of R18a (section 5): CURRENT-STATE.md, row "R18a lessons (R8r record, §5)"`, then each recommendation of a review, with where it was routed: a GitHub issue that the operator opens, a row of "Unimplemented Recommendations" that the record names, or R17's reality check. Write `none so far` under it until a review has posted.
 
