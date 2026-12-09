@@ -36,7 +36,19 @@ TMP="$(mktemp -d)" || { echo "⛔ CHECKPOINT FAILED - ${LABEL}: mktemp"; exit 1;
 trap 'rm -rf "$TMP"' EXIT
 fail() { echo "⛔ CHECKPOINT FAILED - ${LABEL}: $1"; exit 1; }
 sha() { sha256sum < "$1" | cut -d' ' -f1; }
-COPY="6bc0bf2feb6de6378350f673056490aa41ad492bb40518eb9ebaafd55f507dbf prompts/producer-contract.md
+COPY="8db2dc08c1ab0a421ec613fd68c90dcd9804059c437e765efaa779aafaa56109 prompts/producer-contract.md
+fd9c583beb6b12cb3fc2ea7b219db45287f399573b1c992147b597f6280e762b Docs/development-process-guide.md
+c44426c9697cc911a6edb03cac94cc568baac87e36a05e806f1c31e9e175347f Docs/templates/prompt-audit-template.md
+c3d502fb35df65e07d27b95d3d994e78a74db6cb601940da0129ed7e611a3528 Docs/planner-start-here.md
+8ef80be9b09d9eb568efb098a20268e2c5c1318606b88fa3d3485c782fbc9556 prompts/phase7/consolidated-audit-template-phase7.md
+6d41e9064fceea2bb5d28a9ab2a73da93e6c5cfe769ba7b1ae5cd549e648dedf prompts/handoff/phase7-batch-production-prompt-v3.md
+52e135cbfdd31ed452dab52c2115e76996a0f65a98987216bf6e62eeac32c2b0 Docs/plan-of-record.md
+fb939e7f01cb12fceb54bac4bd6ad7a75154108a68626eeb89cd6b15f19a4ea9 Docs/decisions/decision-log.md
+165863ddd5ea7592b02f2748e6b32730c16e0f26ca6a7879a8d8f7cc514b0d46 CURRENT-STATE.md
+4f01fd41416397a556f733782ec85e8ea046dc88f3e7879263d4042414949cf4 prompts/handoff/phase7/method-return-2026-12-08.md
+8ed4fab53b172bc98907f6bdaad4d8aa6edbf2e8ac56a7bab301b53444bcb2f2 prompts/handoff/phase7/method-return-2026-12-08-review.md
+23cb2ceae397bb7346cdf8535dea3d251d00fe7a59a0c38442ce30ce8981c2a1 Docs/operator/R8r-method-return.md"   # the files of Task Group 1: <SHA-256> <path>, one per line
+PREV="6bc0bf2feb6de6378350f673056490aa41ad492bb40518eb9ebaafd55f507dbf prompts/producer-contract.md
 46281c245782153ecdb872d2cad2c38e10a759d152f6eaefebe57e5deac2601f Docs/development-process-guide.md
 a08c69b0464b570f5dcd4859a65d28736538e0d9ab3bf4fff0dfe52cd06a1acf Docs/templates/prompt-audit-template.md
 c3d502fb35df65e07d27b95d3d994e78a74db6cb601940da0129ed7e611a3528 Docs/planner-start-here.md
@@ -47,7 +59,7 @@ c3d502fb35df65e07d27b95d3d994e78a74db6cb601940da0129ed7e611a3528 Docs/planner-st
 80c488926a3fb7dce8baef85bb587c02363875734c90fafa1a25429944e068f8 CURRENT-STATE.md
 d9f97c45d6a0b6b8c7cb58c5cd1b65acebf2940ffd83c466f9a595b6741bb97c prompts/handoff/phase7/method-return-2026-12-08.md
 8ed4fab53b172bc98907f6bdaad4d8aa6edbf2e8ac56a7bab301b53444bcb2f2 prompts/handoff/phase7/method-return-2026-12-08-review.md
-23cb2ceae397bb7346cdf8535dea3d251d00fe7a59a0c38442ce30ce8981c2a1 Docs/operator/R8r-method-return.md"   # the files of Task Group 1: <SHA-256> <path>, one per line
+23cb2ceae397bb7346cdf8535dea3d251d00fe7a59a0c38442ce30ce8981c2a1 Docs/operator/R8r-method-return.md"   # amendment 2: the same files as amendment 1 shipped them, the prior state that the block copy replaces
 NEWFILES="$REC $OP $RF"
 cd "$REPO" 2>/dev/null || fail "repository path $REPO"
 # fence <file> <start of the line before the fence> <out>: the text between the next fence lines after that line.
@@ -169,6 +181,26 @@ if b.split(mark)[0] != a.split(mark)[0]:
 PYEOF
 }
 
+rec_prev_ok() { # $1 the record: sections 1 to 5 are those of amendment 1 ($SAVE/prev); amendment 2 replaces them and keeps 6 to 8
+  python3 -I - "$SAVE/prev/$REC" "$1" <<'PYEOF'
+import sys
+mark = "\n## §6 Review findings by severity\n"
+a = open(sys.argv[1], encoding="utf-8").read()
+b = open(sys.argv[2], encoding="utf-8").read()
+if a.count(mark) != 1 or b.count(mark) != 1 or b.split(mark)[0] != a.split(mark)[0]:
+    sys.exit("sections 1 to 5 of the record are neither the supplied text nor that of amendment 1")
+PYEOF
+}
+rec_splice() { # $1 the record: the supplied sections 1 to 5, then the record's own sections 6 to 8
+  python3 -I - "$SAVE/files/$REC" "$1" <<'PYEOF'
+import sys
+mark = "\n## §6 Review findings by severity\n"
+new = open(sys.argv[1], encoding="utf-8").read().split(mark)[0]
+tail = open(sys.argv[2], encoding="utf-8").read().split(mark, 1)[1]
+open(sys.argv[2], "w", encoding="utf-8").write(new + mark + tail)
+PYEOF
+}
+
 b_copy() { # copy [verify]: Task Group 1 copies the twelve supplied files; verify (PRE-PR) checks them again
   local mode="${1:-}" want f n=0
   [ -z "$mode" ] || [ "$mode" = "verify" ] || fail "usage: copy [verify]"
@@ -184,6 +216,17 @@ b_copy() { # copy [verify]: Task Group 1 copies the twelve supplied files; verif
       n=$((n + 1)); continue   # copied before, then sections 6 to 8 written, as Task Group 2 says
     fi
     [ "$mode" != "verify" ] || fail "$f differs from its supplied text: a file that the block copy wrote was edited ($(tail -n 1 "$TMP/rec.log" 2>/dev/null))"
+    prev="$(grep " $f\$" <<< "$PREV" | cut -d' ' -f1)"
+    if [ -f "$f" ] && [ -n "$prev" ] && [ "$(sha "$f")" = "$prev" ]; then   # amendment 2 over the text of amendment 1
+      cp "$SAVE/files/$f" "$f" || fail "cannot write $f"
+      test "$(sha "$f")" = "$want" || fail "$f does not equal its supplied text after the copy"
+      n=$((n + 1)); continue
+    fi
+    if [ "$f" = "$REC" ] && [ -f "$f" ] && rec_prev_ok "$f" > "$TMP/rec.log" 2>&1; then   # amendment 2: sections 1 to 5 replaced, 6 to 8 kept
+      rec_splice "$f" || fail "cannot write $f"
+      rec_ok "$f" > "$TMP/rec.log" 2>&1 || fail "$f: $(tail -n 1 "$TMP/rec.log")"
+      n=$((n + 1)); continue
+    fi
     if [[ " $NEWFILES " == *" $f "* ]]; then
       test ! -e "$f" || fail "$f exists and is not its supplied text"
       mkdir -p "$(dirname "$f")" || fail "cannot create the folder of $f"
