@@ -58,11 +58,15 @@ Lessons 1 to 4 are one row of "Unimplemented Recommendations" in `CURRENT-STATE.
 
 | Round | Reviewers | Head reviewed | Findings by severity | Disposition |
 |---|---|---|---|---|
-| Inline | Copilot, Gemini | pending | pending | pending |
+| Inline | Copilot (incomplete), Gemini, Codex | `434e8e8` (all three) | 1 HIGH, 1 MEDIUM, 1 LOW | Three findings on fixed texts recorded in §8. Codex completed with no findings. |
 | Review C | Muse | pending | pending | pending |
 | Review B | Gemini 4 Neon in Google Antigravity | pending | pending | pending |
 
 - Before pushing task group 1: `screen PASS at 4d086762dde1ccd91a8d933e1edd67d362be8eb7`
+- Before pushing task group 2: `screen PASS at 434e8e8e646d50e86cf8302d41f0569f72cb855e`
+- Before updating the initial PR body: screen PASS: /root/r8r/pr252-body.md
+- Before posting the inline review request: screen PASS: /root/r8r/pr252-inline-request.md
+- Before posting the checkpoint failure: screen PASS: /root/r8r/pr252-screen-failure.md
 
 ## §7 Process metrics
 
@@ -70,12 +74,14 @@ Lessons 1 to 4 are one row of "Unimplemented Recommendations" in `CURRENT-STATE.
 |---|---|
 | Producer sessions for this step's prompt (n of N); internal rounds; external rounds (m of M); auditor sessions (PLAN-061) | 1 (session 24; LOW has no session budget); 1; 0 of 0 (LOW: no external audit); 0 |
 | Allowance stops; plan usage before and after each session; open deferred HIGH (PLAN-058, PLAN-061) | 0; the operator's readings of each session, in a comment on this PR; 1 (#248 A1) |
-| Fix-cycle commits after the first review round | 0 |
-| Defects that escaped the prompt gates into agent execution | 0 |
+| Fix-cycle commits after the first review round | 1 |
+| Defects that escaped the prompt gates into agent execution | 3 |
 | Defects that escaped to devices | 0 (no board) |
 
 ## §8 Recommendations and where each was routed
 
 Lessons 1 to 4 of R18a (section 5): CURRENT-STATE.md, row "R18a lessons (R8r record, §5)"
 
-none so far
+- Copilot HIGH, YAML secret-value screen coverage. The fixed extractor selects only names containing `password` or `key`. Route the coverage gap to the operator for an issue in check-file production.
+- Gemini MEDIUM, Review B runner freshness. The fixed block reads the local `origin/main` ref and can use a stale runner if that ref has not been refreshed. Route to the operator for an issue in check-file production.
+- Copilot LOW, deferred-HIGH wording. The supplied contract leaves the counted noun implicit and uses awkward phrasing for consecutive step closes. Route to R17's reality check.
