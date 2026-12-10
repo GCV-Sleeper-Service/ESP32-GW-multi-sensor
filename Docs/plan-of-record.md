@@ -30,7 +30,7 @@ Who starts where: a planning or prompt-producing session starts at `Docs/planner
 
 ## 2. You are here
 
-The last merged step is **R9**, Batch 3 (PLAN-066): the assumption audit with the design of v7.7.2.2 that the operator approved (option D, PLAN-067), and R10's prompt and check file (PLAN-068); `VERSION` 7.7.1.5. Before it, **R8r**, the return PR of the process review after R8 (PLAN-056). The boards .173, .189 and .191 run v7.7.1.5 with per-board secrets; .184 gets new secrets and v7.7.1.5 over USB before R10 (PLAN-054). The WROOM .170 is retired on v7.7.1.3 (PLAN-050) and leaves the LAN before any Internet route (PLAN-069). Next is one routine documentation PR with the review rules for Codex (PLAN-072), then **R10**, v7.7.2.1, from its prompt and check file on `main`.
+The last merged step is **R9**, Batch 3 (PLAN-066), with R10's prompt and check file (PLAN-068); `VERSION` 7.7.1.5. After it, the routine PR of PLAN-072 added the review rules for Codex to `AGENTS.md` and the rows PLAN-073 to PLAN-077: Rule 40 allows a read-only, streamed read in a handler, reviews A and B run in the `agy` CLI on the planner LXC, and .185 takes .184's place if .184 lacks the flash. The boards .173, .189 and .191 run v7.7.1.5 with per-board secrets; .184 gets new secrets and v7.7.1.5 over USB before R10 (PLAN-054). The WROOM .170 is retired on v7.7.1.3 (PLAN-050) and leaves the LAN before any Internet route (PLAN-069). Next is **R10**, v7.7.2.1, from its prompt and check file on `main`.
 
 ## 3. The ladder
 
@@ -240,7 +240,7 @@ In the checkout /root/config/ESP32-GW-multi-sensor on main (VERSION 7.7.1.3), wi
 ### R9 and R13: Batch 3 and Batch 4 prompts
 
 - Rolling, as Batch 2 was (PLAN-044, PLAN-066). R9's documentation PR holds the batch's assumption audit, with the one-page design of v7.7.2.2 that the operator approves before that bundle is written (process guide §4.1 item 7, PLAN-063), and R10's bundle. R11's bundle is produced after R10 merges and R12's after R11 merges; each reaches `main` in its own step's PR. R13 does the same for Batch 4: the design of v7.7.3.3 and R14's bundle, then the bundles of R16 and R17. Batch 3: v7.7.2.1 (MEDIUM), v7.7.2.2 (HIGH), v7.7.2.3 (MEDIUM). Batch 4: v7.7.3.1 and v7.7.3.2 (MEDIUM), v7.7.3.3 (HIGH). Each bundle has the budget of contract rule 5.4 and the auditors of its tier (PLAN-057). The compile gate of a HIGH step waits until the step before it is on `main`; a prompt of another tier that carries code compiles it in its pre-dispatch gate (PLAN-042). Each step's record holds its metric line (PLAN-061).
-- From R9 to v1.0 the method does not change (PLAN-012, PLAN-017); R8r (PLAN-056) and the routine PR of PLAN-072 are the exceptions.
+- From R9 to v1.0 the method does not change (PLAN-012, PLAN-017); R8r (PLAN-056) and the routine PR of PLAN-072, with the rows PLAN-073 to PLAN-077 that it carries, are the exceptions.
 - R9 reads issue #248, the defects that the audits of R8's bundle routed: R10's bundle fixes its items A and B, or moves one with a reason (PLAN-049 (20)).
 - Between R9 and R10, one routine documentation PR adds review rules for Codex to `AGENTS.md` and tests one Codex review of the final head of that PR and of R10's (PLAN-072).
 
@@ -248,6 +248,7 @@ In the checkout /root/config/ESP32-GW-multi-sensor on main (VERSION 7.7.1.3), wi
 
 - Input: issue #248, the defects and limits that the audits of R8's bundle routed (PLAN-049 (20)). R10 fixes B1 in part, B8, B10 and B12 to B15; A1, B2 to B7, B9, B11 and C1 move to R11, whose migration reads each ring once and erases it (PLAN-068).
 - Scope (PLAN-068): both writers stay; the ring is the source of each device's RAM at boot, after the old engine's restore, which stays the fallback; `/api/v2/history` streams the old segments, the ring, then RAM, with `?hours=N`; the aggregator's proxy asks for 24 hours; `/api/history` and the CSV import do not change until R14. .184 is the first test board, built without the native API, then .173, .191 and .189.
+- If the C6 build for .184 is above 90 % of its OTA slot, .184 leaves the fleet and R10 stops at that check; `sat-c6-8m-185` (.185, 8 MB) takes its place once the planning session has given it a board profile and amended R10, with a re-audit (PLAN-077). The operator asks Codex for one review of the head after R10's round of review B (PLAN-072, PLAN-074).
 - Done when: tag `v7.7.2.1`, #217 closed, the ring fills RAM at boot on .184, .173, .189 and .191, `/api/v2/history` serves each device's whole history, and `/api/storage-stats` reports per device.
 - With R4 and R6, this step gives the data that compares the intent style with the prescriptive steps of May 2026.
 
@@ -323,7 +324,7 @@ sequenceDiagram
     P->>P: Step closure: correct the next prompt
 ```
 
-This scheme holds from the merge of the review-runner PR, R5r (PLAN-022, PLAN-023). Review B runs in Gemini 4 Neon in Google Antigravity, in the runner or, on a step without review C, in Muse, each with part B of the review file; the step's review file names the default and the fallback, and the consolidated audit names any change (PLAN-046, PLAN-047). Review C is required on MEDIUM and HIGH firmware steps and optional elsewhere (PLAN-036).
+This scheme holds from the merge of the review-runner PR, R5r (PLAN-022, PLAN-023). Review B runs in Gemini 4 Neon in Google Antigravity (its `agy` CLI on the planner LXC, effort High; review A runs there too, as Claude Opus 5.5 at effort Medium; PLAN-076), in the runner or, on a step without review C, in Muse, each with part B of the review file; the step's review file names the default and the fallback, and the consolidated audit names any change (PLAN-046, PLAN-047). Review C is required on MEDIUM and HIGH firmware steps and optional elsewhere (PLAN-036).
 
 Two files have similar names. The review file of a step holds the instructions for the reviewers; the planning session writes it before dispatch. The consolidated audit is the record of all reviews: each finding, whether it was warranted, and what was done; the coding agent writes it in the PR and completes it after the last review round (HowTo §6.2).
 

@@ -1,7 +1,7 @@
 # Current Project State
 
 _Last verified: 2026-12-08 — .173, .189 and .191 report v7.7.1.5. Each returned 200 with the new management login and 401 with the old one._
-_Next action: one routine documentation PR adds the review rules for Codex to `AGENTS.md` (PLAN-072); then R10, v7.7.2.1 (MEDIUM), from its prompt and check file on `main` (PLAN-068). Before R10's dispatch the operator gives .184 new secrets and v7.7.1.5 over USB (PLAN-054). The WROOM .170 is retired on v7.7.1.3 (PLAN-050): no step flashes, tests or polls it, and it leaves the LAN before any Internet route (PLAN-069)._
+_Next action: R10, v7.7.2.1 (MEDIUM), from its prompt and check file on `main` (PLAN-068). Before R10's dispatch the operator gives .184 new secrets and v7.7.1.5 over USB (PLAN-054); if .184 lacks the flash, R10 stops and .185 takes its place after a re-plan (PLAN-077). The WROOM .170 is retired on v7.7.1.3 (PLAN-050): no step flashes, tests or polls it, and it leaves the LAN before any Internet route (PLAN-069)._
 
 ---
 
@@ -27,7 +27,7 @@ _Next action: one routine documentation PR adds the review rules for Codex to `A
 
 The order, the scope and the status of every step are in `Docs/plan-of-record.md` (PLAN-024). In short:
 
-1. **R10** — v7.7.2.1 (MEDIUM): the ring fills RAM at boot, the history reader, `/api/storage-stats` per device (PLAN-068); one routine documentation PR with the review rules for Codex comes first (PLAN-072).
+1. **R10** — v7.7.2.1 (MEDIUM): the ring fills RAM at boot, the history reader, `/api/storage-stats` per device (PLAN-068); the operator asks Codex for one review of the head after its round of review B (PLAN-072, PLAN-074).
 2. **Phase 7 Steps v7.7.2.1 to v7.7.3.3** — engine switchover, migration, export and import, and closure. v7.7.3.3 is v1.0 (PLAN-015).
 3. **After v1.0** — the ESPHome upgrade spike; v1.1 with the partition layouts and the former optimisation sprint; then Phases 8 and 9.
 
@@ -58,7 +58,7 @@ _Observed on 2026-12-03 on .189, before and after the upload of v7.7.1.4 (PLAN-0
 
 ## Board Fleet and Measurements
 
-_Fleet: nine boards (BOARD-002). Identity comes from the operator's board file and esptool output of 2026-11-04. `firmware_now` comes from the operator's `fleet` output of 2026-11-11 and readings of 2026-11-14; the date is in each cell._
+_Fleet: nine boards (BOARD-002) and the reserve board .185 (PLAN-077). Identity comes from the operator's board file and esptool output of 2026-11-04; for .185, from the operator's bench list and esptool output of 2026-12-10. `firmware_now` comes from the operator's `fleet` output of 2026-11-11 and readings of 2026-11-14; the date is in each cell._
 
 | device_id | Board | Chip (esptool) | Module | Flash MB | PSRAM MB | USB | IP | Role | board_profile | firmware_now | Antenna | Notes |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -67,6 +67,7 @@ _Fleet: nine boards (BOARD-002). Identity comes from the operator's board file a
 | sat-c5-8m-180 | ESP32-C5 dev board | ESP32-C5, rev v1.0 | WROOM-1U | 8 | 8 | USB-UART bridge | 192.168.120.180 | test | `esp32-c5-wroom1u-8m` | v7.6.10.1 (2026-11-11) | external, fitted | BLE not verified (A-004); new secrets when it next gets project firmware (PLAN-054) |
 | sat-c5-8m-181 | Seeed XIAO ESP32C5 | ESP32-C5, rev v1.0 | ESP32-C5-WROOM-1 | 8 | 8 | native USB-Serial/JTAG | 192.168.120.181 | not yet on project firmware | none yet | minimum firmware (2026-11-14) | external, fitted | needs a board profile |
 | sat-c6-4m-184 | ESP32-C6 SuperMini | ESP32-C6FH4 (QFN32), rev v0.2 | none | 4 | 0 | native USB-Serial/JTAG | 192.168.120.184 | test | `esp32-c6-supermini-4m` | v7.6.10.1 (2026-11-11) | fitted | OTA slot 91.6 % full in May 2026; new secrets when it next gets project firmware (PLAN-054) |
+| sat-c6-8m-185 | ESP32-C6 board (model not recorded) | ESP32-C6 (QFN40), rev v0.2 | not recorded (8 MB flash detected by esptool) | 8 | 0 (esptool lists none) | not recorded | 192.168.120.185 | reserve: takes .184's place if .184 lacks the flash (PLAN-077) | none yet | minimum firmware (2026-12-10) | not recorded | needs a board profile, and new secrets when it gets project firmware (PLAN-054) |
 | esp32-c3-multi | ESP32-C3 SuperMini | ESP32-C3 (QFN32), rev v0.4 | none | 4 | 0 | native USB-Serial/JTAG | 192.168.120.189 | production satellite | `esp32-c3-supermini` | v7.7.1.5 (2026-12-08) | fitted | renamed sat-c3-4m-176 at .176 after v1.0 |
 | agg-s3-16m-1 | ESP32-S3-DevKitC-1 N16R8 | ESP32-S3 (QFN56), rev v0.2 | N16R8 | 16 | 8 | USB-UART bridge | 192.168.120.191 | production aggregator | `esp32-s3-devkitc1-n16r8` | v7.7.1.5 (2026-12-08) | fitted | renamed agg-s3-16m-191 after v1.0 |
 | agg-s3-16m-192 | ESP32-S3-DevKitC-1 N16R8 | ESP32-S3 (QFN56), rev v0.2 | N16R8 | 16 | 8 | USB-UART bridge | 192.168.120.192 | test aggregator | `esp32-s3-devkitc1-n16r8` | minimum firmware (2026-11-14) | fitted | its web page has an OTA upload form and no login |
@@ -156,6 +157,7 @@ _Items from postmortems or phase closures that have NOT been acted on._
 | `Docs/v7.7-v7.8-persistence-architecture.md` | 2026-03-19 | §5 and §6 now carry v7.7.1.2 implementation notes matching the code: explicit reserved fields, 33-byte device id, compiler-measured layouts and a three-hex-digit slot suffix. The historical examples remain; the code wins where they differ. Memory budget (§15) still needs measured values during later Phase 7 prompt production. Its rules that keep the old keys for rollback (R8; §13, "DO NOT delete old seg_* or hist_meta keys") are superseded: R11 converts and erases them, and the rollback is export, then import (PLAN-067). |
 | `Docs/phase-7-review-and-rewrite.md` | 2026-05-07 | Its section "Partition Table Changes" plans the USB reflash for v7.7.1.4. The partition change moves to v1.1 as its own step (PLAN-015). Its "Keep old engine read-only" for v7.7.2.1 and "old keys preserved for rollback" are superseded by PLAN-068 and PLAN-067. |
 | `Docs/phase-E-captive-portal-plan.md` | 2026-05-07 | Phase E is deferred until after Phase 9, and step E-b waits for the Zigbee spike (PLAN-014). Re-check the plan against the current ESPHome release before use. |
+| `Docs/board-measurement-protocol-v7.6.10.md` | 2026-05-05 | Its board table and baselines are of v7.6.10 (operator, 2026-12-10); R9 removed its old login and its commands for .170. A step measures from its own prompt and check file, not from this protocol, until it is rewritten or moved to `Docs/archive/`. |
 | `Docs/phase-9-cloud-upload-plan.md` | 2026-05-07 | The primary upload target is now the Azure tier-2 ingest endpoint, not InfluxDB Cloud (PLAN-013). Rewrite at Phase 9 start. |
 | `prompts/handoff/phase7-batch-production-prompt.md` (version 1), `prompts/handoff/phase7-batch-production-prompt-update.md` (version 2.0), and the banner of `prompts/handoff/phase7-prompt-production-instructions.md`, which names version 2.0 as current | 2026-05 | **Superseded** by `prompts/producer-contract.md` and `prompts/handoff/phase7-batch-production-prompt-v3.md` (PLAN-038). History only. |
 

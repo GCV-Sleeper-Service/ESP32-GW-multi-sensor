@@ -54,7 +54,7 @@ external_components:
     components: [web_server_idf]
 ```
 
-**Secondary fix:** Deferred task pattern for NVS-heavy handlers (still required even with 16 KB stack).
+**Secondary fix:** Deferred task pattern for handlers that write, erase, initialize or commit NVS (still required even with 16 KB stack; Rule 40, PLAN-075).
 
 ---
 
@@ -111,9 +111,9 @@ void compute_averages(uint32_t epoch) {
 
 ## ESPHome httpd Stack Constraints
 
-### Deferred Task Pattern for NVS-Heavy Handlers
+### Deferred Task Pattern for NVS Writes
 
-**When to use:** Any POST handler that performs NVS operations (read, write, erase) should use the deferred task pattern.
+**When to use:** Any HTTP handler that writes, erases, initializes or commits NVS must use the deferred task pattern. A read-only, streamed read with its own read-only handle (`nvs_open_from_partition()` with `NVS_READONLY`), chunked output and `maybe_yield_nvs_scan_()` between reads may run in the handler (Rule 40, PLAN-075).
 
 **Template:**
 ```cpp
@@ -153,7 +153,7 @@ Every firmware prompt must verify:
 - [ ] `bash scripts/patch-esphome-httpd-stack.sh --check` passes
 - [ ] Every board profile has `external_components` referencing `local_components`
 - [ ] Every curl POST uses `-d 'a=1'`, NOT `-d '{}'`, NOT `-d ''`
-- [ ] Every new POST handler touching NVS uses deferred task pattern with 8192+ bytes
+- [ ] Every new handler that writes, erases, initializes or commits NVS uses deferred task pattern with 8192+ bytes
 - [ ] No `CONFIG_HTTPD_STACK_SIZE` in any board profile under `firmware/boards/*.yaml`
 
 ---
@@ -388,7 +388,7 @@ When prompts specify hardware-dependent features:
 Before finalizing:
 - [ ] All data paths traced end-to-end (input → accumulation → trigger → storage → API)
 - [ ] All periodic triggers identified and entity coverage verified
-- [ ] All NVS-heavy handlers use deferred task pattern
+- [ ] All handlers that write, erase, initialize or commit NVS use deferred task pattern
 - [ ] All POST endpoints use `body: 'a=1'` in examples
 - [ ] All new device categories have endpoint audit checklist
 - [ ] Conditional compilation paths specified for both modes
