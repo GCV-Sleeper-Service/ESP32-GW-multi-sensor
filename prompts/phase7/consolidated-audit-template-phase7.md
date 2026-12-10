@@ -126,18 +126,18 @@ are an in-PR mandatory deliverable — not a post-merge activity._
 
 | Test | Board | IP | Result | Evidence |
 |------|-------|-----|--------|----------|
-| [from agent prompt §6 Task Group device testing] | [C3/WROOM/S3] | [.189/.170/.191] | PASS/FAIL | [curl output, serial log excerpt, heap values] |
+| [from agent prompt §6 Task Group device testing] | [C3/S3/C6] | [.189/.173/.184/.191] | PASS/FAIL | [curl output, serial log excerpt, heap values] |
 
 ### Measurements (Phase 7 Baseline Tracking)
 
-| Metric | C3 (.189) | WROOM (.170) | S3 (.191) | Notes |
-|--------|-----------|-------------|-----------|-------|
-| free_heap (boot) | | | | |
-| min_free_heap | | | | |
-| httpd_stack_wm | | | | |
-| nvs_used_entries | | | | |
-| nvs_free_entries | | | | |
-| Peak heap during history serve | | | | v7.7.1.1+ only |
+| Metric | C3 (.189) | S3 (.173) | C6 (.184) | S3 (.191) | Notes |
+|--------|-----------|-----------|-----------|-----------|-------|
+| free_heap (boot) | | | | | |
+| min_free_heap | | | | | |
+| httpd_stack_wm | | | | | |
+| nvs_used_entries | | | | | |
+| nvs_free_entries | | | | | |
+| Peak heap during history serve | | | | | v7.7.1.1+ only |
 
 _Compare against baselines in `Docs/board-measurement-log-v7.6.10.md` and v7.7.1.0 health-check output._
 

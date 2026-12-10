@@ -149,7 +149,7 @@ Create a cron job or manual script on the LXC container that logs board health:
 # scripts/weekly-health-check.sh
 DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 for board in 192.168.120.189 192.168.120.190 192.168.120.191; do
-  echo "$DATE $board $(curl -s -u ESPadmin:ESPpass100 http://$board/api/status/full | \
+  echo "$DATE $board $(curl -s -u "$ESP_USER:$ESP_PASS" http://$board/api/status/full | \
     python3 -c "import sys,json; d=json.load(sys.stdin); print(json.dumps({k:d.get(k,'N/A') for k in ['version','free_heap','min_free_heap','uptime_seconds']}))" 2>/dev/null || echo 'UNREACHABLE')"
 done >> Docs/health-check-log.jsonl
 ```

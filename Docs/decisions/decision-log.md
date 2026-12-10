@@ -1,7 +1,7 @@
 # Decision Log
 
 _One-line index of architectural decisions. Full rationale in linked documents._
-_Updated: 2026-12-08_
+_Updated: 2026-12-09_
 
 ---
 
@@ -107,6 +107,12 @@ When making a new architectural decision during any session, add a line here as 
 | 2026-12-08 | PLAN-064 | A planning session may run in Claude Code on the operator's subscription on a credential-free machine that is not the build host (operator decision 2026-12-08; amends the venue table of the planner page). | `prompts/handoff/phase7/method-return-2026-12-08.md` |
 | 2026-12-08 | PLAN-065 | A Gemini audit gets two staged files, the bundle's tar and the setup file, and checks them with `sha256sum -c` before it reads them; the planning repository stays out (operator decision 2026-12-08; amends the attachments of PLAN-047 (4)). | `prompts/handoff/phase7/method-return-2026-12-08.md` |
 | 2026-12-08 | PLAN-066 | Batches 3 and 4 are produced rolling, each bundle after the step before it merges, as Batch 2 was under PLAN-044 (operator decision 2026-12-08; amends the block of R9 and R13). | `prompts/handoff/phase7/method-return-2026-12-08.md` |
+| 2026-12-09 | PLAN-067 | v7.7.2.2 (R11) takes option D: one v3 blob for each device and 6 hours, with its 2 metrics at 24 points each; R11 converts the old engine's keys and the v2 rings into it and erases them; the rollback is the export taken before the upload, then the import; retention follows the tiers (72 days for each HIGH device and 31 days for `wan_ping` on 512 KiB, at most 365 days on 4 MiB); the cap of 24 slots without PSRAM goes only if .184 keeps `min_free_heap` at 1,024 B or more after the migration and 24 hours later (operator decisions 2026-12-09; amends the blocks of R11 and R17, and the cap of PLAN-049 (9)). | `prompts/handoff/phase7/phase7-batch3-assumption-audit.md` §7 |
+| 2026-12-09 | PLAN-068 | R10 (v7.7.2.1) keeps both writers and makes the ring the source of each device's RAM at boot, after the old engine's restore, which stays the fallback; `/api/v2/history` streams the old segments, the ring, then RAM, takes `?hours=N`, and the aggregator's proxy asks for 24 hours; R10 fixes #248 B1 in part (a repeated time is compared at its first occurrence), B8, B10 and B12 to B15, and moves A1, B2 to B7, B9, B11 and C1 to R11; .184 is its first test board, built without the native API, then .173, .191 and .189; its coding agent is R18a's (operator decisions 2026-12-09; amends the block of R10). | `prompts/handoff/phase7/phase7-batch3-assumption-audit.md` §2 and §6 |
+| 2026-12-09 | PLAN-069 | The retired .170 leaves the LAN before any Internet route is created (operator decision 2026-12-09; amends condition 1 of the re-publish gate, and PLAN-050, which keeps .170 on the LAN). | `Docs/plan-of-record.md` §8 |
+| 2026-12-09 | PLAN-070 | Review B of R9 runs in the local `agy` CLI as a trial: an interactive session of Gemini 4 Neon, effort high, on the operator's notebook, in a fresh public clone; reviews A and B and the HIGH audits move to that CLI only by a later decision row after the trial (operator decisions 2026-12-09; amends the venue of review B of PLAN-047 for R9). | `prompts/handoff/phase7/batch3-2026-12-09-review.md` part B |
+| 2026-12-09 | PLAN-071 | The restart check's row "Runner models" is skipped until September 2027, and the runner's list of models stays as it is until then; Google lists `gemini-4-argon` to "October 13, 2027 or later" (operator decision 2026-12-09; amends the check of each planning session of PLAN-041). | `Docs/planner-start-here.md`, the restart check |
+| 2026-12-09 | PLAN-072 | One routine documentation PR between R9 and R10 adds review rules for Codex to `AGENTS.md` and tests one Codex review of the final head of that PR and of R10's, an exception to PLAN-012 (operator decisions 2026-12-09). | `Docs/plan-of-record.md` §5, block of R9 |
 
 ---
 

@@ -30,7 +30,7 @@ Who starts where: a planning or prompt-producing session starts at `Docs/planner
 
 ## 2. You are here
 
-The last merged step is **R8r**, the return PR of the process review after R8 (PLAN-056): documentation only, `VERSION` 7.7.1.5. Before it, **R18a**, v7.7.1.5: new board secrets (SEC-004). The boards .173, .189 and .191 run per-board API keys and OTA passwords and a new management login, and the aggregator .191 polls .189 alone. The WROOM .170 is retired on v7.7.1.3 (PLAN-050). Next is **R9**, Batch 3, rolling: the assumption audit, the design page of v7.7.2.2 and R10's bundle, each bundle within its budget (PLAN-057, PLAN-063, PLAN-066).
+The last merged step is **R9**, Batch 3 (PLAN-066): the assumption audit with the design of v7.7.2.2 that the operator approved (option D, PLAN-067), and R10's prompt and check file (PLAN-068); `VERSION` 7.7.1.5. Before it, **R8r**, the return PR of the process review after R8 (PLAN-056). The boards .173, .189 and .191 run v7.7.1.5 with per-board secrets; .184 gets new secrets and v7.7.1.5 over USB before R10 (PLAN-054). The WROOM .170 is retired on v7.7.1.3 (PLAN-050) and leaves the LAN before any Internet route (PLAN-069). Next is one routine documentation PR with the review rules for Codex (PLAN-072), then **R10**, v7.7.2.1, from its prompt and check file on `main`.
 
 ## 3. The ladder
 
@@ -56,10 +56,10 @@ The steps in the order they run. Every step is on the path to v1.0, except R15, 
 | 10 | R7 | Compile gate for v7.7.1.4; backups | Backups copied off the build host; USB cable ready | R6 | 7.7.1.3 | 1 to 2 | – | Done 2026-12-03 Pacific (gate comment on #216: 2026-12-04 01:40 UTC, comment 7398103438; correction 7398357665) |
 | 11 | R8 | v7.7.1.4: restore engine and retention budgets (HIGH); .173 first, then the production boards | SP; stand by for USB recovery | R7; its bundle, produced after R6 merges, and two auditor sessions | 7.7.1.4 (`v7.7.1.4`) | 3 to 5 | planning 6, operator 3 | Done in PR #249; .170 rolled back to v7.7.1.3 and excluded from further firmware updates (amendment 1) |
 | 12 | R18a | v7.7.1.5: new board secrets, per-board API key and OTA password (LOW) | New values in `firmware/secrets.yaml` and the login variables; stand by while the agent flashes .173, .189 and .191 in one sitting | R8 | 7.7.1.5 (`v7.7.1.5`) | 1 to 2 | planning 3, operator 1 | Done in PR #251 |
-| 12a | R8r | Return PR of the process review after R8 (LOW, documentation only, PLAN-056): the budget per bundle and its end, the first internal round, the shipped-package check, the metric line, the wait hand-back, the reality check, the planner's venue, audit template v2.0, the Gemini inputs, the rolling order | Dispatch, review and merge one documentation PR | R18a | 7.7.1.5 | 1 to 2 |  | Done: the pull request that adds PLAN-056 |
-| 13 | R9 | Batch 3, rolling (PLAN-066): the assumption audit, the design page of v7.7.2.2 and R10's bundle | Approve the design page; the auditor session; dispatch, review and merge one documentation PR | R8r | 7.7.1.5 | 2 to 3 |  | Waiting |
-| 14 | R10 | v7.7.2.1: engine switchover (MEDIUM) | SP | R9 | 7.7.2.1 (`v7.7.2.1`) | 3 to 5 |  | Waiting |
-| 15 | R11 | Compile gate, rehearsal on .173, v7.7.2.2 migration (HIGH) | The rehearsal and the backups; SP | R10; its bundle, produced after R10 merges from the design page approved in R9, and two auditor sessions | 7.7.2.2 (`v7.7.2.2`) | 4 to 6 |  | Waiting |
+| 12a | R8r | Return PR of the process review after R8 (LOW, documentation only, PLAN-056): the budget per bundle and its end, the first internal round, the shipped-package check, the metric line, the wait hand-back, the reality check, the planner's venue, audit template v2.0, the Gemini inputs, the rolling order | Dispatch, review and merge one documentation PR | R18a | 7.7.1.5 | 1 to 2 | planning 2, operator 1 | Done: the pull request that adds PLAN-056 |
+| 13 | R9 | Batch 3, rolling (PLAN-066): the assumption audit, the design page of v7.7.2.2 and R10's bundle | Approve the design page; the auditor session; dispatch, review and merge one documentation PR | R8r | 7.7.1.5 | 2 to 3 |  | Done: the pull request that adds PLAN-067 |
+| 14 | R10 | v7.7.2.1: engine switchover and the history reader (MEDIUM; PLAN-068) | SP; before dispatch, new secrets and v7.7.1.5 on .184 over USB | R9 | 7.7.2.1 (`v7.7.2.1`) | 3 to 5 |  | Waiting |
+| 15 | R11 | Compile gate, rehearsal on .173 and .184, v7.7.2.2 migration to the format of option D (HIGH; PLAN-067) | The rehearsal and the backups; SP | R10; its bundle, produced after R10 merges from the design page approved in R9, and two auditor sessions | 7.7.2.2 (`v7.7.2.2`) | 4 to 6 |  | Waiting |
 | 16 | R12 | v7.7.2.3: per-device delete and socket cap (MEDIUM) | SP; tag `v1.0-rc1` | R11; its bundle, produced after R11 merges, and one auditor session | 7.7.2.3 (`v7.7.2.3`, `v1.0-rc1`) | 2 to 3 |  | Waiting |
 | 17 | R13 | Batch 4, rolling (PLAN-066): the assumption audit, the design page of v7.7.3.3 and R14's bundle | Approve the design page; the auditor session; dispatch, review and merge one documentation PR | R12 | 7.7.2.3 | 1 to 2 |  | Waiting |
 | 18 | R14 | v7.7.3.1: per-device export and import (MEDIUM) | SP | R13 | 7.7.3.1 (`v7.7.3.1`) | 3 to 5 |  | Waiting |
@@ -240,21 +240,24 @@ In the checkout /root/config/ESP32-GW-multi-sensor on main (VERSION 7.7.1.3), wi
 ### R9 and R13: Batch 3 and Batch 4 prompts
 
 - Rolling, as Batch 2 was (PLAN-044, PLAN-066). R9's documentation PR holds the batch's assumption audit, with the one-page design of v7.7.2.2 that the operator approves before that bundle is written (process guide §4.1 item 7, PLAN-063), and R10's bundle. R11's bundle is produced after R10 merges and R12's after R11 merges; each reaches `main` in its own step's PR. R13 does the same for Batch 4: the design of v7.7.3.3 and R14's bundle, then the bundles of R16 and R17. Batch 3: v7.7.2.1 (MEDIUM), v7.7.2.2 (HIGH), v7.7.2.3 (MEDIUM). Batch 4: v7.7.3.1 and v7.7.3.2 (MEDIUM), v7.7.3.3 (HIGH). Each bundle has the budget of contract rule 5.4 and the auditors of its tier (PLAN-057). The compile gate of a HIGH step waits until the step before it is on `main`; a prompt of another tier that carries code compiles it in its pre-dispatch gate (PLAN-042). Each step's record holds its metric line (PLAN-061).
-- From R9 to v1.0 the method does not change (PLAN-012, PLAN-017); R8r was the one exception (PLAN-056).
+- From R9 to v1.0 the method does not change (PLAN-012, PLAN-017); R8r (PLAN-056) and the routine PR of PLAN-072 are the exceptions.
 - R9 reads issue #248, the defects that the audits of R8's bundle routed: R10's bundle fixes its items A and B, or moves one with a reason (PLAN-049 (20)).
+- Between R9 and R10, one routine documentation PR adds review rules for Codex to `AGENTS.md` and tests one Codex review of the final head of that PR and of R10's (PLAN-072).
 
 ### R10: v7.7.2.1, engine switchover and storage-stats v2 (MEDIUM)
 
-- Input: issue #248, the defects and limits that the audits of R8's bundle routed (PLAN-049 (20)). Its items A and B are fixed in R10's bundle, before the new engine is primary, or moved with a reason; item C is fixed in R10 or R11.
-- Done when: tag `v7.7.2.1`, #217 closed, the new engine is primary on .189 and .191, and `/api/storage-stats` reports per device.
+- Input: issue #248, the defects and limits that the audits of R8's bundle routed (PLAN-049 (20)). R10 fixes B1 in part, B8, B10 and B12 to B15; A1, B2 to B7, B9, B11 and C1 move to R11, whose migration reads each ring once and erases it (PLAN-068).
+- Scope (PLAN-068): both writers stay; the ring is the source of each device's RAM at boot, after the old engine's restore, which stays the fallback; `/api/v2/history` streams the old segments, the ring, then RAM, with `?hours=N`; the aggregator's proxy asks for 24 hours; `/api/history` and the CSV import do not change until R14. .184 is the first test board, built without the native API, then .173, .191 and .189.
+- Done when: tag `v7.7.2.1`, #217 closed, the ring fills RAM at boot on .184, .173, .189 and .191, `/api/v2/history` serves each device's whole history, and `/api/storage-stats` reports per device.
 - With R4 and R6, this step gives the data that compares the intent style with the prescriptive steps of May 2026.
 
 ### R11: compile gate, rehearsal, v7.7.2.2 migration (HIGH)
 
-- First: the compile-gate instruction of R7 with the code blocks of v7.7.2.2, on `main` at 7.7.2.1; backups; a rehearsal on .173 with imported real data.
-- Extra checks: `/api/storage-stats` before and after on .189 shows at least 95 % of the retained segments; the rollback path was exercised once on .173.
+- First: the compile-gate instruction of R7 with the code blocks of v7.7.2.2, on `main` at 7.7.2.1; backups and the export of each device; a rehearsal on .173 and .184 with imported real data.
+- Design: option D, approved by the operator (PLAN-067, assumption audit of Batch 3, §7): one v3 blob for each device and 6 hours; a resumable migration in a deferred task converts the old keys and the v2 rings, oldest window first, and erases them.
+- Extra checks: each device's export after the migration equals its export before the upload, point by point (wan_ping, which has no CSV export before R14, by `/api/v2/history`; a rollback loses its history after the upload); `/api/storage-stats` before and after on .189; the rollback by export and import was exercised once on .173; .184's `min_free_heap` after the migration and 24 hours later decides the cap without PSRAM (PLAN-067).
 - Done when: tag `v7.7.2.2` exists and #218 is closed.
-- State after: the production boards hold migrated data. The old keys stay read-only until R17.
+- State after: the production boards hold migrated data in the v3 format; the old engine's keys and the v2 rings are erased (PLAN-067).
 
 ### R12: v7.7.2.3, per-device delete and socket cap (MEDIUM)
 
@@ -274,7 +277,7 @@ In the checkout /root/config/ESP32-GW-multi-sensor on main (VERSION 7.7.1.3), wi
 ### R17: v7.7.3.3, Phase 7 closure (HIGH)
 
 - First the compile gate with the code blocks of v7.7.3.3. Do not start this step on the day before a break.
-- The PR holds the closure set (process guide §4.3): old-engine removal and the full regression suite; the stress test on .189 and .191, with the httpd watermark at or above 2,000 B; the full-length WROOM history export of the BUG-082 acceptance line is a recorded coverage gap, because no WROOM board stays in the plan (PLAN-053); an issue sweep; the KPI row and the three early-warning numbers in `CURRENT-STATE.md`; reality check 1 of process guide §4.3 item 8 (PLAN-062), as a decision row; the merge of `Docs/board-selection-guide-expansion.md` into the board selection guide (PLAN-025).
+- The PR holds the closure set (process guide §4.3): the removal of the old engine's code (its keys went in R11, PLAN-067) and the full regression suite; the stress test on .189 and .191, with the httpd watermark at or above 2,000 B; the full-length WROOM history export of the BUG-082 acceptance line is a recorded coverage gap, because no WROOM board stays in the plan (PLAN-053); an issue sweep; the KPI row and the three early-warning numbers in `CURRENT-STATE.md`; reality check 1 of process guide §4.3 item 8 (PLAN-062), as a decision row; the merge of `Docs/board-selection-guide-expansion.md` into the board selection guide (PLAN-025).
 - Done when: tag `v7.7.3.3` exists, #222 is closed, and no open `phase/7` issue is without a milestone.
 
 ### R18: tag v1.0
@@ -326,12 +329,12 @@ Two files have similar names. The review file of a step holds the instructions f
 
 ## 8. Security track
 
-- Today (SEC-003, SEC-004, SEC-ADR-001 amendments 2026-11 and 2026-12): the boards are reachable on the LAN only. Agents and scripts take the management login from `$ESP_USER` and `$ESP_PASS`; the firmware reads it, and each board's API key and OTA password, from the git-ignored `firmware/secrets.yaml`. The old values stay in git history and in one command of `Docs/board-measurement-protocol-v7.6.10.md`, which R9's documentation PR removes. R18a makes them useless on the boards that it flashes, .173, .189 and .191 (PLAN-054).
+- Today (SEC-003, SEC-004, SEC-ADR-001 amendments 2026-11 and 2026-12): the boards are reachable on the LAN only. Agents and scripts take the management login from `$ESP_USER` and `$ESP_PASS`; the firmware reads it, and each board's API key and OTA password, from the git-ignored `firmware/secrets.yaml`. The old values stay in git history and in historical records; R9 removed them from `Docs/board-measurement-protocol-v7.6.10.md`, which no longer polls the retired .170, and from `prompts/handoff/methodology-audit-findings-for-planning.md`. R18a makes them useless on the boards that it flashes, .173, .189 and .191 (PLAN-054).
 - R18a, v7.7.1.5, right after R8. One LOW pull request moves the native API key and the OTA password to per-board `!secret` entries: the render template, the C3 YAML and both bootstrap YAMLs, whose fallback-AP passwords move too; the live test scripts take the login from `$ESP_USER` and `$ESP_PASS`. The operator creates the new values in `firmware/secrets.yaml`; the agent flashes .173, .189 and .191 in one sitting and puts the status codes into the PR (PLAN-054). The management login changes in the same sitting on these three boards, because the aggregator sends its own login to every satellite. .170 is excluded (PLAN-050), and .191 stops polling it. SEC-004 records the result, and RV-08 and RV-09 of SEC-ADR-001 are resolved for these boards.
 - D-1, per-board management logins: a design step inside the 8.0 research session, built in 8.1 if a design is chosen.
 - D-2, a login for the ESPHome page and its OTA form: a design step inside U1.
 - The re-publish gate. No Internet route is created before all four hold, and a decision row records them:
-  1. R18a is merged, and the old password gets 401 on every project board.
+  1. R18a is merged, the old password gets 401 on every project board on the LAN, and the retired .170 has left the LAN (PLAN-069).
   2. A Cloudflare Access application with an Allow policy covers the hostname before the route exists.
   3. Only the aggregator is published. Satellites stay on the LAN.
   4. SEC-002 is decided again for readers on the Internet: Access is the only gate for history, or a firmware step puts a login on history.
@@ -369,7 +372,7 @@ Only findings that a ladder step owns, and that no issue and no row of `CURRENT-
 
 | Finding | Owner |
 |---|---|
-| .180 and .184 may also run a partition table without a history partition, as .173 did (read their `/api/storage-stats`) | Before U1 |
+| .180 and .184 may also run a partition table without a history partition, as .173 did (read their `/api/storage-stats`) | .184: before R10's dispatch (its operator page, "Before you start", step 4); .180: before U1 |
 
 ## 11. Risks
 
@@ -378,7 +381,7 @@ Ordered by expected effect on the schedule.
 | # | Risk | How you will know | Mitigation |
 |---|---|---|---|
 | 1 | The operator has fewer sessions a week than planned | Two planned sessions in a row slip | No date is promised; the critical path never has two firmware steps in parallel; R15 can be dropped without moving v1.0 |
-| 2 | The v7.7.2.2 migration loses retained history | `/api/storage-stats` after the migration shows fewer than 95 % of the segments; a boot loop | Backups in R7 and R11; rehearsal on .173 with real data; two auditors and a compile gate; old keys kept read-only until R17 |
+| 2 | The v7.7.2.2 migration loses retained history | A device's export after the migration differs from its export before the upload; a boot loop | Backups in R7 and R11; the export of each device before the upload, and the import as the rollback, exercised on .173; rehearsal on .173 and .184 with real data; two auditors and a compile gate (PLAN-067) |
 | 3 | Review rounds grow on the HIGH steps (R8, R11, R17) | A PR reaches review round 3 | Compile gates before dispatch; intent style on MEDIUM steps; checkpoints that stop and do not fix, apart from one repair of the agent's own edit (PLAN-045) |
 | 4 | The v7.7.1.4 restore crashes on boot | A board boot-loops after the OTA update | .173 first; USB cable ready; the v7.7.1.3 build kept for recovery; history re-import from the R7 backups |
 | 5 | The C6 with 4 MB flash exceeds its OTA slot | A `.bin` above about 1,690 KB at any step from v7.7.1.3 | `.bin` size recorded at every step; a size checkpoint in every prompt from Batch 2 on |
@@ -387,7 +390,7 @@ Ordered by expected effect on the schedule.
 | 8 | The TLS client path of Phase 8 does not exist in this build | The 8.0 spike cannot post to Telegram from the S3 within 40 KB peak heap | 8.0 is a research step with a go or no-go; the fallback is the aggregator posting to the tier-2 ingest |
 | 9 | Tier-2 grows into a product | A `tier2/` PR adds a component that the reference document does not list | A not-in-scope list from the first tier-2 PR; a hard stop at the Phase 9 closure |
 | 10 | Planning produces documents and no merged steps | A session between two steps writes a methodology document; R5 or R5r grows beyond its list | PLAN-012; R5b has a session budget and a stop at two audit sessions for each producer session |
-| 11 | A board without PSRAM runs out of heap: the WROOM .170 did in R8; the C3 .189 has no PSRAM either | `min_free_heap` below 1,024 B at a reading of a step | The floor stops the step (PLAN-046); boards without PSRAM keep the ring of 24 slots until the old engine's keys go (PLAN-049); memory changes measured later (BLE connection slots, the socket cap of #224, the RAM window of PLAN-011). In R8 .170 fell to 880 B at 101,194 s: it went back to v7.7.1.3 and is retired (PLAN-050); a board that lacks the resources for the plan retires on its last working firmware (PLAN-051) |
+| 11 | A board without PSRAM runs out of heap: the WROOM .170 did in R8; the C3 .189 has no PSRAM either | `min_free_heap` below 1,024 B at a reading of a step | The floor stops the step (PLAN-046); boards without PSRAM keep the ring of 24 slots until .184's readings after R11's migration decide (PLAN-067); memory changes measured later (BLE connection slots, the socket cap of #224, the RAM window of PLAN-011). In R8 .170 fell to 880 B at 101,194 s: it went back to v7.7.1.3 and is retired (PLAN-050); a board that lacks the resources for the plan retires on its last working firmware (PLAN-051) |
 
 ## 12. What still holds of the feature roadmap
 
