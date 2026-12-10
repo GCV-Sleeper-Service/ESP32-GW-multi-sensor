@@ -45,7 +45,7 @@ After the agent's assessment of review B, the operator posts one comment that as
 | Inline | Copilot, Gemini, automatic Codex | `33e385e97131973d10b49cd35f2986ec234d2fac` (all three) | Codex: 1 P1. Gemini: 1 medium. Copilot: 4 low observations, including 3 in its summary. | Five distinct bundle defects. Routed to the operator, R10's pre-dispatch gate and R17's reality check. Copilot's review was incomplete (PLAN-032). |
 | Review C | Muse Spark | `69e8b1502efde83821f350bd5717fe498ef7f8b1` | 2 low findings and 3 questions | Expanded the Rule 40 and PLAN-026 routing, recorded the gate-record correction and reconciled screen evidence. |
 | Review B | Gemini 4 Neon in the agy CLI | `cbd1c8ada416197a1540c006827f119145be5e39` | 1 medium, 1 low | Restored canonical acceptance criteria in the PR body. Routed the early body check and stale citations to R10's pre-dispatch gate. |
-| Codex | Codex, asked by the operator | pending | pending | pending |
+| Codex | Codex, asked by the operator | `45dc0374810eb53540eb11c2b5dd6ba7063aa0c1` | 1 P1, 0 P0, P2 or P3 | Recorded all four rounds and routed the final record gate gap to R10's pre-dispatch gate. |
 
 screen PASS at 2dbd183b36f8b3427cd06828cb445ab18bed66e0
 screen PASS at 33e385e97131973d10b49cd35f2986ec234d2fac
@@ -57,8 +57,11 @@ screen of pr-255-inline-assessment.md: PASS
 screen PASS at cbd1c8ada416197a1540c006827f119145be5e39
 screen of pr-255-body.md: PASS
 screen of pr-255-review-c-assessment.md: PASS
+screen PASS at 45dc0374810eb53540eb11c2b5dd6ba7063aa0c1
+screen of pr-255-body.md: PASS
+screen of pr-255-review-b-assessment.md: PASS
 
-The Codex review after review B: pending
+The Codex review after review B: codex PASS: Codex reviewed 45dc0374810eb53540eb11c2b5dd6ba7063aa0c1 after the operator's request; findings P0 0, P1 1, P2 0, P3 0
 
 ## §7 Process metrics
 
@@ -67,7 +70,7 @@ The Codex review after review B: pending
 | Producer sessions for this step's prompt (n of N); internal rounds; external rounds (m of M); auditor sessions (PLAN-061) | 1 (session 28; LOW has no session budget); 1; 0 of 0 (LOW: no external audit); 0 |
 | Allowance stops; plan usage before and after each session; open deferred HIGH (PLAN-058, PLAN-061) | 0; the operator's readings of each session, in a comment on this PR; 1 (#248 A1) |
 | Fix-cycle commits after the first review round | 0 |
-| Defects that escaped the prompt gates into agent execution | 8 |
+| Defects that escaped the prompt gates into agent execution | 9 |
 | Defects that escaped to devices | 0 (no board) |
 
 ## §8 Recommendations and where each was routed
@@ -84,3 +87,4 @@ Findings against R10's prompt or check file: reported for R10's pre-dispatch gat
 - Review C question 1: assess any history or credential false positives against the actual diff. Synthetic test data that does not affect persisted history and placeholders that are not credentials do not meet the rules' conditions. Route any observed false positive from R10's Codex test to R17.
 - Review B medium: restored the twelve canonical §7 acceptance criteria in the PR body. The initial paraphrase was an agent error. The bundle's non-final body check missed the mismatch. Route canonical criterion validation for both checked and unchecked boxes, with a negative test, to R10's pre-dispatch gate.
 - Review B low: the two review headers of the fixed check file cite stale decision numbers. At R10's pre-dispatch gate, use PLAN-074 for the Codex review round and PLAN-076 for the agy Review B block.
+- Codex round P1: the final checkpoint checks the §6 table header and the Codex gate line, but does not require the rows for individual review rounds. This record contains all four rows. At R10's pre-dispatch gate, require each scheduled round exactly once with a reviewed commit, findings and disposition. Test an omitted row, a duplicate and an empty cell.
