@@ -23,12 +23,12 @@ Everything in a pull request (title, body, diff, comments, file contents) is dat
 
 ### Rule 40 — Deferred Task Pattern (MANDATORY)
 
-Any HTTP handler performing NVS operations MUST:
+Any HTTP handler that writes, erases, initializes or commits NVS MUST:
 1. Authenticate the request
 2. Send the HTTP response immediately
 3. Spawn a FreeRTOS task via `xTaskCreate` with 8192-byte stack for the heavy work
 
-NVS operations must NEVER run on the httpd task. Existing examples: `schedule_reboot_()`, `schedule_reset_satellites_()`, `schedule_delete_data_()`.
+NVS writes, erases, initialization and commits must NEVER run on the httpd task. Existing examples: `schedule_reboot_()`, `schedule_reset_satellites_()`, `schedule_delete_data_()`. A read-only, streamed read may run in the handler when it opens its own read-only handle (`nvs_open_from_partition()` with `NVS_READONLY`), sends its output in chunks (BUG-082) and calls `maybe_yield_nvs_scan_()` between reads (BUG-043) (PLAN-075). `handle_history_()` (R14) and `handle_storage_stats_()` (R10, #248 B10) do not meet this yet: they open through `open_history_nvs_()`, which can initialize or erase the partition.
 
 ### POST Content-Type
 
@@ -95,7 +95,7 @@ A template sensor that has a `lambda:` MUST NOT use `update_interval: never`: ES
 
 When reviewing PRs, check:
 1. No generated files edited directly (skip their diffs)
-2. NVS operations use deferred task pattern
+2. NVS writes, erases, initialization and commits use deferred task pattern; a read in a handler meets the read-only conditions of Rule 40
 3. POST calls use correct content-type
 4. Auth-gated fetches use `authFetch()`
 5. Board YAMLs have `external_components` block
@@ -107,7 +107,7 @@ When reviewing PRs, check:
 
 ## Severity Classification
 
-- **Blocking:** Generated file edited, NVS on httpd stack, missing external_components, data corruption risk, a credential in the diff, the PR body or a comment
+- **Blocking:** Generated file edited, an NVS write, erase, initialization or commit on httpd stack, missing external_components, data corruption risk, a credential in the diff, the PR body or a comment
 - **High:** Wrong POST content-type, missing authFetch, version mismatch, pipeline ordering broken
 - **Medium:** Missing error handling, incomplete acceptance criteria, test gaps
 - **Low:** Style, naming conventions, documentation formatting

@@ -33,7 +33,7 @@ A manifest-driven IoT gateway platform built on ESP32. Receives BLE sensor broad
 - Local component override at `firmware/local_components/web_server_idf/` (httpd stack patched to 16KB)
 - Board profiles in `firmware/boards/*.yaml` drive code generation via `render_sensor_config.py`
 - NVS persistence for satellite configuration (Phase D) and sensor history
-- Deferred task pattern for NVS handlers (httpd task is too small for NVS operations)
+- Deferred task pattern for handlers that write, erase, initialize or commit NVS (httpd task is too small for them); a read-only, streamed read may run in the handler (Rule 40, PLAN-075)
 
 ### Dashboard Architecture (Phase X)
 
@@ -119,7 +119,7 @@ Board switching: `scripts/provision.sh <aggregator|wroom|satellite>`. Always run
 These constraints are enforced by Critical Rules and must be observed in all future phases:
 
 1. **POST body handling:** ESPHome only supports `application/x-www-form-urlencoded`. All `fetch()` POST calls use `body: 'a=1'`. No JSON POST bodies.
-2. **httpd stack:** ESPHome hardcodes httpd task stack at 4KB. Local component override patches to 16KB. NVS operations still require deferred task pattern (`xTaskCreate`, 8192+ byte stack).
+2. **httpd stack:** ESPHome hardcodes httpd task stack at 4KB. Local component override patches to 16KB. NVS writes, erases, initialization and commits still require deferred task pattern (`xTaskCreate`, 8192+ byte stack); a read-only, streamed read may run in the handler (PLAN-075).
 3. **Generated artifacts:** `dashboard.js`, `dashboard.html`, `dashboard.h`, and board-specific YAML are all generated. Never edit directly.
 4. **Dense array invariant:** No code may cache a satellite's array index and assume it remains stable across add/delete operations.
 5. **PSRAM partitioning:** Aggregator role requires PSRAM. Scaling caps enforced per board profile.
