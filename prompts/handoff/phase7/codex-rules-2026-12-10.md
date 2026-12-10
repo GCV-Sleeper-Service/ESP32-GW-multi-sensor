@@ -42,12 +42,15 @@ After the agent's assessment of review B, the operator posts one comment that as
 
 | Round | Reviewers | Head reviewed | Findings by severity | Disposition |
 |---|---|---|---|---|
-| Inline | Copilot, Gemini | pending | pending | pending |
+| Inline | Copilot, Gemini, automatic Codex | `33e385e97131973d10b49cd35f2986ec234d2fac` (all three) | Codex: 1 P1. Gemini: 1 medium. Copilot: 4 low observations, including 3 in its summary. | Five distinct bundle defects. Routed to the operator, R10's pre-dispatch gate and R17's reality check. Copilot's review was incomplete (PLAN-032). |
 | Review C | Muse | pending | pending | pending |
 | Review B | Gemini 4 Neon in the agy CLI | pending | pending | pending |
 | Codex | Codex, asked by the operator | pending | pending | pending |
 
 screen PASS at 2dbd183b36f8b3427cd06828cb445ab18bed66e0
+screen PASS at 33e385e97131973d10b49cd35f2986ec234d2fac
+screen of pr-255-body.md: PASS
+screen of pr-255-gemini.md: PASS
 
 The Codex review after review B: pending
 
@@ -58,11 +61,15 @@ The Codex review after review B: pending
 | Producer sessions for this step's prompt (n of N); internal rounds; external rounds (m of M); auditor sessions (PLAN-061) | 1 (session 28; LOW has no session budget); 1; 0 of 0 (LOW: no external audit); 0 |
 | Allowance stops; plan usage before and after each session; open deferred HIGH (PLAN-058, PLAN-061) | 0; the operator's readings of each session, in a comment on this PR; 1 (#248 A1) |
 | Fix-cycle commits after the first review round | 0 |
-| Defects that escaped the prompt gates into agent execution | 0 |
+| Defects that escaped the prompt gates into agent execution | 5 |
 | Defects that escaped to devices | 0 (no board) |
 
 ## §8 Recommendations and where each was routed
 
 Findings against R10's prompt or check file: reported for R10's pre-dispatch gate (record §2, last paragraph)
 
-none so far
+- Automatic Codex P1: the Codex gate checks that review B was posted before the request, but does not require the agent's assessment to precede it. The operator follows PLAN-074 on this PR. Route the gate check and a negative test to R10's pre-dispatch gate before reusing the logic.
+- Gemini medium: the review B answer parser can raise an index error for a truncated expectation file. Route explicit validation and a negative test to R10's pre-dispatch gate before reusing the parser.
+- Copilot low: the operator checklist omits the line-limit clause from the quoted checkpoint A output. For this PR, use the check's actual output, reproduced in the PR body. Route the checklist correction to the operator for the next bundle revision.
+- Copilot low: the plan-of-record summary does not repeat the PLAN-026 exception for review A's model. The decision row retains the exception. Route the summary clarification to R17's reality check.
+- Copilot low (two observations, counted once): the firmware checklist heading and the operator overview use shorthand for Rule 40 that omits erases, initialization and commits. The full rule covers all four operations. Route the wording clarification to R17's reality check.
