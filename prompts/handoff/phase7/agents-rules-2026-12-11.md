@@ -58,6 +58,31 @@ R11 is HIGH. Two of its rules are new, so this LOW step uses them first.
 
 ## §6 Review findings by severity
 
+| Round | Reviewers | Head reviewed | Findings by severity | Disposition |
+|---|---|---|---|---|
+| Inline | Copilot, Gemini | pending | pending | pending |
+| Review C | Muse | pending | pending | pending |
+| Review B | Gemini 4 Neon in the agy CLI | pending | pending | pending |
+| Codex | Codex, asked by the block codexask | pending | pending | pending |
+
+screen PASS at 3ddf973028029427206414df24e9290b23d12963
+
+The Codex review after review B: pending
+
 ## §7 Process metrics
 
+| Metric | Value |
+|---|---|
+| Producer sessions for this step's prompt (n of N); internal rounds; external rounds (m of M); auditor sessions (PLAN-061) | 1 (session 30; LOW has no session budget); 1; 0 of 0 (LOW: no external audit); 0 |
+| Allowance stops; plan usage before and after each session; open deferred HIGH (PLAN-058, PLAN-061) | 0; the operator's readings of each session, in a comment on this PR; 1 (#248 A1) |
+| Fix-cycle commits after the first review round | 0 |
+| Defects that escaped the prompt gates into agent execution | 0 |
+| Defects that escaped to devices | 0 (no board) |
+
 ## §8 Recommendations and where each was routed
+
+Trial 1, the Codex request through the block codexask (PLAN-078): pending
+
+Trial 2, the staged GitHub data of review B (PLAN-086): pending
+
+none so far
