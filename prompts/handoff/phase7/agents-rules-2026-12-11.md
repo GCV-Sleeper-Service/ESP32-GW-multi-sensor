@@ -62,7 +62,7 @@ R11 is HIGH. Two of its rules are new, so this LOW step uses them first.
 |---|---|---|---|---|
 | Inline | Copilot (incomplete), Gemini, automatic Codex | 5d1391560352b80e2678d8eff69d8cdff33c6f39 | Copilot: 1 high; Gemini: 2 medium; automatic Codex: 0 | Actual screen output verified; gate evidence gap routed to R17; both Python diagnostics reach a shell failure |
 | Review C | Muse Spark | 510dda75833dbbaf9df6a206dabc4aaabadfafd9 | 1 low, 5 questions | PLAN-026 omission confirmed and routed to R17; five questions answered |
-| Review B | Gemini 4 Neon in the agy CLI | pending | pending | pending |
+| Review B | Gemini 4 Neon in the agy CLI | 5c21dc5f36f75ad0fe9803b2d1fcecc8e333918b | 1 low; 2 snapshot evidence gaps | Inventory drift routed to R17; commit list and check-run timing routed to R11 planning |
 | Codex | Codex, asked by the block codexask | pending | pending | pending |
 
 screen PASS at 3ddf973028029427206414df24e9290b23d12963
@@ -79,6 +79,12 @@ screen of r15-pr-body.md: PASS
 
 screen of r15-inline-assessment.md: PASS
 
+screen PASS at 5c21dc5f36f75ad0fe9803b2d1fcecc8e333918b
+
+screen of r15-pr-body.md: PASS
+
+screen of r15-review-c-assessment.md: PASS
+
 The Codex review after review B: pending
 
 ## §7 Process metrics
@@ -88,15 +94,17 @@ The Codex review after review B: pending
 | Producer sessions for this step's prompt (n of N); internal rounds; external rounds (m of M); auditor sessions (PLAN-061) | 1 (session 30; LOW has no session budget); 1; 0 of 0 (LOW: no external audit); 0 |
 | Allowance stops; plan usage before and after each session; open deferred HIGH (PLAN-058, PLAN-061) | 0; the operator's readings of each session, in a comment on this PR; 1 (#248 A1) |
 | Fix-cycle commits after the first review round | 0 |
-| Defects that escaped the prompt gates into agent execution | 2 |
+| Defects that escaped the prompt gates into agent execution | 3 |
 | Defects that escaped to devices | 0 (no board) |
 
 ## §8 Recommendations and where each was routed
 
 Trial 1, the Codex request through the block codexask (PLAN-078): pending
 
-Trial 2, the staged GitHub data of review B (PLAN-086): pending
+Trial 2, the staged GitHub data of review B (PLAN-086): Gemini read all 444 lines and all seven parts of `review-github.md` with zero web reads. The snapshot showed preflight-and-compile in progress and contained no commit list. GitHub later showed that check passed on the reviewed head.
 
 - Copilot, high (4891827598): the line records the actual Task Group 1 screen run. CHECKPOINT B final accepts a matching line without independently verifying its provenance. Route stronger screen evidence validation to R17's reality check.
 - Gemini, medium (4891798405 and 4891798444): the Python diagnostics use the default exit status. The callers detect the missing `OK` or the explicit `ERROR` and fail the block. Route explicit nonzero Python exits with corresponding shell error handling to R17's reality check.
 - Review C, low (7631021282): the review A summary in the plan of record §7 omits the PLAN-026 GPT fallback for steps coded by Claude Code. The process guide §2.4 retains the exception. Route the omission in the supplied plan to R17's reality check, alongside PR #255's Review C finding.
+- Review B, low (7632215830): the supplied `CURRENT-STATE.md` still counts 12 core modules. The directory holds 11 JavaScript modules and `base.css`, as the architecture overview states. Route the inventory correction to R17's reality check.
+- Review B, snapshot evidence (7632215830): route the proposed compact commit list and the timing of the check-run snapshot to R11 planning. The snapshot accurately reflected CI at capture time.
