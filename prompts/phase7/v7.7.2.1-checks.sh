@@ -1,27 +1,30 @@
 #!/usr/bin/env bash
 # v7.7.2.1 check file: every gate and checkpoint of prompts/phase7/v7.7.2.1-agent-prompt-gpt-codex.md, so that the
 # agent types no check (PLAN-031). It also writes the scope list, copies the supplied files, builds and runs the host test
-# H3, reads the four boards of the step, and writes the inputs of review B.
-# Written 2026-12-09 by the planning session for R10 (v7.7.2.1, MEDIUM); do not edit it.
+# H3, reads the four boards of the step, writes item 6.2 of the plan of record, records the operator's one Codex request,
+# and writes the inputs of review B.
+# Written 2026-12-11 by the planning session for R10 (v7.7.2.1, MEDIUM), at its pre-dispatch gate (PLAN-082); do not edit it.
+# Amendment 1 (2026-12-11, PR #256): the line of the block image for the aggregator build names the header of the head.
 # Fenced texts of the prompt are taken from the prompt by a tool (the function fence below), never retyped.
 #
 #   bash /root/v7721/v7.7.2.1-checks.sh <sec2 | scope <PR#> <YYYY-MM-DD> | copy [verify] | host | A | B | C [noimage]
-#        | image <c3 | c6 | s3 | agg> | dev <IP> <before | after> [c3heap] | restore <IP> | hist <IP> | proxy | D
-#        | screen [<file>] | prepr | inline <PR#> | body <PR#> [final] | reviewb <PR#> [answer]>
+#        | image <c3 | c6 | s3 | agg> | dev <IP> <before | after> [c3heap] | restore <IP> | hist <IP> | proxy | plan <PR#> | D
+#        | screen [<file>] | prepr | inline <PR#> | codex <PR#> | body <PR#> [final] | reviewb <PR#> [answer]>
 #
-# Each block ends with one PASS line, or prints "⛔ CHECKPOINT FAILED - <block>: <reason>" and exits 1; inline may also
-# print a WAIT line and exit 0. The blocks sec2, dev, restore, hist, proxy, screen, prepr and body read firmware/secrets.yaml or
+# Each block ends with one PASS line, or prints "⛔ CHECKPOINT FAILED - <block>: <reason>" and exits 1; inline and codex may
+# also print a WAIT line and exit 0. The blocks sec2, dev, restore, hist, proxy, screen, prepr and body read firmware/secrets.yaml or
 # the login variables ($ESP_USER, $ESP_PASS) inside one python3 process and print no value of them; no other block reads
 # them. Temporary files go when the block ends.
 set -u
 REPO=/root/config/ESP32-GW-multi-sensor
 SAVE=/root/v7721
 BRANCH=feature/v7.7.2.1-engine-switchover
-PROD=7d3ee4b
+PROD=231cd31
 GHREPO=GCV-Sleeper-Service/ESP32-GW-multi-sensor
-ROUNDS="Inline|Review A|Review C|Review B"
+ROUNDS="Inline|Review A|Review C|Review B|Codex"
+CODEXBOT="chatgpt-codex-connector[bot]"   # the login of the Codex review in GitHub (PR #253, PR #255)
 CHECKS="preflight-and-compile|prompt-lint|pr-body-check|browser-tests (3sensor)|browser-tests (1sensor)|browser-tests (2sensor)|browser-tests (4sensor)|browser-tests (mixed)|browser-tests (aggregator)|browser-tests (system)"   # the exact names of the required jobs; the latest run of each must end in success
-CRITERIA=18   # the criteria of section 7 of the prompt
+CRITERIA=19   # the criteria of section 7 of the prompt
 CLOSING="Fixes #217"   # the last line of the PR body (section 8)
 EVLINES="image-c3|image-c6|image-s3|image-agg|dev-192.168.120.184|dev-192.168.120.173|dev-192.168.120.189|dev-192.168.120.191|c3heap|restore-192.168.120.184|restore-192.168.120.173|restore-192.168.120.189|restore-192.168.120.191|hist-192.168.120.184|hist-192.168.120.173|hist-192.168.120.189|hist-192.168.120.191|proxy|host"   # the PASS lines of Task Groups 2, 4 and 5 that the blocks keep in $SAVE/ev-<name>.txt; each in the session log
 P=prompts/phase7/v7.7.2.1-agent-prompt-gpt-codex.md
@@ -55,11 +58,12 @@ trap 'rm -rf "$TMP"' EXIT
 fail() { echo "⛔ CHECKPOINT FAILED - ${LABEL}: $1"; exit 1; }
 sha() { sha256sum < "$1" | cut -d' ' -f1; }
 share() { local pm=$(( ($1 * 1000 + $2 / 2) / $2 )); echo "$((pm / 10)).$((pm % 10))"; }   # $1 of $2 in percent, rounded to one decimal
-COPY="7274e08dea4b2dd8025ddc340972fd2568937fffedcf486b9e67a471de0af9b6 prompts/phase7/v7.7.2.1-review.md
-9a85e893e89b5a6014ab57583d67069674a06a90dc39cfc8161347cd3b9fe192 Docs/operator/R10-engine-switchover.md
-9edc417dc0bc4096a31efe31617c5f2e7b0dab536736282e1645ea32eb756655 prompts/handoff/phase7/session-handoff-v7.7.2.1.md
-d363525ad0c609b714d0e687820ea1fdeb20874824ae236a21c4b248a2d2474c prompts/phase7/v7.7.2.1-audit.md"   # the files of Task Group 0: <SHA-256> <path>, one per line
-NCOPY=4
+COPY="57e5a242394b32bd61e168060bb1ac1a9c2085a8c5a718b9a32a1b924303e871 prompts/phase7/v7.7.2.1-review.md
+45f147e232e3703886414b255fff8517a2fe13bf33bb2b4ea04df897131e43f0 Docs/operator/R10-engine-switchover.md
+4507ece09fcda3a4b6a60c8757e00352b53a34c590995fac2081e8cc61577c95 prompts/handoff/phase7/session-handoff-v7.7.2.1.md
+6e17679a587e2d384b5f685057fe4d83243fc8cab3e769c81ab802509b63b9fa prompts/phase7/v7.7.2.1-audit.md
+0aa946f30ab7f58b8ef3c740886471b09021d993025026e840a9ab6dc354f1c0 Docs/decisions/decision-log.md"   # the files of Task Group 0: <SHA-256> <path>, one per line
+NCOPY=5
 NEWFILES="prompts/phase7/v7.7.2.1-review.md Docs/operator/R10-engine-switchover.md prompts/handoff/phase7/session-handoff-v7.7.2.1.md prompts/phase7/v7.7.2.1-audit.md"
 HANDFILES="AGENTS.md $NV $WH $RS $C6BAK $CS $POR $CL"   # the files that Task Groups 1 to 3 and 6 change by hand
 H3SHA=bbfd51228cc6c81d0b4800ccb4af4b66303528b946ca11eb90a0ed94d6cd86ca   # the SHA-256 of the supplied test H3 as the function fence takes it from the prompt
@@ -98,8 +102,8 @@ board_ok() { [[ "$1" =~ ^192\.168\.120\.(184|173|189|191)$ ]]; }   # the four bo
 
 # The secrets (SEC-003): firmware/secrets.yaml and the login variables, read in one process. "check" prints one PASS line or
 # the first failure, naming the entry and never its value. "values" writes, one per line with no name, every value that must
-# never appear in a text of the PR: the values of the file whose names hold password or key, and $ESP_PASS, 8 characters or
-# longer; the file goes when the block ends.
+# never appear in a text of the PR: every value of the file but the Wi-Fi name and the user name, and $ESP_PASS, 8 characters
+# or longer; the file goes when the block ends.
 secrets_py() {
   cat > "$TMP/secrets.py" <<'PYEOF'
 import os, re, sys
@@ -233,9 +237,11 @@ PYEOF
     test "$(grep -cF -- "$x" "$CS")" = "1" || fail "6.1 anchor: '$x' once in $CS"
   done
   test "$(grep -c '^| 13 | R9 |' "$POR")" = "1" && test "$(grep -c '^| 14 | R10 |' "$POR")" = "1" && test "$(grep -c '^## 2\. You are here$' "$POR")" = "1" || fail "6.2 anchor: rows 13 and 14 and section 2 of $POR"
+  por_run anchors 0 > "$TMP/por.log" 2>&1 || fail "6.2 anchor: $(tail -n 1 "$TMP/por.log")"
+  test "$(wc -l < AGENTS.md)" -le 198 || fail "6.6 anchor: AGENTS.md has more than 198 lines on main, and one more line must keep it under 200 (PLAN-029)"
   test "$(grep -c '^## \[v7\.7\.1\.5\]' "$CL")" = "1" || fail "6.3 anchor: '## [v7.7.1.5]' once in $CL"
   test "$(grep -cx -- '- S3 aggregator: `192.168.120.191`' AGENTS.md)" = "1" || fail "6.6 anchor: the line '- S3 aggregator: \`192.168.120.191\`' once in AGENTS.md"
-  for x in "Supplied text CS — " "Supplied text PR — " "Supplied text AG — " "Supplied text H3 — " "**3.2** "; do fence "$P" "$x" "$TMP/f.txt" || fail "the prompt has no single fenced text after '$x'"; done
+  for x in "Supplied text CS — " "Supplied text PR — " "Supplied text PL — " "Supplied text AG — " "Supplied text H3 — " "**3.2** "; do fence "$P" "$x" "$TMP/f.txt" || fail "the prompt has no single fenced text after '$x'"; done
   secrets_check
   echo "§2 PASS"
 }
@@ -251,6 +257,7 @@ prompts/phase7/v7.7.2.1-review.md
 Docs/operator/R10-engine-switchover.md
 prompts/handoff/phase7/session-handoff-v7.7.2.1.md
 prompts/phase7/v7.7.2.1-audit.md
+Docs/decisions/decision-log.md
 AGENTS.md
 firmware/core/nvs-persistence.h
 firmware/core/web-handler.h
@@ -281,8 +288,8 @@ tests/fixtures/variants/mixed/manifest.json
 tests/fixtures/variants/system/manifest.json
 EOF
   printf '%s\n' "Docs/session-log-$day-v7.7.2.1.md" "prompts/phase7/v7.7.2.1-PR$pr-consolidated-audit-and-lessons.md" >> "$a"
-  test "$(grep -c . "$a")" = "36" || fail "the scope list does not hold 36 paths"
-  echo "scope list written: 36 paths"
+  test "$(grep -c . "$a")" = "37" || fail "the scope list does not hold 37 paths"
+  echo "scope list written: 37 paths"
 }
 
 b_copy() { # copy [verify]: Task Group 0 copies the supplied files; verify (PRE-PR) checks them again
@@ -433,8 +440,8 @@ def tests(text):
 old_wh, cur_wh = show("firmware/core/web-handler.h"), open(wh, encoding="utf-8").read()
 for f in ("  void handle_history_(", "  void handle_import_data_(", "  void handle_import_finish_("):   # the export and the import stay (§3)
     try:
-        import tempfile
-        with tempfile.NamedTemporaryFile("w", suffix=".h", delete=False) as t:
+        import os, tempfile   # under $TMP, which goes when the block ends (PR #253, review B NF-6)
+        with tempfile.NamedTemporaryFile("w", suffix=".h", delete=False, dir=os.path.dirname(sys.argv[3])) as t:
             t.write(old_wh)
         if fn.body(t.name, f) != fn.body(wh, f):
             bad.append("source: %s changed; the export and the import stay as on main" % f.strip())
@@ -495,14 +502,22 @@ defines() { # $1 bin, $2 name: the defines.h of that build holds #define <name>
   grep -qx "#define $2" "${1%/.pioenvs/*}/src/esphome/core/defines.h" 2>/dev/null
 }
 b_image() { # image <c3 | c6 | s3 | agg>: the image of that build against its OTA slot; c6 also: no native API, at most 90 % (PLAN-051)
-  local which="${1:-}" bin size slot="$SLOT" line
+  local which="${1:-}" bin size slot="$SLOT" line id
   case "$which" in c3) bin="$C3BIN" ;; c6) bin="$C6BIN" ;; s3) bin="$S3BIN" ;; agg) bin="$AGBIN"; slot="$AGSLOT" ;; *) fail "usage: image <c3 | c6 | s3 | agg>" ;; esac
   test -f "$bin" || fail "$bin is missing: compile the $which build first"
   [ "$bin" -nt "$HDR" ] || fail "$bin is older than $HDR: compile again"
   defines "$bin" USE_OTA_PASSWORD || fail "the $which build does not define USE_OTA_PASSWORD: its YAML sets no OTA password"
   if [ "$which" = "c6" ]; then ! defines "$bin" USE_API || fail "the c6 build has the native API: its gateway config must hold \"native_api\": false (3.2)"; fi
   size="$(stat -c %s "$bin")" || fail "stat"
-  line="$which image: $size B of the OTA slot of $slot B ($(share "$size" "$slot") %), firmware $(fw_id)"   # the firmware inputs of the build (round 2, F8)
+  id="$(fw_id)"
+  if [ "$which" = "agg" ]; then   # amendment 1 (PR #256): provision.sh aggregator writes another device table into the header of
+    # the working tree, so the aggregator's line names the header that the head holds; nothing of the firmware inputs is uncommitted
+    git diff --quiet HEAD -- firmware/core "$RS" || fail "a fragment or the generator holds an uncommitted change: commit it before the aggregator build, whose line names the firmware inputs of the head"
+    git cat-file -e "HEAD:$HDR" 2> /dev/null || fail "the head holds no $HDR"
+    id="$( { git show "HEAD:$HDR" && cat "$RS"; } | sha256sum | cut -c1-12)"
+  fi
+  [[ "$id" =~ ^[0-9a-f]{12}$ ]] || fail "the firmware id of the $which build"
+  line="$which image: $size B of the OTA slot of $slot B ($(share "$size" "$slot") %), firmware $id"   # the firmware inputs of the build (round 2, F8)
   echo "$line"
   [ "$size" -le $((slot * 95 / 100)) ] || fail "the $which image ($size B) is above 95 % of the OTA slot ($slot B), the stop of PLAN-047: STOP and report"
   if [ "$which" = "c6" ]; then
@@ -611,7 +626,7 @@ b_dev() {
   mkdir -p "$SAVE/dev-$ip" || fail "mkdir"
   if [ "$want" = "before" ]; then
     case "$v" in v7.7.1.5) ;; v7.7.2.1) echo "dev $ip before: the board already runs v7.7.2.1 (Task Group 5 runs again)" ;; *) fail "$ip reports $v, not v7.7.1.5" ;; esac
-    rm -f "$SAVE/ev-dev-$ip.txt" "$SAVE/ev-restore-$ip.txt" "$SAVE/ev-hist-$ip.txt" $([ "$ip" = "192.168.120.189" ] && echo "$SAVE/ev-c3heap.txt") $([ "$ip" = "192.168.120.191" ] && echo "$SAVE/ev-proxy.txt") "$SAVE/dev-$ip"/export-*
+    rm -f "$SAVE/ev-dev-$ip.txt" "$SAVE/ev-restore-$ip.txt" "$SAVE/ev-hist-$ip.txt" $([ "$ip" = "192.168.120.189" ] && echo "$SAVE/ev-c3heap.txt") $([ "$ip" = "192.168.120.191" ] || [ "$ip" = "192.168.120.189" ] && echo "$SAVE/ev-proxy.txt") "$SAVE/dev-$ip"/export-*
     for d in $(env_devices "$ip"); do
       for t in temp hum; do
         code="$(board save "$ip" "/history/$d/$t" "$SAVE/dev-$ip/export-$d-$t.csv")"
@@ -984,46 +999,92 @@ PYEOF
   screen_added "$base"
   echo "screen PASS at $(git rev-parse HEAD)"
 }
-por_ok() { # $1 PR number: the plan of record differs from main only as item 6.2 says
-  fence "$P" "Supplied text PR — " "$TMP/por2.txt" || { echo "the prompt has no single supplied text PR"; return 1; }
-  python3 -I - "$PROD" "$POR" "$1" "$TMP/por2.txt" "planning 3, operator 1" <<'PYEOF'
-import re, subprocess, sys
-prod, path, pr, sec, r9 = sys.argv[1:6]
+# Item 6.2: the plan of record of this step, computed from the file of main and the supplied texts PR and PL of the prompt. The
+# block plan writes it; CHECKPOINT D compares the file with it. One code for both, so that they cannot differ.
+por_py() {
+  cat > "$TMP/por.py" <<'PYEOF'
+import subprocess, sys
+mode, prod, path, pr, sec, plf, r9 = sys.argv[1:8]
 old_t = subprocess.run(["git", "show", "%s:%s" % (prod, path)], capture_output=True, text=True, check=True).stdout
-new_t = open(path, encoding="utf-8").read()
-ends = lambda t: len(t) - len(t.rstrip("\n"))
-if ends(new_t) != ends(old_t):   # an edit tool can change the end of a file (R18a, CHECKPOINT B)
-    sys.exit("the end of the plan of record changed: main ends with %d newline(s), the file with %d; keep the end of the file as main has it" % (ends(old_t), ends(new_t)))
-old = old_t.split("\n")
-new = new_t.split("\n")
 para = open(sec, encoding="utf-8").read().rstrip("\n")
+L = open(plf, encoding="utf-8").read().rstrip("\n").split("\n")
+if len(L) != 14:
+    sys.exit("supplied text PL holds %d lines, not 14" % len(L))
 def cells(l):
     return [c.strip() for c in l.strip().strip("|").split("|")]
-want = []
-i = 0
+def part(l, a, b, what):   # one substring of a line of main
+    if l.count(a) != 1:
+        sys.exit("the %s of main does not hold '%s' once: main is not as the prompt says" % (what, a[:60]))
+    return l.replace(a, b)
+old, want, seen, i = old_t.split("\n"), [], [], 0
 while i < len(old):
     l = old[i]
     if l.startswith("| 13 | R9 |"):
-        c = cells(l); c[7] = r9; want.append("| " + " | ".join(c) + " |")
+        c = cells(l); c[7] = r9; want.append("| " + " | ".join(c) + " |"); seen.append("row 13")
     elif l.startswith("| 14 | R10 |"):
-        want.append(None)   # its last cell is checked below
-        c14 = cells(l)
+        head = l.rstrip()[:-1].rsplit("|", 1)[0]   # every cell but the last, as main writes it
+        want += [head + "| Done in PR #%s |" % pr, L[1]]; seen.append("row 14")
+    elif l.startswith("| 15 | R11 |"):
+        want.append(part(l, "| R10; its bundle, produced after R10 merges from the design page approved in R9,",
+                         "| R15; its bundle, produced after R15 merges from the design page approved in R9,", "row 15")); seen.append("row 15")
+    elif l.startswith("| – | R15 |"):
+        want.append(L[2]); seen.append("the row of R15")
+    elif l.startswith("The steps in the order they run. Every step is on the path to v1.0, except R15, which runs beside Batch 4."):
+        want.append(L[0]); seen.append("the first line of section 3")
+    elif l == "- Sessions to go to a milestone: add the estimates of the rows that are not done, up to the row of the milestone. R15 is not counted.":
+        want.append(L[3]); seen.append("the line of section 4")
+    elif l.startswith("- Rolling, as Batch 2 was (PLAN-044, PLAN-066)."):
+        want.append(part(l, "R11's bundle is produced after R10 merges and", "R11's bundle is produced after R15 merges (PLAN-079) and", "block of R9 and R13")); seen.append("the rolling line")
+    elif l.startswith("- From R9 to v1.0 the method does not change (PLAN-012, PLAN-017);"):
+        want.append(L[4]); seen.append("the line of the exceptions")
+    elif l == "### R15: critical-rule retirement (documentation, beside Batch 4)":
+        want += L[5:12]; seen.append("the heading of R15")
+    elif l == "- Done when: tag `v7.7.2.2` exists and #218 is closed.":
+        want += [L[12], l]; seen.append("the block of R11")
+    elif l.startswith("| 1 | The operator has fewer sessions a week than planned |"):
+        want.append(part(l, "R15 can be dropped without moving v1.0", "R15b can be dropped without moving v1.0", "risk row 1")); seen.append("risk row 1")
+    elif l.startswith("| .180 and .184 may also run a partition table without a history partition,"):
+        want.append(L[13]); seen.append("the open finding of .184")   # .184 had none; the operator flashed it before this step
     elif l == "## 2. You are here":
-        want += [l, "", para]
-        i += 2   # the blank line and the old paragraph
+        want += [l, "", para]; i += 2; seen.append("section 2")   # the blank line and the old paragraph
     else:
         want.append(l)
     i += 1
+if len(seen) != 13 or len(set(seen)) != 13:
+    sys.exit("the plan of record of main holds %d of the 13 anchors of item 6.2, each once (%s): main is not as the prompt says" % (len(set(seen)), ", ".join(seen)))
+if mode == "anchors":   # the §2 gate: main holds every anchor of item 6.2
+    sys.exit(0)
+new_t = open(path, encoding="utf-8").read()
+if mode == "write":
+    if new_t == "\n".join(want):
+        print("already written"); sys.exit(0)
+    if new_t != old_t:
+        sys.exit("%s is neither the file of main nor the text of item 6.2: restore it with 'git restore --source origin/main %s' and run this block again" % (path, path))
+    open(path, "w", encoding="utf-8").write("\n".join(want))
+    sys.exit(0)
+ends = lambda t: len(t) - len(t.rstrip("\n"))
+if ends(new_t) != ends(old_t):   # an edit tool can change the end of a file (R18a, CHECKPOINT B)
+    sys.exit("the end of the plan of record changed: main ends with %d newline(s), the file with %d; keep the end of the file as main has it" % (ends(old_t), ends(new_t)))
+new = new_t.split("\n")
+for n, (a, b) in enumerate(zip(want, new), 1):
+    if a != b:
+        sys.exit("the plan of record differs from item 6.2 on line %d, which reads: %s" % (n, b[:120]))
 if len(new) != len(want):
-    sys.exit("the plan of record has %d lines, not %d: it may change only as item 6.2 says" % (len(new), len(want)))
-for a, b in zip(want, new):
-    if a is None:
-        c = cells(b)
-        if c[:-1] != c14[:-1] or not re.fullmatch(r"Done in PR #%s" % (pr or "[0-9]+"), c[-1]):
-            sys.exit("row 14: only its last cell may change, to 'Done in PR #<NN>' (6.2); it reads '%s'" % c[-1][:60])
-    elif a != b:
-        sys.exit("the plan of record differs from main beyond item 6.2; first difference: %s" % b[:120])
+    sys.exit("the plan of record has %d lines, not %d: it changes only as item 6.2 says, through the block plan" % (len(new), len(want)))
 PYEOF
+}
+por_run() { # $1 write | check, $2 PR number
+  fence "$P" "Supplied text PR — " "$TMP/por2.txt" || { echo "the prompt has no single supplied text PR"; return 1; }
+  fence "$P" "Supplied text PL — " "$TMP/pl.txt" || { echo "the prompt has no single supplied text PL"; return 1; }
+  por_py
+  python3 -I "$TMP/por.py" "$1" "$PROD" "$POR" "$2" "$TMP/por2.txt" "$TMP/pl.txt" "planning 4, operator 1"
+}
+b_plan() { # plan <PR#>: writes item 6.2 into the plan of record, from the file of main and the supplied texts PR and PL
+  local pr="${1:-}"
+  [[ "$pr" =~ ^[0-9]+$ ]] || fail "usage: plan <PR#>"
+  por_run write "$pr" > "$TMP/por.log" 2>&1 || fail "6.2 $(tail -n 1 "$TMP/por.log")"
+  por_run check "$pr" > "$TMP/por.log" 2>&1 || fail "6.2 $(tail -n 1 "$TMP/por.log")"
+  echo "plan PASS: $POR holds item 6.2 for PR #$pr"
 }
 
 b_D() {
@@ -1061,7 +1122,7 @@ if not r.rstrip().endswith("| the build without the native API (v7.7.2.1); new s
 if "<MEASURED>" in t:
     sys.exit("a <MEASURED> is left")
 PYEOF
-  por_ok "$pr" > "$TMP/por.log" 2>&1 || fail "6.2 $(tail -n 1 "$TMP/por.log")"
+  por_run check "$pr" > "$TMP/por.log" 2>&1 || fail "6.2 $(tail -n 1 "$TMP/por.log")"
   test "$(grep -c '^## \[v7\.7\.2\.1\]' "$CL")" = "1" || fail "6.3 $CL: one heading '## [v7.7.2.1]'"
   [ "$(grep -n '^## \[v7\.7\.2\.1\]' "$CL" | cut -d: -f1)" -lt "$(grep -n '^## \[v7\.7\.1\.5\]' "$CL" | head -n 1 | cut -d: -f1)" ] || fail "6.3 $CL: the entry of v7.7.2.1 comes before the one of v7.7.1.5"
   sed -n '/^## \[v7\.7\.2\.1\]/,/^## \[v7\.7\.1\.5\]/p' "$CL" > "$TMP/entry.txt"
@@ -1103,7 +1164,7 @@ PYEOF
     grep -q " firmware $x\$" "$SAVE/ev-image-$ip.txt" 2>/dev/null || fail "the line of image $ip was not taken from a build of this head ($x): compile it again and run the block image $ip; a change of the firmware inputs needs the upload and the board blocks again, with the operator's word"
   done
   fence "$P" "Supplied text AG — " "$TMP/ag.txt" || fail "6.6: the prompt has no single supplied text AG"
-  python3 -I - "$PROD" "$TMP/ag.txt" <<'PYEOF' || fail "6.6 AGENTS.md (see the line above)"
+  python3 -I - "$PROD" "$TMP/ag.txt" > "$TMP/ag.log" 2>&1 <<'PYEOF' || fail "6.6 $(tail -n 1 "$TMP/ag.log")"
 import subprocess, sys
 old_t = subprocess.run(["git", "show", "%s:AGENTS.md" % sys.argv[1]], capture_output=True, text=True, check=True).stdout
 new_t = open("AGENTS.md", encoding="utf-8").read()
@@ -1113,8 +1174,12 @@ if ends(new_t) != ends(old_t):   # an edit tool can change the end of a file (R1
 old = old_t.split("\n")
 ag = open(sys.argv[2], encoding="utf-8").read().rstrip("\n").split("\n")
 i = old.index("- S3 aggregator: `192.168.120.191`")
+if len(ag) != 1:
+    sys.exit("supplied text AG holds %d lines, not 1" % len(ag))
 if open("AGENTS.md", encoding="utf-8").read().split("\n") != old[:i + 1] + ag + old[i + 1:]:
-    sys.exit("AGENTS.md differs from main by more or other than the lines of supplied text AG after the line of .191")
+    sys.exit("AGENTS.md differs from main by more or other than the line of supplied text AG after the line of .191")
+if len(new_t.rstrip("\n").split("\n")) >= 200:
+    sys.exit("AGENTS.md has %d lines; it stays under 200 (PLAN-029)" % len(new_t.rstrip("\n").split("\n")))
 PYEOF
   echo "CHECKPOINT D PASS"
 }
@@ -1151,7 +1216,7 @@ b_prepr() {
   test -z "$(git status --porcelain)" || fail "preflight changed files in the tree: $(git status --porcelain | tr '\n' ' ')"
   echo "PRE-PR PASS at $(git rev-parse HEAD)"
 }
-# --- review round: the blocks inline and body (PLAN-043 to PLAN-049; as in the check file of v7.7.1.5) ---
+# --- review round: the blocks inline, codex and body (PLAN-043 to PLAN-049; the Codex round, PLAN-074) ---
 b_inline() { # inline <PR#>: waits for Copilot and Gemini, at most 5 minutes per run and 30 minutes in all; names a post of Codex
   local pr="${1:-}" t0 now out rc
   [[ "$pr" =~ ^[0-9]+$ ]] || fail "usage: inline <PR#>"
@@ -1237,6 +1302,88 @@ PYEOF
   done
 }
 
+b_codex() { # codex <PR#>: the operator's one Codex request (PLAN-074), after the agent's assessment of review B, and the Codex review of the head that it asked for
+  local pr="${1:-}" out i
+  [[ "$pr" =~ ^[0-9]+$ ]] || fail "usage: codex <PR#>"
+  rm -f "$SAVE/ev-codex.txt"   # a run that does not pass keeps no line of an earlier run
+  for i in 1 2 3 4 5 6 7 8 9; do   # at most 5 minutes in one run (PLAN-056): 8 waits of 30 s
+    gh api "repos/$GHREPO/pulls/$pr" > "$TMP/pull.json" 2> "$TMP/gh.err" \
+      && gh api "repos/$GHREPO/issues/$pr/comments?per_page=100" > "$TMP/comments.json" 2>> "$TMP/gh.err" \
+      && gh api "repos/$GHREPO/pulls/$pr/reviews?per_page=100" > "$TMP/reviews.json" 2>> "$TMP/gh.err" \
+      && gh api "repos/$GHREPO/pulls/$pr/comments?per_page=100" > "$TMP/rcomments.json" 2>> "$TMP/gh.err" \
+      || fail "gh api cannot read PR #$pr: $(head -c 200 "$TMP/gh.err" | tr '\n' ' ')"
+    out="$(python3 -I - "$TMP" "$CODEXBOT" <<'PYEOF'
+import json, re, sys
+d, bot = sys.argv[1], sys.argv[2]
+ld = lambda n: json.load(open("%s/%s.json" % (d, n), encoding="utf-8"))
+pull, comments, reviews, rcomments = ld("pull"), ld("comments"), ld("reviews"), ld("rcomments")
+head = pull["head"]["sha"]
+if max(len(comments), len(reviews), len(rcomments)) >= 100:
+    print("FAIL the PR has 100 or more comments, reviews or review-thread comments: this block reads only the first 100"); sys.exit()
+isbot = lambda u: (u or {}).get("type") == "Bot" or ((u or {}).get("login") or "").endswith("[bot]")
+REQ = "\x40codex review"   # the request as OpenAI's page writes it; this file does not hold it as text (PLAN-049)
+req = [c for c in comments if not isbot(c.get("user")) and (c.get("body") or "").strip() == REQ]
+if len(req) != 1:
+    print("FAIL the operator's Codex request is on the PR %d times; PLAN-074 allows it once, after the assessment of review B: the operator posts it as the operator page says, or deletes the extra one" % len(req)); sys.exit()
+req = req[0]
+rb = [c for c in comments if re.match(r"## Review B\s*[-–—:]", (c.get("body") or "").lstrip())]
+if not rb or max(c["created_at"] for c in rb) > req["created_at"]:
+    print("FAIL the Codex request came before review B was posted: PLAN-074 asks for it after the assessment of review B; send this line to the planning session"); sys.exit()
+last_rb = max(c["created_at"] for c in rb)   # the assessment of the last review B comes before the request (PR #255, the automatic Codex review's P1)
+ass = [c for c in comments if not isbot(c.get("user")) and re.search(r"(?m)^## Assessment of Review B\s*$", (c.get("body") or "").replace("\r\n", "\n"))
+       and last_rb <= c["created_at"] <= req["created_at"]]
+if not ass:
+    print("FAIL no comment with the line '## Assessment of Review B' lies between review B and the Codex request: PLAN-074 asks for the request after the assessment of review B; send this line to the planning session"); sys.exit()
+summ = [c for c in comments if (c.get("user") or {}).get("login") == bot and "codex-review-state:v1" in (c.get("body") or "")]
+state = None
+for c in summ:
+    m = re.search(r"codex-review-state:v1 (\{.*?\}) -->", c.get("body") or "")
+    if m:
+        try:
+            st = json.loads(m.group(1)).get("code_review") or {}
+        except ValueError:
+            continue
+        if state is None or c["updated_at"] > state[0]:
+            state = (c["updated_at"], st)
+if state is None or state[0] < req["created_at"]:
+    print("WAIT no Codex review summary after the request of %s yet" % req["created_at"]); sys.exit()
+st = state[1]
+if st.get("status") != "completed":
+    print("WAIT the Codex review is %s" % st.get("status")); sys.exit()
+if st.get("commit_sha") != head:
+    print("FAIL Codex reviewed %s, not the head %s: a commit came after the request; STOP and send this line to the planning session" % ((st.get("commit_sha") or "?")[:12], head[:12])); sys.exit()
+mine = [r for r in reviews if (r.get("user") or {}).get("login") == bot and r.get("commit_id") == head and (r.get("submitted_at") or "") >= req["created_at"]]
+ids = {r["id"] for r in mine}
+found = []
+for c in rcomments:
+    if c.get("pull_request_review_id") in ids:
+        t = c.get("body") or ""
+        p = re.search(r"!\[(P\d) Badge\]", t)
+        title = re.search(r"</sub></sub>\s*(.*?)\*\*", t)
+        found.append((p.group(1) if p else "P?", c["id"], (title.group(1).strip() if title else t.strip().split("\n")[0])[:100]))
+note = ""
+if st.get("has_any_findings") and not found:
+    if not mine:
+        print("WAIT the summary says Codex has findings, and no review of the head is posted yet"); sys.exit()
+    note = "; findings only in the body of review %s: read it" % ", ".join(str(r["id"]) for r in mine)   # internal round 1, Q1
+count = {k: sum(1 for f in found if f[0] == k) for k in ("P0", "P1", "P2", "P3")}
+other = len(found) - sum(count.values())
+line = "codex PASS: Codex reviewed %s after the operator's request; findings P0 %d, P1 %d, P2 %d, P3 %d%s" % (
+    head, count["P0"], count["P1"], count["P2"], count["P3"], ((", without a priority %d" % other) if other else "") + note)
+print(line)
+for f in sorted(found):
+    print("  %s review comment %s: %s" % (f[0], f[1], f[2]))
+PYEOF
+)" || fail "the Codex review (python3)"
+    case "$out" in
+      "codex PASS:"*) keep codex "$(head -n 1 <<< "$out")"; echo "$out"; return ;;
+      FAIL*) fail "${out#FAIL }" ;;
+      WAIT*) [ "$i" = "9" ] && { echo "codex WAIT: run this block again (${out#WAIT })"; return; }; sleep 30 ;;
+      *) fail "unexpected output: $(head -c 200 <<< "$out")" ;;
+    esac
+  done
+}
+
 b_body() { # body <PR#> [final]: the PR body after a round, or before the merge
   local pr="${1:-}" mode="${2:-}" out head
   [[ "$pr" =~ ^[0-9]+$ ]] || fail "usage: body <PR#> [final]"
@@ -1247,27 +1394,32 @@ b_body() { # body <PR#> [final]: the PR body after a round, or before the merge
     && gh api "repos/$GHREPO/pulls/$pr/comments?per_page=100" > "$TMP/rcomments.json" 2>> "$TMP/gh.err" \
     || fail "gh api cannot read PR #$pr: $(head -c 200 "$TMP/gh.err" | tr '\n' ' ')"
   echo '{"check_runs": []}' > "$TMP/checks.json"
-  : > "$TMP/log.md"; : > "$TMP/ev.txt"
+  : > "$TMP/log.md"; : > "$TMP/ev.txt"; : > "$TMP/rec.md"; : > "$TMP/codexline.txt"
   secrets_py
   python3 -I "$TMP/secrets.py" values "$PROD" "$BOARDS" "$TMP/values.txt" > "$TMP/values.log" 2>&1
   grep -q '^OK ' "$TMP/values.log" || fail "the values of the secrets: $(sed 's/^ERROR //' "$TMP/values.log")"
   if [ "$mode" = "final" ]; then
-    local log x
+    local log rec x
     head="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["head"]["sha"])' "$TMP/pull.json")" || fail "the head of PR #$pr"
     gh api "repos/$GHREPO/commits/$head/check-runs?per_page=100" > "$TMP/checks.json" 2>> "$TMP/gh.err" \
       || fail "gh api cannot read the check runs of $head: $(head -c 200 "$TMP/gh.err" | tr '\n' ' ')"
     log="$(new_paths | grep '^Docs/')" || fail "run the block scope first"
     git cat-file -e "$head^{commit}" 2> /dev/null || fail "the head $head is not in this clone: git fetch origin, then run this block again"
     git show "$head:$log" > "$TMP/log.md" 2> /dev/null || fail "the head $head has no session log $log"
+    rec="$(new_paths | grep '^prompts/')" || fail "run the block scope first"
+    git show "$head:$rec" > "$TMP/rec.md" 2> /dev/null || fail "the head $head has no record $rec"
+    test -s "$SAVE/ev-codex.txt" || fail "$SAVE/ev-codex.txt is missing: the block codex has not printed its PASS line; run the Codex round of the prompt first"
+    head -n 1 "$SAVE/ev-codex.txt" > "$TMP/codexline.txt"
     for x in ${EVLINES//|/ }; do   # the PASS lines of Task Groups 4 and 5 that the blocks kept
       test -s "$SAVE/ev-$x.txt" || fail "$SAVE/ev-$x.txt is missing: run the block of Task Group 4 or 5 that keeps it first"
       head -n 1 "$SAVE/ev-$x.txt" >> "$TMP/ev.txt"
     done
   fi
-  out="$(python3 -I - "$TMP" "$mode" "$ROUNDS" "$CHECKS" "$CRITERIA" "$CLOSING" "$P" <<'PYEOF'
+  out="$(python3 -I - "$TMP" "$mode" "$ROUNDS" "$CHECKS" "$CRITERIA" "$CLOSING" "$P" "$CODEXBOT" <<'PYEOF'
 import json, re, sys
 d, mode, rounds, checks = sys.argv[1], sys.argv[2], sys.argv[3].split("|"), sys.argv[4].split("|")
-criteria, closing, prompt = int(sys.argv[5]), sys.argv[6], sys.argv[7]
+criteria, closing, prompt, codexbot = int(sys.argv[5]), sys.argv[6], sys.argv[7], sys.argv[8]
+REQ = "\x40codex review"   # the operator's one Codex request (PLAN-074); this file does not hold it as text (PLAN-049)
 norm = lambda t: re.sub(r"\s+", " ", t).strip()
 sec7 = open(prompt, encoding="utf-8").read().split("\n## §7 — ", 1)[1].split("\n## §8 — ", 1)[0]
 canon = [norm(l[6:]) for l in sec7.split("\n") if l.startswith("- [ ] ")]
@@ -1296,8 +1448,16 @@ for l in body.split("\n"):
         bad.append("a criterion is not ticked: " + l.strip()[:120])
 ac = re.search(r"(?ms)^## Acceptance Criteria\s*$(.*?)(?=^## |\Z)", body)
 boxes = [norm(re.sub(r"^\s*[-*] \[[xX]\]", "", l)) for l in (ac.group(1) if ac else "").split("\n") if re.match(r"^\s*[-*] \[[xX]\]", l)]
+anybox = [norm(re.sub(r"^\s*[-*] \[[ xX]\]", "", l)) for l in (ac.group(1) if ac else "").split("\n") if re.match(r"^\s*[-*] \[[ xX]\]", l)]
+for c in canon:   # each criterion of section 7, as the prompt writes it, once, ticked or not; evidence may follow it (PR #255, review B)
+    n = sum(1 for b in anybox if b.startswith(c))
+    if n != 1:
+        bad.append("the section Acceptance Criteria holds the criterion %d time(s), not once, in the words of section 7: %s" % (n, c[:100]))
+for b in anybox:   # and no box that is not a criterion of section 7
+    if not any(b.startswith(c) for c in canon):
+        bad.append("the section Acceptance Criteria holds a box that is no criterion of section 7: %s" % b[:100])
 if mode == "final":
-    for c in canon:   # each criterion of section 7, as the prompt writes it, once and ticked; evidence may follow it
+    for c in canon:   # in the final form each is ticked
         n = sum(1 for b in boxes if b.startswith(c))
         if n != 1:
             bad.append("the section Acceptance Criteria holds the criterion %d time(s) ticked, not once: %s" % (n, c[:100]))
@@ -1308,6 +1468,24 @@ if mode == "final":   # the kept PASS lines of Task Groups 4 and 5, in the sessi
             bad.append("the session log at the head holds no line '%s', as the block printed and kept it (6.4)" % line[:70])
     if "<MEASURED>" in body:
         bad.append("the PR body still holds <MEASURED>: write the value that a block printed")
+    rec = open(d + "/rec.md", encoding="utf-8").read().replace("\r\n", "\n").split("\n")
+    reccodex = []
+    for r in rounds:   # the record's table of rounds (6.5): each round once, with a commit, its findings and its disposition
+        rr = [l for l in rec if l.startswith("| %s |" % r)]
+        if len(rr) != 1:
+            bad.append("the record at the head holds %d rows that begin '| %s |', not one (6.5)" % (len(rr), r)); continue
+        c = [x.strip() for x in rr[0].strip().strip("|").split("|")]
+        if len(c) != 5 or not all(c):
+            bad.append("the record's row of %s needs five cells, none empty: the round, the reviewers, the head reviewed, the findings by severity, the disposition (6.5)" % r)
+        elif any(x.lower() == "pending" for x in c):
+            bad.append("the record's row of %s still says pending" % r)
+        elif not [x for x in re.findall(r"\b[0-9a-f]{7,40}\b", c[2]) if not (x.isdigit() and len(x) >= 9)]:
+            bad.append("the record's row of %s names no commit in its cell 'Head reviewed'" % r)
+        elif r == "Codex":
+            reccodex = [x for x in re.findall(r"\b[0-9a-f]{7,40}\b", c[2]) if not (x.isdigit() and len(x) >= 9)]   # compared with the commit that Codex reviewed, below
+    codexline = open(d + "/codexline.txt", encoding="utf-8").read().strip()   # the PASS line that the block codex kept (item 7)
+    if codexline not in [x.strip().strip("`").strip() for x in rec]:
+        bad.append("the record at the head holds no line '%s', as the block codex printed and kept it (item 7)" % codexline[:70])
 # no at-mention of a bot (PLAN-049, decision 3): the body, and each comment and review whose author is no bot
 MENTION = re.compile(r"(?i)(?<![\w.])@(?:codex|copilot|claude|gemini)(?!\w)")
 reviews = json.load(open(d + "/reviews.json", encoding="utf-8"))
@@ -1316,8 +1494,14 @@ if len(reviews) >= 100 or len(rcomments) >= 100:
     bad.append("the PR has 100 or more reviews or review-thread comments: this block reads only the first 100")
 if MENTION.search(body):
     bad.append("the PR body holds an at-mention of a bot: %s; name the bot without the at sign (PLAN-049)" % MENTION.search(body).group(0))
+isbot = lambda u: (u or {}).get("type") == "Bot" or ((u or {}).get("login") or "").endswith("[bot]")
+req = [c for c in comments if not isbot(c.get("user")) and (c.get("body") or "").strip() == REQ]
+if len(req) > 1:
+    bad.append("the operator's Codex request is on the PR %d times; PLAN-074 allows it once: the operator deletes the extra one" % len(req))
 for x in comments + reviews + rcomments:
     u = x.get("user") or {}
+    if x in req[:1]:
+        continue   # the operator's one Codex request is a command, not a mention (PLAN-074)
     if u.get("type") != "Bot" and not (u.get("login") or "").endswith("[bot]") and MENTION.search(x.get("body") or ""):
         bad.append("the comment or review %s of %s holds an at-mention of a bot (%s): the operator edits it, or deletes it (PLAN-049)" % (x.get("id"), u.get("login"), MENTION.search(x.get("body") or "").group(0)))
 vals = [v for v in open(d + "/values.txt", encoding="utf-8").read().split("\n") if v]
@@ -1344,8 +1528,23 @@ def reviewed(t):   # the field Head reviewed of the header table of a review (ru
             rows.append([c.strip() for c in line.strip().strip("|").split("|")])
     v = [c[1].strip("`* ") for c in rows if len(c) >= 2 and c[0].strip("`* ") == "Head reviewed"]
     return v[0] if len(v) == 1 and re.fullmatch(r"[0-9a-f]{7,40}", v[0]) else None   # a short commit counts too (internal round 3, L6)
+codex_sha = None   # the commit of the Codex review that the operator's request asked for: Codex's summary comment, completed after it
+for c in comments:
+    m = re.search(r"codex-review-state:v1 (\{.*?\}) -->", c.get("body") or "")
+    if req and m and (c.get("user") or {}).get("login") == codexbot and c.get("updated_at", "") >= req[0]["created_at"]:
+        try:
+            st = json.loads(m.group(1)).get("code_review") or {}
+        except ValueError:
+            continue
+        if st.get("status") == "completed" and st.get("commit_sha"):
+            codex_sha = st["commit_sha"]
 posted = {"Inline": not pull.get("draft"), "Review A": bool(reviews_of("Review A")), "Review B": bool(reviews_of("Review B")),
-          "Review C": bool(reviews_of("Review C"))}
+          "Review C": bool(reviews_of("Review C")), "Codex": bool(codex_sha)}
+if mode == "final" and codex_sha:   # the kept line and the record's row name the commit that Codex reviewed (internal round 3, M1 and L5)
+    if ("Codex reviewed %s " % codex_sha) not in codexline:
+        bad.append("the line that the block codex kept does not name %s, the commit that Codex reviewed after the request: run the block codex again" % codex_sha[:12])
+    if len(reccodex) != 1 or not codex_sha.startswith(reccodex[0]):
+        bad.append("the record's row of Codex names %s in 'Head reviewed'; it must name one commit, %s, which Codex reviewed after the request" % (", ".join(reccodex) or "no commit", codex_sha[:12]))
 for r in rounds:
     if len(rows.get(r, [])) != 1:
         bad.append("the Round Summary needs one row that begins '| %s |'; found %d" % (r, len(rows.get(r, []))))
@@ -1358,7 +1557,11 @@ for r in rounds:
     elif len(cells) < 5 or not commits:
         bad.append("the Round Summary row of %s names no commit in its column 'Head reviewed' (a review or comment id is not one)" % r)
     elif not posted.get(r):
-        bad.append("the Round Summary row of %s is filled, but %s" % (r, "the PR is still a draft" if r == "Inline" else "no comment begins '## %s - '" % r))
+        bad.append("the Round Summary row of %s is filled, but %s" % (r, "the PR is still a draft" if r == "Inline" else
+                   "Codex has not completed a review after the operator's request" if r == "Codex" else "no comment begins '## %s - '" % r))
+    elif r == "Codex":   # the commit of the row is the commit that Codex reviewed after the request (the block codex prints it)
+        if len(commits) != 1 or not codex_sha.startswith(commits[0]):
+            bad.append("the Round Summary row of Codex names %s in 'Head reviewed'; it must name one commit, %s, which Codex reviewed after the request" % (", ".join(commits), codex_sha[:12]))
     elif r != "Inline":   # the field Head reviewed of a posted review's opening table is the commit of the row (re-audit 2, H04)
         named = [h for h in (reviewed(t) for t in reviews_of(r)) if h]
         if len(commits) != 1 or not any(h.startswith(commits[0]) or commits[0].startswith(h) for h in named):
@@ -1389,7 +1592,7 @@ PYEOF
 )" || fail "$(printf '%s' "$out" | tr '\n' '|')"
   if [ "$mode" = "final" ]; then echo "body final PASS at $head"; else echo "body PASS"; fi
 }
-# --- review B in Google Antigravity (PLAN-047): the operator runs this block on the build host ---
+# --- review B in the agy CLI on the planner LXC (PLAN-047, PLAN-076): the operator runs this block on the build host ---
 b_reviewb() { # reviewb <PR#>: checks the PR and writes the one line for review B, with the head commit, to $SAVE/reviewb-<PR#>/message.txt
   # reviewb <PR#> answer: checks the saved answer.md (header, head, login and key screen, length) and writes comment.md, cleaned as the runner cleans its comment
   local pr="${1:-}" mode="${2:-}" out want_rf want_p
@@ -1412,6 +1615,9 @@ for name in ("expect.txt", "answer.md"):
     if not os.path.isfile(os.path.join(outdir, name)):
         print("ERROR %s/%s is missing: run reviewb <PR#> first, and save the file that review B returned as answer.md" % (outdir, name)); sys.exit()
 expect = open(os.path.join(outdir, "expect.txt"), encoding="utf-8").read().split()
+if len(expect) != 4 or not re.fullmatch(r"[0-9a-f]{40}", expect[0]) or not re.fullmatch(r"[0-9a-f]{40}", expect[1]) or not re.fullmatch(r"[0-9a-f]{64}", expect[3]):
+    # the four fields that reviewb <PR#> wrote: head, base, base branch, digest (PR #255, inline Gemini)
+    print("ERROR %s/expect.txt is not the file that 'reviewb %s' wrote (%d fields): run 'reviewb %s' again, and give its line to a new session" % (outdir, pr, len(expect), pr)); sys.exit()
 head, screened = expect[0], expect[3]
 norm = lambda t: "\n".join(l.rstrip() for l in t.replace("\r\n", "\n").replace("\r", "\n").strip().split("\n"))
 answer = norm(open(os.path.join(outdir, "answer.md"), encoding="utf-8").read())
@@ -1556,7 +1762,7 @@ if ks.digest(ks.discussion(gh, pages, rn, repo, pr, again)) != ks.digest(data):
 url = "https://github.com/%s/blob/%s/%s" % (repo, head, rpath)
 line = ("Review B of pull request #%s of %s, at the commit %s. Read %s: its common part, its checks of this step and part B, "
         "and follow them exactly. You are review B. Read the pull request only at that commit. Change nothing on GitHub. "
-        "Return your review as one downloadable Markdown file." % (pr, repo, head, url))
+        "Return your review as one Markdown file named review-b.md." % (pr, repo, head, url))
 open("%s/message.txt" % outdir, "w", encoding="utf-8").write(line + "\n")
 open("%s/expect.txt" % outdir, "w", encoding="utf-8").write("%s %s %s %s\n" % (head, base, base_ref, ks.digest(data)))
 print("reviewb PR #%s: head %s, base %s (%s)" % (pr, head, base, base_ref))
@@ -1586,10 +1792,12 @@ case "$NAME" in
   restore) b_restore "${2:-}" ;;
   hist) b_hist "${2:-}" ;;
   proxy) b_proxy ;;
+  plan) b_plan "${2:-}" ;;
   screen) b_screen "${2:-}" ;;
   prepr) b_prepr ;;
   inline) b_inline "${2:-}" ;;
+  codex) b_codex "${2:-}" ;;
   body) b_body "${2:-}" "${3:-}" ;;
   reviewb) b_reviewb "${2:-}" "${3:-}" ;;
-  *) echo "usage: bash $0 <sec2 | scope <PR#> <YYYY-MM-DD> | copy [verify] | host | A | B | C [noimage] | image <c3|c6|s3|agg> | dev <IP> <before | after> [c3heap] | restore <IP> | hist <IP> | proxy | D | screen [<file>] | prepr | inline <PR#> | body <PR#> [final] | reviewb <PR#> [answer]>"; exit 2 ;;
+  *) echo "usage: bash $0 <sec2 | scope <PR#> <YYYY-MM-DD> | copy [verify] | host | A | B | C [noimage] | image <c3|c6|s3|agg> | dev <IP> <before | after> [c3heap] | restore <IP> | hist <IP> | proxy | plan <PR#> | D | screen [<file>] | prepr | inline <PR#> | codex <PR#> | body <PR#> [final] | reviewb <PR#> [answer]>"; exit 2 ;;
 esac

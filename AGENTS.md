@@ -124,6 +124,7 @@ A template sensor that has a `lambda:` MUST NOT use `update_interval: never`: ES
 Production boards:
 - C3 satellite: `192.168.120.189`
 - S3 aggregator: `192.168.120.191`
+- Test boards, first in each firmware step that names them: C6 satellite `192.168.120.184` (no PSRAM, built without the native API) and S3 satellite `192.168.120.173`
 
 The WROOM `192.168.120.170` is retired on v7.7.1.3: never flash, test or poll it (PLAN-050).
 

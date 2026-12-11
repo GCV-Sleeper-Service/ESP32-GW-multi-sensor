@@ -11,7 +11,7 @@ from typing import Dict, List
 
 from sensor_manifest_lib import ManifestError, fixture_manifest, load_aggregator_config, load_board_profile, load_gateway_config, load_manifest, manifest_v2
 
-VERSION = "7.7.1.5"
+VERSION = "7.7.2.1"
 ROOT = Path(__file__).resolve().parents[1]
 GATEWAY_MANIFEST_H_PATH = ROOT / "src" / "gateway_manifest.h"
 AGGREGATOR_CONFIG_H_PATH = ROOT / "src" / "aggregator_config.h"
@@ -942,12 +942,13 @@ def generate_board_yaml(
     lines.append("")
 
     # API
-    lines.append("# ─── Home Assistant API ──────────────────────────────────────────")
-    lines.append("api:")
-    lines.append("  encryption:")
-    lines.append(f"    key: !secret api_encryption_key_{secret_suffix}")
-    lines.append("  reboot_timeout: 0s")
-    lines.append("")
+    if gateway_config.get("native_api") is not False:
+        lines.append("# ─── Home Assistant API ──────────────────────────────────────────")
+        lines.append("api:")
+        lines.append("  encryption:")
+        lines.append(f"    key: !secret api_encryption_key_{secret_suffix}")
+        lines.append("  reboot_timeout: 0s")
+        lines.append("")
 
     # WiFi
     lines.append("# ─── WiFi ────────────────────────────────────────────────────────")

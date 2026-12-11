@@ -2,6 +2,15 @@
 
 All notable changes to the ESP32-C3 Multi-Sensor BLE Gateway.
 
+## [v7.7.2.1] - 2026-12-11 - Phase 7: Engine Switchover
+
+- Each device's ring fills RAM at boot, with the old engine as fallback. Boot validation compares points in write order and finds the newest epoch anywhere in a buffer (#248 B1, B12, B14).
+- The write path rechecks held rings and reports committed metadata in `persist_v2` (#248 B8, B13). Both persistence writers remain active.
+- `/api/v2/history` streams old segments, the device ring and RAM in strictly increasing epoch order. It accepts `?hours=N`. The aggregator proxy requests the latest 24 hours (#248 B15).
+- `/api/storage-stats` opens history read-only and always reports `budget_slots` and `ram_source` for each persistent device (#248 B10).
+- `.184` builds without the native API using `"native_api": false`. The OTA images were 1,546,928 B for .184 (87.4%), 1,319,344 B for .173 (74.6%), 947,280 B for .191 (30.1%) and 1,446,368 B for .189 (81.7%).
+- Added the supplied review prompt, operator page, session handoff, audit file and decision-log rows (PLAN-078 to PLAN-082).
+
 ## [v7.7.1.5] - 2026-12-08 - Phase 7: Per-Board Secrets
 
 - `firmware/esp32-c3-multi-sensor.yaml`, `scripts/render_sensor_config.py` and the bootstrap files `firmware/bootstrap/esp32-n16r8-gw-1.yaml` and `firmware/bootstrap/esp32-wroom-32d.yaml` use per-board `api_encryption_key_` and `ota_password_` entries. Both bootstrap files also use per-board `fallback_ap_password_` entries (SEC-004).

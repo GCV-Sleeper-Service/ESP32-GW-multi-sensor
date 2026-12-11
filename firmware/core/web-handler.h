@@ -617,10 +617,6 @@ class HistoryWebHandler : public AsyncWebHandler {
   }
 
   void handle_api_v2_history_(AsyncWebServerRequest *request, const char *rest) const {
-    // Public history endpoint used by dashboard charts and aggregator proxy.
-    // Phase 7 v7.7.1.1: Chunked HTTP streaming for consistency with
-    // handle_history_() and future-proofing for per-device NVS reads.
-
     const char *slash = strchr(rest, '/');
     if (slash == nullptr) {
       request->send(404);
@@ -662,13 +658,49 @@ class HistoryWebHandler : public AsyncWebHandler {
       return;
     }
 
-    HistoryBuffer *buf = devices[dev_idx].metric_states[metric_idx].history;
+    uint32_t since_epoch = 0;
+    bool ram_only = false;
+    if (request->hasArg("hours")) {
+      const std::string value = request->arg("hours");
+      uint32_t hours = 0;
+      for (const char digit : value) {
+        if (digit < '0' || digit > '9') {
+          request->send(400);
+          return;
+        }
+        hours = hours * 10 + (digit - '0');
+        if (hours > 8760) {
+          request->send(400);
+          return;
+        }
+      }
+      if (hours == 0) {
+        request->send(400);
+        return;
+      }
+      const time_t now = ::time(nullptr);
+      ram_only = now < static_cast<time_t>(HISTORY_VALID_EPOCH_MIN);
+      if (!ram_only) since_epoch = static_cast<uint32_t>(now - hours * 3600);
+    }
 
     httpd_req_t *raw_req = static_cast<httpd_req_t *>(*request);
     httpd_resp_set_type(raw_req, "text/plain");
     httpd_resp_set_hdr(raw_req, "Cache-Control", "no-store");
 
-    esp_err_t err = send_history_buffer_chunk_(raw_req, *buf);
+    struct Stream {
+      httpd_req_t *request;
+      char buffer[512];
+      int pos = 0;
+      esp_err_t error = ESP_OK;
+    } stream{raw_req, {}};
+    auto sink = [](void *ctx, const HistEntry &entry) {
+      auto &out = *static_cast<Stream *>(ctx);
+      out.error = append_csv_line_chunk_(out.request, out.buffer, sizeof(out.buffer), &out.pos, entry);
+      return out.error == ESP_OK;
+    };
+    const int sent = dev_stream_history_(dev_idx, metric_idx, since_epoch, ram_only, sink, &stream);
+    esp_err_t err = stream.error;
+    if (sent >= 0) err = flush_chunk_buffer_(raw_req, stream.buffer, &stream.pos);
     if (err != ESP_OK) {
       ESP_LOGW(TAG, "V2 history chunked send failed: %s", esp_err_to_name(err));
       finalize_chunked_response_(raw_req, "V2 history", err);
@@ -1347,13 +1379,15 @@ class HistoryWebHandler : public AsyncWebHandler {
     HistoryMeta meta = default_history_meta_();
     bool namespace_initialized = false;
     nvs_handle_t handle;
-    if (open_history_nvs_(&handle, NVS_READONLY)) {
+    if (nvs_open_from_partition(HISTORY_PARTITION_LABEL, HISTORY_NAMESPACE, NVS_READONLY, &handle) == ESP_OK) {
       namespace_initialized = true;
+      maybe_yield_nvs_scan_(0);
       load_history_meta_(handle, &meta);
       nvs_close(handle);
     }
 
     nvs_stats_t nvs_stats{};
+    maybe_yield_nvs_scan_(1);
     esp_err_t nvs_stats_err = nvs_get_stats(HISTORY_PARTITION_LABEL, &nvs_stats);
     bool nvs_stats_ok = (nvs_stats_err == ESP_OK);
 
@@ -1362,18 +1396,30 @@ class HistoryWebHandler : public AsyncWebHandler {
     uint32_t payload_free_bytes =
         history_size > payload_bytes ? (history_size - payload_bytes) : 0;
 
-    auto *resp = request->beginResponseStream("application/json");
-    resp->addHeader("Cache-Control", "no-store");
+    httpd_req_t *raw_req = static_cast<httpd_req_t *>(*request);
+    httpd_resp_set_type(raw_req, "application/json");
+    httpd_resp_set_hdr(raw_req, "Cache-Control", "no-store");
 
     char num[160];
-    resp->print("{\"ok\":true,\"layout\":{");
+    char chunk[512];
+    int chunk_pos = 0;
+    esp_err_t err = ESP_OK;
+    auto append = [&](const char *part) {
+      if (err != ESP_OK) return;
+      const int len = strlen(part);
+      if (chunk_pos + len > (int) sizeof(chunk)) err = flush_chunk_buffer_(raw_req, chunk, &chunk_pos);
+      if (err != ESP_OK) return;
+      memcpy(chunk + chunk_pos, part, len);
+      chunk_pos += len;
+    };
+    append("{\"ok\":true,\"layout\":{");
 
     snprintf(num, sizeof(num),
              "\"nvs_bytes\":%u,\"otadata_bytes\":%u,\"phy_init_bytes\":%u,",
              (unsigned) nvs_size,
              (unsigned) otadata_size,
              (unsigned) phy_size);
-    resp->print(num);
+    append(num);
 
     snprintf(num, sizeof(num),
              "\"ota_0_bytes\":%u,\"ota_1_bytes\":%u,\"history_bytes\":%u,\"coredump_bytes\":%u},",
@@ -1381,9 +1427,9 @@ class HistoryWebHandler : public AsyncWebHandler {
              (unsigned) ota1_size,
              (unsigned) history_size,
              (unsigned) coredump_size);
-    resp->print(num);
+    append(num);
 
-    resp->print("\"nvs_stats\":{");
+    append("\"nvs_stats\":{");
     if (nvs_stats_ok) {
       snprintf(num, sizeof(num),
                "\"available\":true,\"used_entries\":%u,\"free_entries\":%u,\"total_entries\":%u,\"namespace_count\":%u},",
@@ -1395,49 +1441,48 @@ class HistoryWebHandler : public AsyncWebHandler {
       snprintf(num, sizeof(num),
                "\"available\":false,\"used_entries\":0,\"free_entries\":0,\"total_entries\":0,\"namespace_count\":0},");
     }
-    resp->print(num);
+    append(num);
 
-    resp->print("\"history\":{");
+    append("\"history\":{");
 
     snprintf(num, sizeof(num),
              "\"partition_label\":\"%s\",\"namespace\":\"%s\",",
              HISTORY_PARTITION_LABEL,
              HISTORY_NAMESPACE);
-    resp->print(num);
+    append(num);
 
     snprintf(num, sizeof(num),
              "\"partition_size_bytes\":%u,\"retention_days\":%u,\"segment_hours\":%u,",
              (unsigned) history_size,
              (unsigned) PERSIST_DAYS,
              (unsigned) PERSIST_SEGMENT_HOURS);
-    resp->print(num);
+    append(num);
 
     snprintf(num, sizeof(num),
              "\"points_per_segment\":%u,\"segment_size_bytes\":%u,\"meta_size_bytes\":%u,",
              (unsigned) PERSIST_POINTS_PER_SEGMENT,
              (unsigned) segment_size,
              (unsigned) sizeof(HistoryMeta));
-    resp->print(num);
+    append(num);
 
     snprintf(num, sizeof(num),
              "\"valid_segments\":%u,\"capacity_segments\":%u,",
              (unsigned) meta.valid_segments,
              (unsigned) PERSIST_SLOTS);
-    resp->print(num);
+    append(num);
 
     snprintf(num, sizeof(num),
              "\"estimated_payload_bytes\":%u,\"estimated_free_payload_bytes\":%u,",
              (unsigned) payload_bytes,
              (unsigned) payload_free_bytes);
-    resp->print(num);
+    append(num);
 
     snprintf(num, sizeof(num),
              "\"last_persist_epoch\":%u,\"namespace_initialized\":%s},",
              (unsigned) meta.last_persist_epoch,
              namespace_initialized ? "true" : "false");
-    resp->print(num);
-    // The restore report only with a query parameter restore (the block restore sends ?restore=1, never to .170):
-    // the dashboard's poll grows only by the two members below (PLAN-049).
+    append(num);
+    // The detailed restore report is requested with ?restore=1.
     const bool with_restore = request->hasParam("restore");
     snprintf(num, sizeof(num),
              "\"persist_v2\":{\"slots\":%u,\"min_free_entries\":%u,\"psram\":%s,\"budget_total\":%u,\"devices\":[",
@@ -1445,7 +1490,7 @@ class HistoryWebHandler : public AsyncWebHandler {
              (unsigned) DEV_PERSIST_MIN_FREE_ENTRIES,
              DEV_BUDGET_HAS_PSRAM ? "true" : "false",
              (unsigned) dev_budget_total_get_());
-    resp->print(num);
+    append(num);
     for (int i = 0; i < PERSIST_DEVICE_COUNT; i++) {
       const DevicePersistStatus st = dev_persist_status_get_(i);
       snprintf(num, sizeof(num),
@@ -1453,26 +1498,28 @@ class HistoryWebHandler : public AsyncWebHandler {
                i == 0 ? "" : ",", PERSIST_DEVICE_IDS[i],
                device_meta_key_(PERSIST_DEVICE_IDS[i]).s,
                dev_persist_result_name_(st.last_result));
-      resp->print(num);
+      append(num);
       snprintf(num, sizeof(num),
                "\"valid_segments\":%u,\"next_slot\":%u,\"last_persist_epoch\":%u,",
                (unsigned) st.valid_segments, (unsigned) st.next_slot,
                (unsigned) st.last_persist_epoch);
-      resp->print(num);
+      append(num);
       snprintf(num, sizeof(num),
-               "\"writes_ok\":%u,\"writes_skipped\":%u,\"writes_failed\":%u%s",
-               (unsigned) st.writes_ok, (unsigned) st.writes_skipped,
-               (unsigned) st.writes_failed, with_restore ? "," : "}");
-      resp->print(num);
+               "\"writes_ok\":%u,\"writes_skipped\":%u,\"writes_failed\":%u,\"budget_slots\":%u,\"ram_source\":\"%s\"%s",
+               (unsigned) st.writes_ok, (unsigned) st.writes_skipped, (unsigned) st.writes_failed,
+               (unsigned) dev_budget_get_(i), dev_ram_source_name_(dev_restore_get_(i).ram_source),
+               with_restore ? "," : "}");
+      append(num);
       if (with_restore) {
         dev_restore_json_(i, num, sizeof(num), 0);
-        resp->print(num);
+        append(num);
         dev_restore_json_(i, num, sizeof(num), 1);
-        resp->print(num);
+        append(num);
       }
     }
-    resp->print("]}}");
-    request->send(resp);
+    append("]}}");
+    if (err == ESP_OK) err = flush_chunk_buffer_(raw_req, chunk, &chunk_pos);
+    finalize_chunked_response_(raw_req, "Storage stats", err);
   }
 
   void handle_status_(AsyncWebServerRequest *request) const {
@@ -1929,7 +1976,7 @@ class HistoryWebHandler : public AsyncWebHandler {
     // Build satellite URL and fetch on-demand into s_proxy_tmp.
     // Use /api/v2/history/ which handles all device categories (env, ping, RSSI, etc.)
     char url[256];
-    int url_fmt_len = snprintf(url, sizeof(url), "%s/api/v2/history/%s/%s", base_url, device, metric);
+    int url_fmt_len = snprintf(url, sizeof(url), "%s/api/v2/history/%s/%s?hours=24", base_url, device, metric);
     if (url_fmt_len < 0 || static_cast<size_t>(url_fmt_len) >= sizeof(url)) {
       request->send(414);
       return;
