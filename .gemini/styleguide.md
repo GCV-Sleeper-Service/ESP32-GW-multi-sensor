@@ -28,7 +28,7 @@ Any HTTP handler that writes, erases, initializes or commits NVS MUST:
 2. Send the HTTP response immediately
 3. Spawn a FreeRTOS task via `xTaskCreate` with 8192-byte stack for the heavy work
 
-NVS writes, erases, initialization and commits must NEVER run on the httpd task. Existing examples: `schedule_reboot_()`, `schedule_reset_satellites_()`, `schedule_delete_data_()`. A read-only, streamed read may run in the handler when it opens its own read-only handle (`nvs_open_from_partition()` with `NVS_READONLY`), sends its output in chunks (BUG-082) and calls `maybe_yield_nvs_scan_()` between reads (BUG-043) (PLAN-075). `handle_history_()` (R14) and `handle_storage_stats_()` (R10, #248 B10) do not meet this yet: they open through `open_history_nvs_()`, which can initialize or erase the partition.
+NVS writes, erases, initialization and commits must NEVER run on the httpd task. Existing examples: `schedule_reboot_()`, `schedule_reset_satellites_()`, `schedule_delete_data_()`. A read-only, streamed read may run in the handler when it opens its own read-only handle (`nvs_open_from_partition()` with `NVS_READONLY`), sends its output in chunks (BUG-082) and calls `maybe_yield_nvs_scan_()` between reads (BUG-043) (PLAN-075). `handle_history_()` does not meet this yet (R14): it opens through `open_history_nvs_()`, which can initialize or erase the partition. `handle_storage_stats_()` meets it since v7.7.2.1 (#248 B10).
 
 ### POST Content-Type
 
@@ -79,9 +79,9 @@ ls config/gateway.json config/aggregator.json 2>/dev/null && echo "STOP: operato
 bash scripts/provision.sh satellite
 ```
 
-### csv.reserve() Bug (BUG-082) — RESOLVED in v7.7.1.1
+### Streamed Responses (BUG-082)
 
-`std::string::reserve(N)` does NOT truncate. Never build a full CSV response in RAM. History endpoints stream with `httpd_resp_send_chunk()` (`handle_history_()` and `handle_api_v2_history_()` in `firmware/core/web-handler.h`, PR #226); the aggregator dechunks upstream history in `fetch_to_buffer()` (`firmware/core/aggregator-runtime.h`). Any new endpoint that serialises NVS-backed data MUST use the same chunked pattern.
+Never build a full CSV response in RAM. History endpoints stream with `httpd_resp_send_chunk()` (`handle_history_()` and `handle_api_v2_history_()` in `firmware/core/web-handler.h`); the aggregator dechunks upstream history in `fetch_to_buffer()` (`firmware/core/aggregator-runtime.h`). Any new endpoint that serialises NVS-backed data MUST use the same chunked pattern.
 
 ### Version Bumps
 

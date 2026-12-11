@@ -1,7 +1,7 @@
 # Current Project State
 
 _Last verified: 2026-12-11 — .184, .173, .189 and .191 run v7.7.2.1 and passed restore. The office, first_floor and outside rings each matched 8/8 points on .184 and 192/192 on .173 and .189. The wan_ping ring filled RAM on all four boards._
-_Next action: R15, the documentation PR right after R10 (LOW; PLAN-079): the evaluation of `AGENTS.md` for obsolete content and the rule texts of PLAN-078, PLAN-080 and PLAN-081. After it the planning session runs R11's compile gate on `main` at 7.7.2.1 and produces R11's bundle (v7.7.2.2, HIGH) from the design that R9 approved (PLAN-063, PLAN-066). The WROOM .170 is retired on v7.7.1.3 (PLAN-050): no step flashes, tests or polls it, and it leaves the LAN before any Internet route (PLAN-069)._
+_Next action: R11. The planning session runs R11's compile gate on `main` at 7.7.2.1 and produces R11's bundle (v7.7.2.2, HIGH) from the design that R9 approved (PLAN-063, PLAN-066), now that R15 is on `main` (PLAN-079). Before R11's audit the operator tests the sandbox of `agy` in the LXC under the second user (PLAN-080). The WROOM .170 is retired on v7.7.1.3 (PLAN-050): no step flashes, tests or polls it, and it leaves the LAN before any Internet route (PLAN-069)._
 
 ---
 
@@ -27,9 +27,8 @@ _Next action: R15, the documentation PR right after R10 (LOW; PLAN-079): the eva
 
 The order, the scope and the status of every step are in `Docs/plan-of-record.md` (PLAN-024). In short:
 
-1. **R15** — the documentation PR right after R10 (LOW; PLAN-079): the evaluation of `AGENTS.md` for obsolete content and the rule texts of PLAN-078, PLAN-080 and PLAN-081.
-2. **R11, then Phase 7 Steps v7.7.2.3 to v7.7.3.3** — R11: the compile gate on `main` at 7.7.2.1, the rehearsal on .173 and .184, and the migration v7.7.2.2 (HIGH), from the design that R9 approved (option D; PLAN-063, PLAN-066); then the per-device delete, export and import, and closure. v7.7.3.3 is v1.0 (PLAN-015).
-3. **After v1.0** — the ESPHome upgrade spike; v1.1 with the partition layouts and the former optimisation sprint; then Phases 8 and 9.
+1. **R11, then Phase 7 Steps v7.7.2.3 to v7.7.3.3** — R15, the documentation PR right after R10, is merged (PLAN-079, PLAN-083 to PLAN-086). R11: the compile gate on `main` at 7.7.2.1, the rehearsal on .173 and .184, and the migration v7.7.2.2 (HIGH), from the design that R9 approved (option D; PLAN-063, PLAN-066); then the per-device delete, export and import, and closure. v7.7.3.3 is v1.0 (PLAN-015).
+2. **After v1.0** — the ESPHome upgrade spike; v1.1 with the partition layouts and the former optimisation sprint; then Phases 8 and 9.
 
 ## Open Issues (by severity)
 
@@ -106,7 +105,7 @@ _Items from postmortems or phase closures that have NOT been acted on._
 | v7.6.10.4 session log | 10 prompt recommendations for writing guide | **Not implemented** — pending Phase VY |
 | Restart check 2026-11 | Full-length WROOM history export at 60 % NVS fill or more, with peak heap recorded (BUG-082 acceptance evidence) | **Coverage gap** (PLAN-053) — no WROOM board stays in the plan; R17 records the gap. A full-length export completed on 2026-11-11 without a reboot; peak heap and NVS fill were not recorded |
 | Restart check 2026-11 | Firmware `.bin` size checkpoint against the OTA slot in every Phase 7 prompt from v7.7.1.3 on (C6 4 MB at 91.6 %) | **Implemented in v7.7.1.3** — CHECKPOINT E and the block `image` measure all three images and enforce the 95 % stop (PLAN-047). |
-| Restart check 2026-11 | Test counts disagree across README (402 and 117), `AGENTS.md` (~370) and this file (~370+); reconcile all three with `npx playwright test --list` | **Not implemented** — routed to the v7.7.3.3 documentation rewrite |
+| Restart check 2026-11 | Test counts disagree across README (402 and 117), `AGENTS.md` (~370; R15 removed the count from it, PLAN-083) and this file (~370+); reconcile all three with `npx playwright test --list` | **Not implemented** — routed to the v7.7.3.3 documentation rewrite |
 | Restart check 2026-11 | Make `dashboard/dashboard.h` reproducible: `scripts/generate-header.sh` compresses with `gzip -9 -c`, which stores a file name and a time, so every build changes the file (for example use `gzip -n`) | **Implemented in R5** — `scripts/generate-header.sh` compresses with `gzip -n`; the pipeline wrote the header once (PLAN-031) |
 | PR #234 | `scripts/preflight.sh` sends the browser test's report to `/dev/null`, so a failure leaves no evidence | **Implemented in R5** — preflight prints the report when the browser test fails (PLAN-020) |
 | Issue #228 §D | Phase-closure prompt refinements | **Deferred** — folded into the v7.7.3.3 closure prompt |
@@ -153,7 +152,8 @@ _Items from postmortems or phase closures that have NOT been acted on._
 | PR #256 review A Q1–Q2 | The old writer can persist ring-derived RAM after an R10 boot. Verify R11 against a fresh pre-upload export, which reflects that provenance. R10's v2 reader uses the old engine only before the per-metric ring cut, so gaps inside the ring span can be present in the v2 response while the old export still holds those points. | **Routed to R11** — migration and export comparison (PLAN-067, PLAN-068). The current reader behavior is documented in the R10 handoff. |
 | PR #256 review C F1 and Q1 | A far-future ring point can advance the v2 reader's epoch filter and suppress the following tail, including RAM. Consider the reader effect alongside #248 B7 and B11 when deciding how to handle invalid or future epochs. | **Routed to R11** — persistence and reader input handling under PLAN-068. R10's device checks did not observe the condition. |
 | PR #256 review A L1–L3 | Update the old import snapshot-size comment, explain the storage-stats yield cadence, and document the public v2 route and positional restore counters at their definitions. | **Deferred to the next firmware change touching those comments** — R14 for the HTTP handler, and the next restore edit for the counters. R10 retains the fingerprint covered by the deployed device evidence. |
-| PR #256 review B | The agy session could read the staged diff but could not fetch live GitHub evidence. Evaluate staging snapshots of the PR metadata, body, check runs and discussion for the reviewed head along with the diff. | **Routed to R15 planning** — evaluate with the PLAN-081 review transport documentation. |
+| PR #256 review B | The agy session could read the staged diff but could not fetch live GitHub evidence. Evaluate staging snapshots of the PR metadata, body, check runs and discussion for the reviewed head along with the diff. | **Implemented in R15** — the transport script stages `review-github.md` beside the diff: the PR's title, body, discussion and the check runs of the head, from the data that the block `reviewb` has just screened (PLAN-086). R15's review B is the trial; R11 uses it for reviews A and B. |
+| R15 planning (2026-12-11) | `README.md`, "Firmware Core Modules", lists 8 fragments with old line counts; `main` has 9 (`health-check.h` since v7.7.1.0). `Docs/architecture-overview.md` now holds the list (PLAN-083) | **Not implemented** — a README update that the operator schedules; R18's README PR can take it |
 
 ## Stale Documents Requiring Update Before Use
 

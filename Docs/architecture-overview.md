@@ -35,11 +35,31 @@ A manifest-driven IoT gateway platform built on ESP32. Receives BLE sensor broad
 - NVS persistence for satellite configuration (Phase D) and sensor history
 - Deferred task pattern for handlers that write, erase, initialize or commit NVS (httpd task is too small for them); a read-only, streamed read may run in the handler (Rule 40, PLAN-075)
 
+### Source Structure
+
+Moved here from `AGENTS.md` in R15 (PLAN-083). Counted on `main` at v7.7.2.1.
+
+```
+firmware/core/
+├── config.h              # compile-time constants, version, board detection
+├── data-model.h          # HistoryBuffer, HistEntry, SensorEntity structs
+├── nvs-persistence.h     # NVS read/write, segment management, history metadata
+├── health-check.h        # Periodic heap, stack high-water mark and NVS statistics task (v7.7.1.0)
+├── deferred-management.h # xTaskCreate wrappers for heavy operations
+├── web-handler.h         # HTTP endpoint handlers (GET/POST/DELETE)
+├── registration.h        # ESPHome component registration, endpoint wiring
+├── ping-adapter.h        # Network ping probe device adapter
+└── aggregator-runtime.h  # Satellite polling, gateway panel data (aggregator-only)
+
+dashboard/core/           # 11 core JS modules (auth, boot, history, manifest, etc.) and base.css
+dashboard/components/     # 9 UI components (auth-modal, charts, sensor-cards, etc.)
+```
+
 ### Dashboard Architecture (Phase X)
 
 The dashboard was refactored from a 3,955-line monolith into a modular component architecture:
 
-- **`dashboard/core/`** — 10 core JS modules + `base.css`
+- **`dashboard/core/`** — 11 core JS modules + `base.css`
 - **`dashboard/components/*/`** — 9 components (7 full triad: JS + HTML + CSS; 1 template+CSS only; 1 JS-only)
 - **`dashboard/dashboard.tmpl.html`** — HTML template with placeholder markers
 - **`dashboard.js`** and **`dashboard.html`** are **generated artifacts** — never edit directly
