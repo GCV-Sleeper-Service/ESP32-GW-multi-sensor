@@ -141,4 +141,20 @@ screen PASS at f02477b076c4ab86c113cb3a804f2f29861df942
 screen PASS at ebe27114fa89f706f99aef1c8b03b3f95f0fde71
 screen of pr256-checkpoint-d-firmware-fingerprint.md: PASS
 screen PASS at dc4dd9bf098ccebc800b3c58e8405ed9ca5ecb33
+screen PASS at f1180472b90b9be9997e229976c9d592e8814267
+screen of pr256-body.md: PASS
+screen of pr256-gemini-review.md: PASS
 ```
+
+## Inline round
+
+The initial inline gate printed `inline WAIT: run this block again` at about 01:42 PST on 2026-12-11. The session ended at that gate. After the operator's resume line, the same gate printed:
+
+```text
+Copilot: review 6296558760 on f118047 (incomplete: Copilot could not complete its review, PLAN-032)
+Gemini: review 6296358455 on f118047
+Codex: status comment 7616258524, completed on f118047
+inline PASS
+```
+
+Gemini's two stack findings, Copilot's comparison and two summary-only findings, and the other review submissions are assessed in the consolidated audit. The inline round changed the audit and session log.
