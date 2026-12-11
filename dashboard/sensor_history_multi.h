@@ -1676,11 +1676,11 @@ static void dev_ring_seen_put_(int persist_index, uint16_t cursor_slot, uint32_t
   g_dev_ring_seen[persist_index].cursor_newest = cursor_newest;
 }
 
-// A device whose boot restore could not read its ring holds its writes until the next restart: a failed meta read, a first
+// A device whose boot restore could not read its ring holds its writes until a successful recheck or removal of its meta: a failed meta read, a first
 // read that failed for another reason than a missing key or a blob of another size, of the cursor slot or of any slot of a
 // ring of v7.7.1.3, or a failed allocation or open. The write path then knows neither a segment whose meta write did not
-// happen nor the ring's newest point, so a write could replace that segment or go behind that point (third re-audit, H5). Written only by restore_all_devices_v2() at boot; read
-// only by the persist path, which runs on one task after it.
+// happen nor the ring's newest point, so a write could replace that segment or go behind that point (third re-audit, H5).
+// Written at boot and by the persist path, which runs on one task after boot.
 static bool g_dev_ring_held[PERSIST_DEVICE_ARRAY_LEN] = {};
 
 static void dev_ring_hold_put_(int persist_index, bool held) {
@@ -1761,13 +1761,19 @@ static bool dev_prepare_meta_(int persist_index, int device_index, uint8_t metri
   return true;
 }
 
+static bool dev_ring_recheck_(nvs_handle_t handle, int persist_index, DeviceSegment *seg);
+
 static uint8_t persist_device_segment_(nvs_handle_t handle, int persist_index, uint32_t saved_at_epoch, DeviceSegment *seg) {
   if (persist_index < 0 || persist_index >= PERSIST_DEVICE_COUNT) return DEV_PERSIST_ERROR;
   const char *id = PERSIST_DEVICE_IDS[persist_index];
   const uint8_t metric_count = PERSIST_METRIC_COUNTS[persist_index];
   DevicePersistStatus status = dev_persist_status_get_(persist_index);
   DeviceHistoryMeta meta;
-  bool have_meta = false;
+  auto publish_meta = [&status](const DeviceHistoryMeta &committed) {
+    status.valid_segments = committed.valid_segments;
+    status.next_slot = committed.next_slot;
+    status.last_persist_epoch = committed.last_persist_epoch;
+  };
   uint8_t result = DEV_PERSIST_ERROR;
   do {
     int device_index = find_device_index_(id);
@@ -1777,7 +1783,8 @@ static uint8_t persist_device_segment_(nvs_handle_t handle, int persist_index, u
     }
     int points = build_device_segment_(device_index, metric_count, saved_at_epoch, seg);
     if (points < 0) break;
-    if (points == 0 || seg->header.last_epoch == 0) {
+    const bool held = dev_ring_held_(persist_index);
+    if (!held && (points == 0 || seg->header.last_epoch == 0)) {
       result = DEV_PERSIST_EMPTY;
       break;
     }
@@ -1787,11 +1794,26 @@ static uint8_t persist_device_segment_(nvs_handle_t handle, int persist_index, u
       result = DEV_PERSIST_COLLISION;
       break;
     }
-    // The boot restore could not read this ring: nothing is written until the next restart (PLAN-049).
-    if (dev_ring_held_(persist_index)) break;
+    if (loaded == 1) publish_meta(meta);
+    else publish_meta(DeviceHistoryMeta());
+    if (held) {
+      size_t size = 0;
+      if (loaded == 0 && nvs_get_blob(handle, device_meta_key_(id).s, nullptr, &size) == ESP_ERR_NVS_NOT_FOUND) {
+        dev_ring_hold_put_(persist_index, false);
+        dev_ring_seen_put_(persist_index, 0, 0, false);
+      } else if (!dev_ring_recheck_(handle, persist_index, seg)) {
+        break;
+      }
+      ESP_LOGI(TAG, "V2 persist %s: write hold ended", id);
+      points = build_device_segment_(device_index, metric_count, saved_at_epoch, seg);
+      if (points < 0) break;
+      if (points == 0 || seg->header.last_epoch == 0) {
+        result = DEV_PERSIST_EMPTY;
+        break;
+      }
+    }
     const bool reshaped = dev_prepare_meta_(persist_index, device_index, metric_count, loaded == 1, &meta);
     seg->header.reserved = meta.reserved;  // the layout mark, which the restore checks (PLAN-049)
-    have_meta = true;
     // The newest point, at any position of a row, is persisted already, or is older (a clock that went back):
     // last_persist_epoch never goes back, which the boot restore relies on (PLAN-049, decision 12).
     if (dev_segment_newest_(*seg) <= meta.last_persist_epoch) {
@@ -1809,7 +1831,10 @@ static uint8_t persist_device_segment_(nvs_handle_t handle, int persist_index, u
     }
     // A ring of a new size, cursor or count, or a fresh ring, is saved before the segment of its first slot: a restart
     // between the two writes then finds that segment at the saved cursor (PLAN-049).
-    if (reshaped && !save_device_meta_(handle, id, meta)) break;
+    if (reshaped) {
+      if (!save_device_meta_(handle, id, meta)) break;
+      publish_meta(meta);
+    }
     uint16_t slot = meta.next_slot < meta.max_slots ? meta.next_slot : 0;
     const NvsKey key = device_segment_key_(id, slot);
     esp_err_t err = nvs_set_blob(handle, key.s, seg, sizeof(*seg));
@@ -1828,15 +1853,10 @@ static uint8_t persist_device_segment_(nvs_handle_t handle, int persist_index, u
       break;
     }
     dev_ring_seen_put_(persist_index, 0, 0, false);  // the meta holds the ring now: nothing is left to take in
-    meta = written;
+    publish_meta(written);
     result = DEV_PERSIST_OK;
   } while (false);
 
-  if (have_meta) {
-    status.valid_segments = meta.valid_segments;
-    status.next_slot = meta.next_slot;
-    status.last_persist_epoch = meta.last_persist_epoch;
-  }
   status.last_result = result;
   if (result == DEV_PERSIST_OK) status.writes_ok++;
   else if (result == DEV_PERSIST_DEDUP || result == DEV_PERSIST_EMPTY || result == DEV_PERSIST_NVS_LOW) status.writes_skipped++;
@@ -1899,18 +1919,16 @@ static_assert(dev_persist_result_name_(DEV_PERSIST_OK)[0] == 'o' && dev_persist_
 static_assert(dev_persist_result_name_(200)[0] == 'u', "an unknown result has a name");
 
 // ═══════════════════════════════════════════════════════════════════
-// Phase 7 — per-device boot restore (v7.7.1.4, PLAN-049)
-//   At boot, after the old engine's restore, each device's ring is read and
-//   checked. A device that the old engine keeps (devices[0 .. NUM_SENSORS-1])
-//   is compared, point by point, with what the old engine restored, and its RAM stays as it is;
-//   any other device (wan_ping) gets its newest segments in RAM. It never writes NVS.
+// Phase 7 — per-device boot restore (v7.7.2.1, PLAN-068)
+//   Compare the ring with the old engine's RAM before replacing the device's rows.
+//   When the ring is empty or held, keep the rows already in RAM. This never writes NVS.
 // ═══════════════════════════════════════════════════════════════════
 
 // The result of the boot restore of one device.
 enum DevRestoreResult : uint8_t {
   DEV_RESTORE_PENDING = 0,    // no restore since the boot
-  DEV_RESTORE_FILLED = 1,     // segments read into RAM: a device that the old engine does not keep
-  DEV_RESTORE_COMPARED = 2,   // segments read and compared with the old engine's restore; RAM unchanged
+  DEV_RESTORE_FILLED = 1,     // the ring supplied this device's RAM
+  DEV_RESTORE_COMPARED = 2,   // result used by v7.7.1.4
   DEV_RESTORE_EMPTY = 3,      // no meta, or no valid segment
   DEV_RESTORE_MISSING = 4,    // the id is not in devices[]
   DEV_RESTORE_COLLISION = 5,  // the meta blob of the key holds another device id
@@ -1931,20 +1949,26 @@ static constexpr const char *dev_restore_result_name_(uint8_t result) {
        : result == DEV_RESTORE_ERROR ? "error" : "unknown";
 }
 
+enum DevRamSource : uint8_t { DEV_RAM_NONE = 0, DEV_RAM_V2 = 1, DEV_RAM_OLD = 2 };
+
+static constexpr const char *dev_ram_source_name_(uint8_t source) {
+  return source == DEV_RAM_V2 ? "v2" : source == DEV_RAM_OLD ? "old" : "none";
+}
+
 // What the boot restore found for one device. Written once by restore_all_devices_v2() in register_history_handler(), before
 // the HTTP handler exists; read only after that, through dev_restore_get_().
 struct DeviceRestoreReport {
   uint32_t newest_epoch = 0;      // the newest point taken from the ring
-  uint32_t old_newest_epoch = 0;  // COMPARED: the newest point that the old engine restored for the device, at any position
-  uint16_t points = 0;            // points taken: added to RAM (FILLED) or that would be added (COMPARED)
-  uint16_t old_points = 0;        // COMPARED: the points that the old engine restored for the device
-  uint16_t common = 0;            // COMPARED: points of the used segments, overlaps included, not older than the oldest point
-                                  // of their row in RAM; and one for each row that RAM holds in their time and the ring does not
-  uint16_t matched = 0;           // COMPARED: of the points, those that RAM holds with the same epoch and the same value
+  uint32_t old_newest_epoch = 0;  // the newest point that the old engine restored, at any position
+  uint16_t points = 0;            // points kept from the ring
+  uint16_t old_points = 0;        // the points that the old engine restored for the device
+  uint16_t common = 0;            // compared positions across the rows, including unmatched points
+  uint16_t matched = 0;           // positions with the same epoch and value
   uint16_t segments_used = 0;     // valid segments taken, at most RAM_SEGMENTS
   uint16_t segments_rejected = 0; // segments read and refused: format, counts or epochs, or a read that failed
   uint16_t meta_max_slots = 0;    // the ring size in the meta at boot
   uint8_t result = DEV_RESTORE_PENDING;
+  uint8_t ram_source = DEV_RAM_NONE;
 };
 static DeviceRestoreReport g_dev_restore[PERSIST_DEVICE_ARRAY_LEN] = {};
 
@@ -1996,36 +2020,56 @@ static HistoryBuffer *dev_row_buffer_(int device_index, int row) {
 }
 
 static uint32_t dev_buffer_newest_(const HistoryBuffer *history) {
-  return history == nullptr || history->count() == 0 ? 0 : history->at_logical(history->count() - 1).epoch;
-}
-
-// COMPARED: one point of row k against the old engine's RAM of that row. A point older than every point in RAM is not
-// compared; any other point matches when RAM holds a point of the same epoch with the same value (a gap, NAN, matches a gap).
-// RAM is searched whole: a clock that went back leaves its points out of order. Returns whether the point was compared.
-static bool dev_compare_point_(const HistoryBuffer *history, const HistEntry &entry, DeviceRestoreReport *report) {
-  const int n = history->count();
-  bool compared = false;
-  bool found = false;
-  for (int i = 0; i < n; i++) {
-    const HistEntry old = history->at_logical(i);
-    if (old.epoch <= entry.epoch) compared = true;
-    if (old.epoch == entry.epoch && (old.value == entry.value || (std::isnan(old.value) && std::isnan(entry.value)))) {
-      found = true;
-    }
-  }
-  if (!compared) return false;
-  report->common++;
-  if (found) report->matched++;
-  return true;
-}
-
-// COMPARED: whether RAM holds a point of a row between first and last.
-static bool dev_ram_has_point_(const HistoryBuffer *history, uint32_t first, uint32_t last) {
+  if (history == nullptr) return 0;
+  uint32_t newest = 0;
   for (int i = 0; i < history->count(); i++) {
     const uint32_t epoch = history->at_logical(i).epoch;
-    if (epoch >= first && epoch <= last) return true;
+    if (epoch > newest) newest = epoch;
   }
-  return false;
+  return newest;
+}
+
+static HistEntry dev_next_kept_point_(const HistoryBuffer &row, int &index, uint32_t &newest, uint32_t since) {
+  while (index < row.count()) {
+    const HistEntry point = row.at_logical(index++);
+    if (point.epoch <= newest) continue;
+    newest = point.epoch;
+    if (point.epoch >= since) return point;
+  }
+  return {0, NAN};
+}
+
+static void dev_compare_rows_(const HistoryBuffer &old, const HistoryBuffer &ring, DeviceRestoreReport &report) {
+  int old_index = 0;
+  uint32_t old_newest = 0;
+  HistEntry old_point = dev_next_kept_point_(old, old_index, old_newest, 0);
+  if (old_point.epoch == 0) return;
+  int ring_index = 0;
+  uint32_t ring_newest = 0;
+  HistEntry ring_point = dev_next_kept_point_(ring, ring_index, ring_newest, 0);
+  const uint32_t since = old_point.epoch > ring_point.epoch ? old_point.epoch : ring_point.epoch;
+  if (old_point.epoch < since) old_point = dev_next_kept_point_(old, old_index, old_newest, since);
+  if (ring_point.epoch != 0 && ring_point.epoch < since) {
+    ring_point = dev_next_kept_point_(ring, ring_index, ring_newest, since);
+  }
+  while (old_point.epoch != 0 || ring_point.epoch != 0) {
+    report.common++;
+    if (old_point.epoch != 0 && old_point.epoch == ring_point.epoch &&
+        (old_point.value == ring_point.value || (std::isnan(old_point.value) && std::isnan(ring_point.value)))) {
+      report.matched++;
+    }
+    old_point = dev_next_kept_point_(old, old_index, old_newest, since);
+    ring_point = dev_next_kept_point_(ring, ring_index, ring_newest, since);
+  }
+}
+
+static uint8_t dev_fallback_ram_source_(int persist_index) {
+  const int device_index = find_device_index_(PERSIST_DEVICE_IDS[persist_index]);
+  for (int k = 0; k < PERSIST_METRIC_COUNTS[persist_index]; k++) {
+    const HistoryBuffer *row = dev_row_buffer_(device_index, k);
+    if (row != nullptr && row->count() > 0) return DEV_RAM_OLD;
+  }
+  return DEV_RAM_NONE;
 }
 
 // One slot of the ring that the restore takes: its slot, its place in the order of the ring's writes (0 the oldest), and its
@@ -2054,18 +2098,17 @@ struct DevRestoreSlot {
 // ordered by that last point it would hide the points of the writes before it. None is dropped for its epochs: after a clock
 // that went back, the sampling times repeat, and v7.7.1.3 writes a segment of the same first and last epoch with other
 // values; the newest RAM_SEGMENTS writes remain. Row k of a segment
-// goes to the k-th metric with a history buffer; a point goes in only when its epoch is newer than the newest point of that
-// buffer (overlaps go once, a gap stays a gap).
-// A compared device has each point of the used segments checked against its RAM, overlaps included, and a row that RAM
-// holds between the oldest and the newest point of the used segments, at any position of their rows, and of which the
-// ring has no compared point, counts as one compared point that does not match. The newest point of the taken segments,
+// goes to the k-th scratch row; a point goes in only when its epoch is newer than that row's newest point.
+// With scratch rows, compare the resulting series with the old engine's RAM and replace RAM when the ring was read
+// without a hold. A recheck passes no scratch rows and reads the same window without changing RAM.
+// The newest point of the taken segments,
 // and whether the newer segment at the cursor was taken, go to the write path (dev_ring_seen_put_()). A failed meta read,
 // or a first read that fails for another reason than a missing key or a blob of another size, of the cursor slot or of any
-// slot of a ring of v7.7.1.3, holds the device's writes until the next restart (dev_ring_hold_put_()) and is counted as
+// slot of a ring of v7.7.1.3, holds the device's writes (dev_ring_hold_put_()) and is counted as
 // refused: that slot may hold a segment whose meta write did not happen, or the ring's newest point; another slot of a
 // ring of v7.7.1.4 cannot raise the last persisted epoch, since a newer one is refused. Reads: at most 2 × (RAM_SEGMENTS + 1).
 static void restore_device_v2_(nvs_handle_t handle, int persist_index, DeviceSegment *seg, DeviceRestoreReport *report,
-                               int *reads) {
+                               int *reads, HistoryBuffer *scratch) {
   if (report == nullptr || reads == nullptr) return;
   *report = DeviceRestoreReport();
   dev_ring_hold_put_(persist_index, seg == nullptr);
@@ -2124,7 +2167,7 @@ static void restore_device_v2_(nvs_handle_t handle, int persist_index, DeviceSeg
     esp_err_t err = nvs_get_blob(handle, key.s, seg, &size);
     if (err != ESP_OK && err != ESP_ERR_NVS_NOT_FOUND && err != ESP_ERR_NVS_INVALID_LENGTH &&
         (slot == meta.next_slot || meta.reserved == 0)) {
-      ESP_LOGW(TAG, "V2 restore %s: reading %s failed (%s): writes held until the next restart", id, key.s, esp_err_to_name(err));
+      ESP_LOGW(TAG, "V2 restore %s: reading %s failed (%s): writes held", id, key.s, esp_err_to_name(err));
       dev_ring_hold_put_(persist_index, true);
       if (j == 0) report->segments_rejected++;   // the window's own slots are counted below
     }
@@ -2163,22 +2206,9 @@ static void restore_device_v2_(nvs_handle_t handle, int persist_index, DeviceSeg
   const int first = count > RAM_SEGMENTS ? count - RAM_SEGMENTS : 0;
   dev_ring_seen_put_(persist_index, meta.next_slot, seen_newest, cursor_newest);
 
-  const bool compare = device_index < NUM_SENSORS;
   uint32_t row_newest[MAX_PERSIST_METRICS] = {};
-  uint16_t row_compared[MAX_PERSIST_METRICS] = {};
-  uint32_t span_first = 0;
-  uint32_t span_last = 0;
-  for (int k = 0; k < metric_count; k++) {
-    const HistoryBuffer *history = dev_row_buffer_(device_index, k);
-    if (compare) {
-      report->old_points += (uint16_t) history->count();
-      for (int i = 0; i < history->count(); i++) {   // RAM's last point is not its newest after a clock that went back
-        const uint32_t epoch = history->at_logical(i).epoch;
-        if (epoch > report->old_newest_epoch) report->old_newest_epoch = epoch;
-      }
-    } else {
-      row_newest[k] = dev_buffer_newest_(history);
-    }
+  if (scratch != nullptr) {
+    for (int k = 0; k < metric_count; k++) scratch[k].clear();
   }
   for (int a = first; a < count; a++) {
     const NvsKey key = device_segment_key_(id, taken[a].slot);
@@ -2191,31 +2221,57 @@ static void restore_device_v2_(nvs_handle_t handle, int persist_index, DeviceSeg
       continue;
     }
     report->segments_used++;
+    if (scratch == nullptr) continue;
     for (int k = 0; k < metric_count; k++) {
-      HistoryBuffer *history = dev_row_buffer_(device_index, k);
       for (int p = 0; p < seg->counts[k]; p++) {
         const HistEntry &entry = seg->data[k][p];
-        if (span_first == 0 || entry.epoch < span_first) span_first = entry.epoch;   // every point: a row may be out of order
-        if (entry.epoch > span_last) span_last = entry.epoch;
-        if (compare && dev_compare_point_(history, entry, report)) row_compared[k]++;
         if (entry.epoch <= row_newest[k]) continue;
-        if (!compare) history->add(entry.epoch, entry.value);
+        scratch[k].add(entry.epoch, entry.value);
         row_newest[k] = entry.epoch;
         report->points++;
         if (entry.epoch > report->newest_epoch) report->newest_epoch = entry.epoch;
       }
     }
   }
+  if (scratch != nullptr && device_index < NUM_SENSORS) {
+    for (int k = 0; k < metric_count; k++) {
+      const HistoryBuffer &old = *dev_row_buffer_(device_index, k);
+      report->old_points += (uint16_t) old.count();
+      const uint32_t newest = dev_buffer_newest_(&old);
+      if (newest > report->old_newest_epoch) report->old_newest_epoch = newest;
+      if (report->segments_used != 0) dev_compare_rows_(old, scratch[k], *report);
+    }
+  }
   if (report->segments_used == 0) {
     report->result = DEV_RESTORE_EMPTY;
     return;
   }
-  if (compare) {
-    for (int k = 0; k < metric_count; k++) {
-      if (row_compared[k] == 0 && dev_ram_has_point_(dev_row_buffer_(device_index, k), span_first, span_last)) report->common++;
-    }
+  if (dev_ring_held_(persist_index)) {
+    report->result = DEV_RESTORE_ERROR;
+    return;
   }
-  report->result = compare ? DEV_RESTORE_COMPARED : DEV_RESTORE_FILLED;
+  if (scratch != nullptr) {
+    for (int k = 0; k < metric_count; k++) {
+      HistoryBuffer *history = dev_row_buffer_(device_index, k);
+      history->clear();
+      for (int i = 0; i < scratch[k].count(); i++) {
+        const HistEntry entry = scratch[k].at_logical(i);
+        history->add(entry.epoch, entry.value);
+      }
+    }
+    report->ram_source = DEV_RAM_V2;
+  }
+  report->result = DEV_RESTORE_FILLED;
+}
+
+static bool dev_ring_recheck_(nvs_handle_t handle, int persist_index, DeviceSegment *seg) {
+  DeviceRestoreReport report;
+  int reads = 0;
+  restore_device_v2_(handle, persist_index, seg, &report, &reads, nullptr);
+  const bool valid = report.result == DEV_RESTORE_FILLED ||
+                     (report.result == DEV_RESTORE_EMPTY && report.meta_max_slots != 0);
+  if (!valid) dev_ring_hold_put_(persist_index, true);
+  return !dev_ring_held_(persist_index);
 }
 
 // The boot restore of the per-device engine: the budget of this boot, then every persistent device in order. It opens the
@@ -2225,27 +2281,31 @@ static void restore_all_devices_v2() {
   calculate_retention_budget_();
   if (PERSIST_DEVICE_COUNT == 0) return;
   DeviceSegment *seg = new (std::nothrow) DeviceSegment();
+  HistoryBuffer *scratch = seg == nullptr ? nullptr : new (std::nothrow) HistoryBuffer[MAX_PERSIST_METRICS];
   nvs_handle_t handle;
   esp_err_t err = ESP_FAIL;
-  if (seg != nullptr) {
+  if (scratch != nullptr) {
     err = nvs_open_from_partition(HISTORY_PARTITION_LABEL, HISTORY_NAMESPACE, NVS_READONLY, &handle);
   }
-  if (seg == nullptr || err != ESP_OK) {
+  if (scratch == nullptr || err != ESP_OK) {
     // A partition without the namespace has had no write yet: every ring is empty. A failed allocation or open is an error,
-    // which holds every device's writes until the next restart.
-    const uint8_t result = seg != nullptr && err == ESP_ERR_NVS_NOT_FOUND ? DEV_RESTORE_EMPTY : DEV_RESTORE_ERROR;
+    // which holds every device's writes until a later check clears the hold.
+    const uint8_t result = scratch != nullptr && err == ESP_ERR_NVS_NOT_FOUND ? DEV_RESTORE_EMPTY : DEV_RESTORE_ERROR;
     for (int i = 0; i < PERSIST_DEVICE_COUNT; i++) {
       g_dev_restore[i] = DeviceRestoreReport();
       g_dev_restore[i].result = result;
+      g_dev_restore[i].ram_source = dev_fallback_ram_source_(i);
       dev_ring_hold_put_(i, result == DEV_RESTORE_ERROR);
     }
-    ESP_LOGW(TAG, "V2 restore: %s", seg == nullptr ? "allocation failed" : esp_err_to_name(err));
+    ESP_LOGW(TAG, "V2 restore: %s", scratch == nullptr ? "allocation failed" : esp_err_to_name(err));
+    delete[] scratch;
     delete seg;
     return;
   }
   int reads = 0;
   for (int i = 0; i < PERSIST_DEVICE_COUNT; i++) {
-    restore_device_v2_(handle, i, seg, &g_dev_restore[i], &reads);
+    restore_device_v2_(handle, i, seg, &g_dev_restore[i], &reads, scratch);
+    if (g_dev_restore[i].ram_source != DEV_RAM_V2) g_dev_restore[i].ram_source = dev_fallback_ram_source_(i);
     const DeviceRestoreReport &r = g_dev_restore[i];
     ESP_LOGI(TAG, "V2 restore %s: %s, %u segments, %u rejected, %u points, newest %u, old %u points, newest %u, %u of %u match",
              PERSIST_DEVICE_IDS[i], dev_restore_result_name_(r.result), (unsigned) r.segments_used,
@@ -2253,18 +2313,19 @@ static void restore_all_devices_v2() {
              (unsigned) r.old_newest_epoch, (unsigned) r.matched, (unsigned) r.common);
   }
   nvs_close(handle);
+  delete[] scratch;
   delete seg;
 }
 
-// The members that v7.7.1.4 adds to one device's entry of /api/storage-stats, from RAM only: part 0 the budget and the
+// The optional restore members of one device's entry of /api/storage-stats, from RAM only: part 0 the result and the
 // restore's counts, part 1 its epochs, the comparison and the closing brace. Writes at most len - 1 characters and a NUL; returns snprintf's
 // result, or -1 for a null buffer or another part.
 static int dev_restore_json_(int persist_index, char *buf, size_t len, int part) {
   if (buf == nullptr || len == 0) return -1;
   const DeviceRestoreReport r = dev_restore_get_(persist_index);
   if (part == 0) {
-    return snprintf(buf, len, "\"budget_slots\":%u,\"restore\":\"%s\",\"restore_meta_slots\":%u,\"restore_segments\":%u,"
-                    "\"restore_rejected\":%u,", (unsigned) dev_budget_get_(persist_index), dev_restore_result_name_(r.result),
+    return snprintf(buf, len, "\"restore\":\"%s\",\"restore_meta_slots\":%u,\"restore_segments\":%u,"
+                    "\"restore_rejected\":%u,", dev_restore_result_name_(r.result),
                     (unsigned) r.meta_max_slots, (unsigned) r.segments_used, (unsigned) r.segments_rejected);
   }
   if (part == 1) {
@@ -2274,6 +2335,117 @@ static int dev_restore_json_(int persist_index, char *buf, size_t len, int part)
   }
   buf[0] = '\0';
   return -1;
+}
+
+static constexpr uint32_t HISTORY_VALID_EPOCH_MIN = 1704067200UL;  // 2024-01-01
+typedef bool (*DevHistorySink)(void *ctx, const HistEntry &entry);
+
+static int dev_stream_history_(int device_index, int metric_index, uint32_t since_epoch, bool ram_only,
+                               DevHistorySink sink, void *ctx) {
+  if (sink == nullptr || device_index < 0 || device_index >= NUM_DEVICES) return -1;
+  const SensorEntity &device = devices[device_index];
+  if (metric_index < 0 || metric_index >= device.metric_count) return -1;
+  const HistoryBuffer *history = device.metric_states[metric_index].history;
+  if (history == nullptr) return -1;
+
+  uint32_t newest = 0;
+  int sent = 0;
+  auto emit = [&](const HistEntry &point) {
+    if (point.epoch < since_epoch || point.epoch <= newest) return true;
+    if (!sink(ctx, point)) return false;
+    newest = point.epoch;
+    sent++;
+    return true;
+  };
+
+  nvs_handle_t handle;
+  if (!ram_only && nvs_open_from_partition(HISTORY_PARTITION_LABEL, HISTORY_NAMESPACE, NVS_READONLY, &handle) == ESP_OK) {
+    const bool complete = [&]() {
+      int reads = 0;
+      int persist_index = 0;
+      while (persist_index < PERSIST_DEVICE_COUNT &&
+             std::strcmp(PERSIST_DEVICE_IDS[persist_index], device.id) != 0) persist_index++;
+      int row = 0;
+      for (int i = 0; i < metric_index; i++) {
+        if (device.metric_states[i].history != nullptr) row++;
+      }
+
+      DeviceHistoryMeta meta;
+      const uint16_t mark = dev_layout_mark_(device_index);
+      bool have_ring = false;
+      if (persist_index < PERSIST_DEVICE_COUNT) {
+        maybe_yield_nvs_scan_(++reads);
+        have_ring = load_device_meta_(handle, device.id, &meta) == 1 &&
+                    std::strncmp(meta.device_id, device.id, sizeof(meta.device_id)) == 0 &&
+                    meta.metric_count == PERSIST_METRIC_COUNTS[persist_index] &&
+                    meta.points_per_segment == PERSIST_POINTS_PER_SEGMENT &&
+                    (meta.reserved == 0 || meta.reserved == mark) &&
+                    dev_row_buffer_(device_index, meta.metric_count - 1) != nullptr &&
+                    row < meta.metric_count &&
+                    dev_ring_consistent_(meta.max_slots, meta.next_slot, meta.valid_segments);
+      }
+
+      DeviceSegment segment;
+      const int ring_count = have_ring ? meta.valid_segments : 0;
+      const int ring_start = have_ring ? (meta.next_slot + meta.max_slots - ring_count) % meta.max_slots : 0;
+      const bool unmarked_ok = (meta.reserved_tail[0] & DEV_META_MARKED_RING) == 0;
+      auto read_ring = [&](int index) {
+        const int slot = (ring_start + index) % meta.max_slots;
+        const NvsKey key = device_segment_key_(device.id, slot);
+        size_t size = sizeof(segment);
+        maybe_yield_nvs_scan_(++reads);
+        if (nvs_get_blob(handle, key.s, &segment, &size) != ESP_OK || size != sizeof(segment) ||
+            !dev_segment_valid_(segment, meta.metric_count, mark, unmarked_ok)) return false;
+        return dev_segment_newest_(segment) <= meta.last_persist_epoch ||
+               (meta.reserved == 0 && slot != meta.next_slot);
+      };
+
+      // Keep the first contributing segment while streaming the older history.
+      int first_ring = 0;
+      uint32_t cut = 0;
+      for (; first_ring < ring_count; first_ring++) {
+        if (!read_ring(first_ring) || segment.counts[row] == 0) continue;
+        cut = segment.data[row][0].epoch;
+        for (int i = 1; i < segment.counts[row]; i++) {
+          if (segment.data[row][i].epoch < cut) cut = segment.data[row][i].epoch;
+        }
+        break;
+      }
+
+      if (device_index < NUM_SENSORS && metric_index < 2 && (cut == 0 || since_epoch < cut)) {
+        HistoryMeta old_meta;
+        maybe_yield_nvs_scan_(++reads);
+        if (load_history_meta_(handle, &old_meta)) {
+          const int oldest = (old_meta.next_slot + PERSIST_SLOTS - old_meta.valid_segments) % PERSIST_SLOTS;
+          SegmentSnapshot snapshot;
+          for (int i = 0; i < old_meta.valid_segments; i++) {
+            maybe_yield_nvs_scan_(++reads);
+            if (!load_snapshot_from_handle_(handle, (oldest + i) % PERSIST_SLOTS, &snapshot)) continue;
+            const HistEntry *entries = metric_index == 0 ? snapshot.temp[device_index] : snapshot.hum[device_index];
+            const int count = metric_index == 0 ? snapshot.temp_counts[device_index] : snapshot.hum_counts[device_index];
+            for (int p = 0; p < count; p++) {
+              if ((cut == 0 || entries[p].epoch < cut) && !emit(entries[p])) return false;
+            }
+          }
+        }
+      }
+
+      for (int i = first_ring; i < ring_count; i++) {
+        if (i != first_ring && !read_ring(i)) continue;
+        for (int p = 0; p < segment.counts[row]; p++) {
+          if (!emit(segment.data[row][p])) return false;
+        }
+      }
+      return true;
+    }();
+    nvs_close(handle);
+    if (!complete) return -1;
+  }
+
+  for (int i = 0; i < history->count(); i++) {
+    if (!emit(history->at_logical(i))) return -1;
+  }
+  return sent;
 }
 
 // ── Phase 7 compile-time test of the budget and the ring size (v7.7.1.4): a supplied test; do not change it ──
@@ -4368,10 +4540,6 @@ class HistoryWebHandler : public AsyncWebHandler {
   }
 
   void handle_api_v2_history_(AsyncWebServerRequest *request, const char *rest) const {
-    // Public history endpoint used by dashboard charts and aggregator proxy.
-    // Phase 7 v7.7.1.1: Chunked HTTP streaming for consistency with
-    // handle_history_() and future-proofing for per-device NVS reads.
-
     const char *slash = strchr(rest, '/');
     if (slash == nullptr) {
       request->send(404);
@@ -4413,13 +4581,49 @@ class HistoryWebHandler : public AsyncWebHandler {
       return;
     }
 
-    HistoryBuffer *buf = devices[dev_idx].metric_states[metric_idx].history;
+    uint32_t since_epoch = 0;
+    bool ram_only = false;
+    if (request->hasArg("hours")) {
+      const std::string value = request->arg("hours");
+      uint32_t hours = 0;
+      for (const char digit : value) {
+        if (digit < '0' || digit > '9') {
+          request->send(400);
+          return;
+        }
+        hours = hours * 10 + (digit - '0');
+        if (hours > 8760) {
+          request->send(400);
+          return;
+        }
+      }
+      if (hours == 0) {
+        request->send(400);
+        return;
+      }
+      const time_t now = ::time(nullptr);
+      ram_only = now < static_cast<time_t>(HISTORY_VALID_EPOCH_MIN);
+      if (!ram_only) since_epoch = static_cast<uint32_t>(now - hours * 3600);
+    }
 
     httpd_req_t *raw_req = static_cast<httpd_req_t *>(*request);
     httpd_resp_set_type(raw_req, "text/plain");
     httpd_resp_set_hdr(raw_req, "Cache-Control", "no-store");
 
-    esp_err_t err = send_history_buffer_chunk_(raw_req, *buf);
+    struct Stream {
+      httpd_req_t *request;
+      char buffer[512];
+      int pos = 0;
+      esp_err_t error = ESP_OK;
+    } stream{raw_req, {}};
+    auto sink = [](void *ctx, const HistEntry &entry) {
+      auto &out = *static_cast<Stream *>(ctx);
+      out.error = append_csv_line_chunk_(out.request, out.buffer, sizeof(out.buffer), &out.pos, entry);
+      return out.error == ESP_OK;
+    };
+    const int sent = dev_stream_history_(dev_idx, metric_idx, since_epoch, ram_only, sink, &stream);
+    esp_err_t err = stream.error;
+    if (sent >= 0) err = flush_chunk_buffer_(raw_req, stream.buffer, &stream.pos);
     if (err != ESP_OK) {
       ESP_LOGW(TAG, "V2 history chunked send failed: %s", esp_err_to_name(err));
       finalize_chunked_response_(raw_req, "V2 history", err);
@@ -5098,13 +5302,15 @@ class HistoryWebHandler : public AsyncWebHandler {
     HistoryMeta meta = default_history_meta_();
     bool namespace_initialized = false;
     nvs_handle_t handle;
-    if (open_history_nvs_(&handle, NVS_READONLY)) {
+    if (nvs_open_from_partition(HISTORY_PARTITION_LABEL, HISTORY_NAMESPACE, NVS_READONLY, &handle) == ESP_OK) {
       namespace_initialized = true;
+      maybe_yield_nvs_scan_(0);
       load_history_meta_(handle, &meta);
       nvs_close(handle);
     }
 
     nvs_stats_t nvs_stats{};
+    maybe_yield_nvs_scan_(1);
     esp_err_t nvs_stats_err = nvs_get_stats(HISTORY_PARTITION_LABEL, &nvs_stats);
     bool nvs_stats_ok = (nvs_stats_err == ESP_OK);
 
@@ -5113,18 +5319,30 @@ class HistoryWebHandler : public AsyncWebHandler {
     uint32_t payload_free_bytes =
         history_size > payload_bytes ? (history_size - payload_bytes) : 0;
 
-    auto *resp = request->beginResponseStream("application/json");
-    resp->addHeader("Cache-Control", "no-store");
+    httpd_req_t *raw_req = static_cast<httpd_req_t *>(*request);
+    httpd_resp_set_type(raw_req, "application/json");
+    httpd_resp_set_hdr(raw_req, "Cache-Control", "no-store");
 
     char num[160];
-    resp->print("{\"ok\":true,\"layout\":{");
+    char chunk[512];
+    int chunk_pos = 0;
+    esp_err_t err = ESP_OK;
+    auto append = [&](const char *part) {
+      if (err != ESP_OK) return;
+      const int len = strlen(part);
+      if (chunk_pos + len > (int) sizeof(chunk)) err = flush_chunk_buffer_(raw_req, chunk, &chunk_pos);
+      if (err != ESP_OK) return;
+      memcpy(chunk + chunk_pos, part, len);
+      chunk_pos += len;
+    };
+    append("{\"ok\":true,\"layout\":{");
 
     snprintf(num, sizeof(num),
              "\"nvs_bytes\":%u,\"otadata_bytes\":%u,\"phy_init_bytes\":%u,",
              (unsigned) nvs_size,
              (unsigned) otadata_size,
              (unsigned) phy_size);
-    resp->print(num);
+    append(num);
 
     snprintf(num, sizeof(num),
              "\"ota_0_bytes\":%u,\"ota_1_bytes\":%u,\"history_bytes\":%u,\"coredump_bytes\":%u},",
@@ -5132,9 +5350,9 @@ class HistoryWebHandler : public AsyncWebHandler {
              (unsigned) ota1_size,
              (unsigned) history_size,
              (unsigned) coredump_size);
-    resp->print(num);
+    append(num);
 
-    resp->print("\"nvs_stats\":{");
+    append("\"nvs_stats\":{");
     if (nvs_stats_ok) {
       snprintf(num, sizeof(num),
                "\"available\":true,\"used_entries\":%u,\"free_entries\":%u,\"total_entries\":%u,\"namespace_count\":%u},",
@@ -5146,49 +5364,48 @@ class HistoryWebHandler : public AsyncWebHandler {
       snprintf(num, sizeof(num),
                "\"available\":false,\"used_entries\":0,\"free_entries\":0,\"total_entries\":0,\"namespace_count\":0},");
     }
-    resp->print(num);
+    append(num);
 
-    resp->print("\"history\":{");
+    append("\"history\":{");
 
     snprintf(num, sizeof(num),
              "\"partition_label\":\"%s\",\"namespace\":\"%s\",",
              HISTORY_PARTITION_LABEL,
              HISTORY_NAMESPACE);
-    resp->print(num);
+    append(num);
 
     snprintf(num, sizeof(num),
              "\"partition_size_bytes\":%u,\"retention_days\":%u,\"segment_hours\":%u,",
              (unsigned) history_size,
              (unsigned) PERSIST_DAYS,
              (unsigned) PERSIST_SEGMENT_HOURS);
-    resp->print(num);
+    append(num);
 
     snprintf(num, sizeof(num),
              "\"points_per_segment\":%u,\"segment_size_bytes\":%u,\"meta_size_bytes\":%u,",
              (unsigned) PERSIST_POINTS_PER_SEGMENT,
              (unsigned) segment_size,
              (unsigned) sizeof(HistoryMeta));
-    resp->print(num);
+    append(num);
 
     snprintf(num, sizeof(num),
              "\"valid_segments\":%u,\"capacity_segments\":%u,",
              (unsigned) meta.valid_segments,
              (unsigned) PERSIST_SLOTS);
-    resp->print(num);
+    append(num);
 
     snprintf(num, sizeof(num),
              "\"estimated_payload_bytes\":%u,\"estimated_free_payload_bytes\":%u,",
              (unsigned) payload_bytes,
              (unsigned) payload_free_bytes);
-    resp->print(num);
+    append(num);
 
     snprintf(num, sizeof(num),
              "\"last_persist_epoch\":%u,\"namespace_initialized\":%s},",
              (unsigned) meta.last_persist_epoch,
              namespace_initialized ? "true" : "false");
-    resp->print(num);
-    // The restore report only with a query parameter restore (the block restore sends ?restore=1, never to .170):
-    // the dashboard's poll grows only by the two members below (PLAN-049).
+    append(num);
+    // The detailed restore report is requested with ?restore=1.
     const bool with_restore = request->hasParam("restore");
     snprintf(num, sizeof(num),
              "\"persist_v2\":{\"slots\":%u,\"min_free_entries\":%u,\"psram\":%s,\"budget_total\":%u,\"devices\":[",
@@ -5196,7 +5413,7 @@ class HistoryWebHandler : public AsyncWebHandler {
              (unsigned) DEV_PERSIST_MIN_FREE_ENTRIES,
              DEV_BUDGET_HAS_PSRAM ? "true" : "false",
              (unsigned) dev_budget_total_get_());
-    resp->print(num);
+    append(num);
     for (int i = 0; i < PERSIST_DEVICE_COUNT; i++) {
       const DevicePersistStatus st = dev_persist_status_get_(i);
       snprintf(num, sizeof(num),
@@ -5204,26 +5421,28 @@ class HistoryWebHandler : public AsyncWebHandler {
                i == 0 ? "" : ",", PERSIST_DEVICE_IDS[i],
                device_meta_key_(PERSIST_DEVICE_IDS[i]).s,
                dev_persist_result_name_(st.last_result));
-      resp->print(num);
+      append(num);
       snprintf(num, sizeof(num),
                "\"valid_segments\":%u,\"next_slot\":%u,\"last_persist_epoch\":%u,",
                (unsigned) st.valid_segments, (unsigned) st.next_slot,
                (unsigned) st.last_persist_epoch);
-      resp->print(num);
+      append(num);
       snprintf(num, sizeof(num),
-               "\"writes_ok\":%u,\"writes_skipped\":%u,\"writes_failed\":%u%s",
-               (unsigned) st.writes_ok, (unsigned) st.writes_skipped,
-               (unsigned) st.writes_failed, with_restore ? "," : "}");
-      resp->print(num);
+               "\"writes_ok\":%u,\"writes_skipped\":%u,\"writes_failed\":%u,\"budget_slots\":%u,\"ram_source\":\"%s\"%s",
+               (unsigned) st.writes_ok, (unsigned) st.writes_skipped, (unsigned) st.writes_failed,
+               (unsigned) dev_budget_get_(i), dev_ram_source_name_(dev_restore_get_(i).ram_source),
+               with_restore ? "," : "}");
+      append(num);
       if (with_restore) {
         dev_restore_json_(i, num, sizeof(num), 0);
-        resp->print(num);
+        append(num);
         dev_restore_json_(i, num, sizeof(num), 1);
-        resp->print(num);
+        append(num);
       }
     }
-    resp->print("]}}");
-    request->send(resp);
+    append("]}}");
+    if (err == ESP_OK) err = flush_chunk_buffer_(raw_req, chunk, &chunk_pos);
+    finalize_chunked_response_(raw_req, "Storage stats", err);
   }
 
   void handle_status_(AsyncWebServerRequest *request) const {
@@ -5680,7 +5899,7 @@ class HistoryWebHandler : public AsyncWebHandler {
     // Build satellite URL and fetch on-demand into s_proxy_tmp.
     // Use /api/v2/history/ which handles all device categories (env, ping, RSSI, etc.)
     char url[256];
-    int url_fmt_len = snprintf(url, sizeof(url), "%s/api/v2/history/%s/%s", base_url, device, metric);
+    int url_fmt_len = snprintf(url, sizeof(url), "%s/api/v2/history/%s/%s?hours=24", base_url, device, metric);
     if (url_fmt_len < 0 || static_cast<size_t>(url_fmt_len) >= sizeof(url)) {
       request->send(414);
       return;
