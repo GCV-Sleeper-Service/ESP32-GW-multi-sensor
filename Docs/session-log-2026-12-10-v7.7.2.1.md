@@ -49,6 +49,8 @@ hist PASS: 192.168.120.184: office/temp 4 points 0.0 d (24 h: 4); office/hum 4 p
 
 ### S3 satellite .173
 
+First baseline and image check, before the upload window closed:
+
 ```text
 dev 192.168.120.173 before: version v7.7.1.5, uptime 213007 s, free_heap 97260 B, min_free_heap 2176348 B; exports of: office,first_floor,outside
 dev PASS
@@ -56,6 +58,11 @@ RAM:   [==        ]  20.5% (used 67020 bytes from 327680 bytes)
 Flash: [=======   ]  74.5% (used 1318939 bytes from 1769472 bytes)
 s3 image: 1319344 B of the OTA slot of 1769472 B (74.6 %), firmware 6e7698616124
 image PASS
+```
+
+Second run after the window reopened. This baseline was used for the upload comparison:
+
+```text
 dev 192.168.120.173 before: version v7.7.1.5, uptime 214583 s, free_heap 97028 B, min_free_heap 2174832 B; exports of: office,first_floor,outside
 dev PASS
 s3 image: 1319344 B of the OTA slot of 1769472 B (74.6 %), firmware 6e7698616124
@@ -110,6 +117,8 @@ proxy PASS: .191 serves 95 points of .189's office/temp, 23.8 h
 
 The final satellite provision succeeded and `git status --short` printed nothing.
 
+For Review A Q3, `free_heap` measures current heap with ESP-IDF's internal, DMA-capable and 8-bit capability mask. `min_free_heap` measures the ESP-IDF low-water statistic for `MALLOC_CAP_DEFAULT`. This accounts for the differing scopes of the .184 readings. The `c3heap` gate compares the same `free_heap` field before and after upload.
+
 ## Stops and recoveries (PST)
 
 - 2026-12-10 23:58. The S3 satellite compile and image gate passed after the upload window closed. The session ended before the .173 upload. At 00:14 on 2026-12-11, the baseline and image gate were refreshed before the upload so the baseline included the next hourly persist cycle.
@@ -144,6 +153,9 @@ screen PASS at dc4dd9bf098ccebc800b3c58e8405ed9ca5ecb33
 screen PASS at f1180472b90b9be9997e229976c9d592e8814267
 screen of pr256-body.md: PASS
 screen of pr256-gemini-review.md: PASS
+screen PASS at 1a0d19052adbb907daa28d0058ad3b2c5a79af3e
+screen of pr256-body.md: PASS
+screen of pr256-inline-assessment.md: PASS
 ```
 
 ## Inline round
@@ -158,3 +170,9 @@ inline PASS
 ```
 
 Gemini's two stack findings, Copilot's comparison and two summary-only findings, and the other review submissions are assessed in the consolidated audit. The inline round changed the audit and session log.
+
+The inline assessment was posted before the session ended at 02:02 PST on 2026-12-11 to await the operator's Reviews A and C.
+
+## Reviews A and C
+
+Both reviews named `1a0d19052adbb907daa28d0058ad3b2c5a79af3e`. Review A used the Claude Code cloud fallback outside the build host because the operator reported the agy third-party model limit. Review C used Muse Spark 1.3. The reviewed head had 11 successful check runs, including all seven browser jobs and both PR-body runs. The round clarified the device evidence and documented the follow-ups in the audit and CURRENT-STATE.md. [Review A](https://github.com/GCV-Sleeper-Service/ESP32-GW-multi-sensor/pull/256#issuecomment-7617585242) · [Operator venue note](https://github.com/GCV-Sleeper-Service/ESP32-GW-multi-sensor/pull/256#issuecomment-7617594747) · [Review C](https://github.com/GCV-Sleeper-Service/ESP32-GW-multi-sensor/pull/256#issuecomment-7617850836)
