@@ -63,7 +63,7 @@ R11 is HIGH. Two of its rules are new, so this LOW step uses them first.
 | Inline | Copilot (incomplete), Gemini, automatic Codex | 5d1391560352b80e2678d8eff69d8cdff33c6f39 | Copilot: 1 high; Gemini: 2 medium; automatic Codex: 0 | Actual screen output verified; gate evidence gap routed to R17; both Python diagnostics reach a shell failure |
 | Review C | Muse Spark | 510dda75833dbbaf9df6a206dabc4aaabadfafd9 | 1 low, 5 questions | PLAN-026 omission confirmed and routed to R17; five questions answered |
 | Review B | Gemini 4 Neon in the agy CLI | 5c21dc5f36f75ad0fe9803b2d1fcecc8e333918b | 1 low; 2 snapshot evidence gaps | Inventory drift routed to R17; commit list and check-run timing routed to R11 planning |
-| Codex | Codex, asked by the block codexask | pending | pending | pending |
+| Codex | Codex, asked by the block codexask | 6f1532bfa89fc560fff52c73de98a8d2bb69a6bb | P0 0, P1 0, P2 0, P3 0 | No findings to address |
 
 screen PASS at 3ddf973028029427206414df24e9290b23d12963
 
@@ -85,7 +85,13 @@ screen of r15-pr-body.md: PASS
 
 screen of r15-review-c-assessment.md: PASS
 
-The Codex review after review B: pending
+screen PASS at 6f1532bfa89fc560fff52c73de98a8d2bb69a6bb
+
+screen of r15-pr-body.md: PASS
+
+screen of r15-review-b-assessment.md: PASS
+
+The Codex review after review B: codex PASS: Codex reviewed 6f1532bfa89fc560fff52c73de98a8d2bb69a6bb after the request; findings P0 0, P1 0, P2 0, P3 0
 
 ## §7 Process metrics
 
@@ -99,7 +105,7 @@ The Codex review after review B: pending
 
 ## §8 Recommendations and where each was routed
 
-Trial 1, the Codex request through the block codexask (PLAN-078): pending
+Trial 1, the Codex request through the block codexask (PLAN-078): Both blocks worked as written. `codexask PASS` confirmed one request (comment 7632295148) after the Review B assessment on head `6f1532bfa89fc560fff52c73de98a8d2bb69a6bb`. `codex PASS` confirmed the review of that head after the request, with zero findings at each priority.
 
 Trial 2, the staged GitHub data of review B (PLAN-086): Gemini read all 444 lines and all seven parts of `review-github.md` with zero web reads. The snapshot showed preflight-and-compile in progress and contained no commit list. GitHub later showed that check passed on the reviewed head.
 
