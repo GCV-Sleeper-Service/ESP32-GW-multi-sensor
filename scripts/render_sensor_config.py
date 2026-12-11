@@ -942,12 +942,13 @@ def generate_board_yaml(
     lines.append("")
 
     # API
-    lines.append("# ─── Home Assistant API ──────────────────────────────────────────")
-    lines.append("api:")
-    lines.append("  encryption:")
-    lines.append(f"    key: !secret api_encryption_key_{secret_suffix}")
-    lines.append("  reboot_timeout: 0s")
-    lines.append("")
+    if gateway_config.get("native_api") is not False:
+        lines.append("# ─── Home Assistant API ──────────────────────────────────────────")
+        lines.append("api:")
+        lines.append("  encryption:")
+        lines.append(f"    key: !secret api_encryption_key_{secret_suffix}")
+        lines.append("  reboot_timeout: 0s")
+        lines.append("")
 
     # WiFi
     lines.append("# ─── WiFi ────────────────────────────────────────────────────────")
