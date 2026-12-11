@@ -4,6 +4,7 @@
 # H3, reads the four boards of the step, writes item 6.2 of the plan of record, records the operator's one Codex request,
 # and writes the inputs of review B.
 # Written 2026-12-11 by the planning session for R10 (v7.7.2.1, MEDIUM), at its pre-dispatch gate (PLAN-082); do not edit it.
+# Amendment 1 (2026-12-11, PR #256): the line of the block image for the aggregator build names the header of the head.
 # Fenced texts of the prompt are taken from the prompt by a tool (the function fence below), never retyped.
 #
 #   bash /root/v7721/v7.7.2.1-checks.sh <sec2 | scope <PR#> <YYYY-MM-DD> | copy [verify] | host | A | B | C [noimage]
@@ -501,14 +502,22 @@ defines() { # $1 bin, $2 name: the defines.h of that build holds #define <name>
   grep -qx "#define $2" "${1%/.pioenvs/*}/src/esphome/core/defines.h" 2>/dev/null
 }
 b_image() { # image <c3 | c6 | s3 | agg>: the image of that build against its OTA slot; c6 also: no native API, at most 90 % (PLAN-051)
-  local which="${1:-}" bin size slot="$SLOT" line
+  local which="${1:-}" bin size slot="$SLOT" line id
   case "$which" in c3) bin="$C3BIN" ;; c6) bin="$C6BIN" ;; s3) bin="$S3BIN" ;; agg) bin="$AGBIN"; slot="$AGSLOT" ;; *) fail "usage: image <c3 | c6 | s3 | agg>" ;; esac
   test -f "$bin" || fail "$bin is missing: compile the $which build first"
   [ "$bin" -nt "$HDR" ] || fail "$bin is older than $HDR: compile again"
   defines "$bin" USE_OTA_PASSWORD || fail "the $which build does not define USE_OTA_PASSWORD: its YAML sets no OTA password"
   if [ "$which" = "c6" ]; then ! defines "$bin" USE_API || fail "the c6 build has the native API: its gateway config must hold \"native_api\": false (3.2)"; fi
   size="$(stat -c %s "$bin")" || fail "stat"
-  line="$which image: $size B of the OTA slot of $slot B ($(share "$size" "$slot") %), firmware $(fw_id)"   # the firmware inputs of the build (round 2, F8)
+  id="$(fw_id)"
+  if [ "$which" = "agg" ]; then   # amendment 1 (PR #256): provision.sh aggregator writes another device table into the header of
+    # the working tree, so the aggregator's line names the header that the head holds; nothing of the firmware inputs is uncommitted
+    git diff --quiet HEAD -- firmware/core "$RS" || fail "a fragment or the generator holds an uncommitted change: commit it before the aggregator build, whose line names the firmware inputs of the head"
+    git cat-file -e "HEAD:$HDR" 2> /dev/null || fail "the head holds no $HDR"
+    id="$( { git show "HEAD:$HDR" && cat "$RS"; } | sha256sum | cut -c1-12)"
+  fi
+  [[ "$id" =~ ^[0-9a-f]{12}$ ]] || fail "the firmware id of the $which build"
+  line="$which image: $size B of the OTA slot of $slot B ($(share "$size" "$slot") %), firmware $id"   # the firmware inputs of the build (round 2, F8)
   echo "$line"
   [ "$size" -le $((slot * 95 / 100)) ] || fail "the $which image ($size B) is above 95 % of the OTA slot ($slot B), the stop of PLAN-047: STOP and report"
   if [ "$which" = "c6" ]; then
