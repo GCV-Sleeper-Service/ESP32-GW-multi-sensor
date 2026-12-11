@@ -2,7 +2,7 @@
 
 _Canonical audit-prompt skeleton for the ESP32-GW-multi-sensor prompt-audit gate._
 
-- **Template version:** v2.0
+- **Template version:** v2.1
 - **Authority:** [Docs/archive/methodology-audits-2026-05/prompt-producing-methodology-audit-claude-opus-4.7-2026-05-10.md](../archive/methodology-audits-2026-05/prompt-producing-methodology-audit-claude-opus-4.7-2026-05-10.md) §6 (as revised by §11)
 - **Worked example this template was extracted from:** [prompts/handoff/phase7/pr-233-third-independent-audit-prompt.md](../../prompts/handoff/phase7/pr-233-third-independent-audit-prompt.md)
 - **CHANGELOG:** see end of this file
@@ -30,7 +30,7 @@ The tier is set at planning time and written in the prompt header; use the Phase
 | MEDIUM | Lint + internal rounds within the budget of `prompts/producer-contract.md` rule 5.4, + one independent auditor; compile embedded code on a scratch branch | One audit report; no reconciliation file; compile evidence if code is embedded |
 | HIGH | Lint + internal rounds within the budget of `prompts/producer-contract.md` rule 5.4, + two independent auditors from different model families; compile embedded code on a scratch branch | Two audit reports and one reconciliation file; compile evidence if code is embedded |
 
-These producer-audit tiers do not change the PR review pipeline of `Docs/development-process-guide.md` §2.4 (PLAN-023): two inline reviewers, Copilot and Gemini (PLAN-045); reviews A and C side by side, with C required on MEDIUM and HIGH firmware steps; review B, last: Gemini 4 Neon in Google Antigravity, or the fallback that the step's prompt names (the runner where the PR fits its input limit, another Gemini surface of the subscription, or Muse on a step without review C), with part B of the review file (PLAN-046, PLAN-047). The auditors: MEDIUM, GPT Astra in a ChatGPT Cowork session; HIGH, GPT Astra (Cowork) and Gemini 4 Neon, effort High, in Google Antigravity; GPT Astra in Codex is the fallback; Muse and Gemini 4 Carbon audit no bundle (PLAN-047). A Gemini session gets two staged files, the bundle's tar and the setup file, and runs `sha256sum -c` on them before it reads them; never the private planning repository (PLAN-065). Documentation-only PRs run the two inline reviewers, Copilot and Gemini, with external reviewers optional.
+These producer-audit tiers do not change the PR review pipeline of `Docs/development-process-guide.md` §2.4 (PLAN-023): two inline reviewers, Copilot and Gemini (PLAN-045); reviews A and C side by side, with C required on MEDIUM and HIGH firmware steps; review B, last: Gemini 4 Neon, effort High, in Google Antigravity's `agy` CLI on the planner LXC (PLAN-076, PLAN-081), or the fallback that the step's prompt names (the runner where the PR fits its input limit, another Gemini surface of the subscription, or Muse on a step without review C), with part B of the review file (PLAN-046, PLAN-047). The auditors: MEDIUM, GPT Astra in a ChatGPT Cowork session; HIGH, GPT Astra (Cowork) and Gemini 4 Neon at effort Extra (`xhigh`) in the `agy` CLI on the planner LXC, under a second user of its own, with the sandbox on and no rule that denies commands; the operator tests that sandbox in the LXC first (PLAN-080); GPT Astra in Codex is the fallback; Muse and Gemini 4 Carbon audit no bundle (PLAN-047). A Gemini session gets two staged files, the bundle's tar and the setup file, in a folder that holds only them, and runs `sha256sum -c` on them before it reads them; never the private planning repository (PLAN-065). Documentation-only PRs run the two inline reviewers, Copilot and Gemini, with external reviewers optional.
 
 This bundle's classification: `<<LOW | MEDIUM | HIGH>>` — justification: `<<one-sentence rationale>>`.
 
@@ -224,6 +224,7 @@ For HIGH: minimum viable is NOT permitted. Full audits by both independent audit
 | v1.8 | 2026-11-25 | R6 (PLAN-047): review B in Google Antigravity, the runner its fallback; the auditors of each tier and their sessions; public data only for a Gemini session; the header table of every report (§3). |
 | v1.9 | 2026-11-25 | R6 (PLAN-048): at most three internal rounds per planning session, in place of at most two per step: the tier table, §7 (the note under step 4) and §9. |
 | v2.0 | 2026-12-08 | R8r (PLAN-056 to PLAN-058, PLAN-060, PLAN-065): no zero-HIGH loop, no third auditor; findings decided under contract rules 5.4 and 5.5; two staged files for Gemini; §7 steps 6, 8, 9 and 10 follow; §9 removed for the metric line of process guide §6.2. |
+| v2.1 | 2026-12-11 | R15 (PLAN-080, PLAN-081): the pipeline line under the tier table names the `agy` CLI for review B, and for the Gemini audit of a HIGH bundle the effort Extra, the second user and the folder of the two staged files. |
 
 ---
 
