@@ -241,6 +241,8 @@ proxy PASS: .191 serves 94 points of .189's office/temp, 23.8 h
 
 Satellite provisioning passed after the device work and `git status --short` returned no paths. The .184 24-hour reading is due from 02:31:31 PST on December 14. It is pending.
 
+The .184 and .173 cycle checks ran at 10:06 PST on their original upload boots, about 7 hours and 35 minutes and 7 hours and 21 minutes after the respective migration readings. They establish successful later persists and preserved history. The first hourly writes were unobserved. The .191 proxy transcript establishes the matching history response. Its reported firmware version remains to be confirmed by the operator.
+
 ## Stops and resumptions
 
 - Around 02:46 PST the turn ended at the required test-board hourly-cycle wait. The operator resumed at 10:05 PST.
