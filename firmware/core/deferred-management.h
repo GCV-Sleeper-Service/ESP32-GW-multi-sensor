@@ -17,7 +17,13 @@ static void schedule_reboot_() {
 static volatile bool s_delete_data_in_progress = false;
 
 static void delete_data_task_(void *) {
+  if (!dev3_delete_begin_()) {   // v7.7.2.2: under the v3 lock, never while a migration waits or runs
+    s_delete_data_in_progress = false;
+    vTaskDelete(nullptr);
+    return;
+  }
   bool ok = clear_persisted_history_();
+  dev3_delete_end_(ok);
   if (!ok) {
     ESP_LOGE(TAG, "delete_data task: clear_persisted_history_() failed");
   }

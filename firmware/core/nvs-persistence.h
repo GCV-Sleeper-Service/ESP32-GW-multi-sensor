@@ -145,18 +145,11 @@ static esp_err_t ensure_history_nvs_ready_() {
   }
 
   if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-    ESP_LOGW(TAG, "History partition '%s' needs erase/re-init: %s",
+    // v7.7.2.2: the history is never erased here (R11, PLAN-087; operator, 2026-12-12). It stays off until the operator
+    // decides; POST /api/delete-data erases it on purpose.
+    ESP_LOGE(TAG, "History partition '%s' cannot be initialised: %s; history stays off, nothing is erased",
              HISTORY_PARTITION_LABEL, esp_err_to_name(err));
-    esp_err_t erase_err = nvs_flash_erase_partition(HISTORY_PARTITION_LABEL);
-    if (erase_err != ESP_OK) {
-      ESP_LOGE(TAG, "nvs_flash_erase_partition(%s) failed: %s",
-               HISTORY_PARTITION_LABEL, esp_err_to_name(erase_err));
-      return erase_err;
-    }
-    err = nvs_flash_init_partition(HISTORY_PARTITION_LABEL);
-    if (err == ESP_OK || err == ESP_ERR_NVS_INVALID_STATE) {
-      return ESP_OK;
-    }
+    return err;
   }
 
   if (err == ESP_ERR_NOT_FOUND || err == ESP_ERR_NVS_PART_NOT_FOUND) {

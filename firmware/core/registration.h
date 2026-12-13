@@ -16,12 +16,14 @@ static void register_history_handler(
 
   restore_from_nvs();
   restore_all_devices_v2();
+  restore_all_devices_v3();
 
   static auto *handler = new HistoryWebHandler(
       mgmt_username == nullptr ? std::string() : std::string(mgmt_username),
       mgmt_password == nullptr ? std::string() : std::string(mgmt_password),
       firmware_version == nullptr ? std::string("unknown") : std::string(firmware_version));
   base->add_handler(handler);
+  schedule_history_migration_(false);
 
 #if AGGREGATOR_ENABLED
   set_aggregator_poll_basic_auth_(mgmt_username, mgmt_password);

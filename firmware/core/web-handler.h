@@ -683,6 +683,12 @@ class HistoryWebHandler : public AsyncWebHandler {
       if (!ram_only) since_epoch = static_cast<uint32_t>(now - hours * 3600);
     }
 
+    if (!ram_only && dev3_migration_running_()) {
+      // The migration moves points between the stores: a stream read now could miss some.
+      send_json_error_(request, 503, "Migration in progress", 30);
+      return;
+    }
+
     httpd_req_t *raw_req = static_cast<httpd_req_t *>(*request);
     httpd_resp_set_type(raw_req, "text/plain");
     httpd_resp_set_hdr(raw_req, "Cache-Control", "no-store");
@@ -699,6 +705,13 @@ class HistoryWebHandler : public AsyncWebHandler {
       return out.error == ESP_OK;
     };
     const int sent = dev_stream_history_(dev_idx, metric_idx, since_epoch, ram_only, sink, &stream);
+    if (sent < 0 && stream.error == ESP_OK) {
+      // The reader stopped on an NVS error or on a store that changed: the connection ends without the last chunk, so
+      // that the client sees an incomplete response and not a shorter history.
+      ESP_LOGW(TAG, "V2 history stream stopped: an NVS read failed or the store changed");
+      httpd_sess_trigger_close(raw_req->handle, httpd_req_to_sockfd(raw_req));
+      return;
+    }
     esp_err_t err = stream.error;
     if (sent >= 0) err = flush_chunk_buffer_(raw_req, stream.buffer, &stream.pos);
     if (err != ESP_OK) {
@@ -796,6 +809,11 @@ class HistoryWebHandler : public AsyncWebHandler {
 
   void handle_delete_data_(AsyncWebServerRequest *request) const {
     if (!authenticate_management_(request)) return;
+
+    if (dev3_migration_active_()) {
+      send_json_error_(request, 409, "Migration in progress");
+      return;
+    }
 
     if (s_delete_data_in_progress) {
       send_json_error_(request, 409, "Delete already in progress");
@@ -995,6 +1013,11 @@ class HistoryWebHandler : public AsyncWebHandler {
   void handle_import_begin_(AsyncWebServerRequest *request,
                             bool single_mode, int target_sensor) {
     if (!authenticate_management_(request)) return;
+
+    if (!HISTORY_IMPORT_AVAILABLE) {
+      send_json_error_(request, 409, "Import is not available in this firmware version");
+      return;
+    }
 
     if (import_prepare_active_) {
       send_json_error_(request, 409, "Import preparation already in progress");
@@ -1517,6 +1540,43 @@ class HistoryWebHandler : public AsyncWebHandler {
         append(num);
       }
     }
+    append("]},");
+    uint8_t mig_view = DEV3_VIEW_NONE;
+    const MigrationState mig = dev3_mig_get_(&mig_view);
+    snprintf(num, sizeof(num),
+             "\"persist_v3\":{\"window_hours\":%u,\"points_per_window\":%u,",
+             (unsigned) (DEV3_WINDOW_SECONDS / 3600), (unsigned) DEV3_POINTS);
+    append(num);
+    snprintf(num, sizeof(num),
+             "\"migration\":{\"state\":\"%s\",\"old_segments\":%u,\"old_unreadable\":%u,\"no_room\":%u,",
+             dev3_view_name_(mig_view), (unsigned) mig.old_segments, (unsigned) mig.old_unreadable, (unsigned) mig.no_room);
+    append(num);
+    snprintf(num, sizeof(num),
+             "\"points\":%u,\"dropped\":%u,\"invalid\":%u,\"occupied\":%u,",
+             (unsigned) mig.points, (unsigned) mig.dropped, (unsigned) mig.invalid, (unsigned) mig.occupied);
+    append(num);
+    snprintf(num, sizeof(num), "\"started\":%u,\"finished\":%u},\"devices\":[",
+             (unsigned) mig.started_epoch, (unsigned) mig.finished_epoch);
+    append(num);
+    for (int i = 0; i < PERSIST_DEVICE_COUNT; i++) {
+      const Dev3Status st = dev3_status_get_(i);
+      snprintf(num, sizeof(num),
+               "%s{\"id\":\"%s\",\"meta_key\":\"%s\",\"result\":\"%s\",\"evicted\":%u,",
+               i == 0 ? "" : ",", PERSIST_DEVICE_IDS[i],
+               device3_meta_key_(PERSIST_DEVICE_IDS[i]).s,
+               dev3_result_name_(st.last_result), (unsigned) st.evicted);
+      append(num);
+      snprintf(num, sizeof(num),
+               "\"oldest\":%u,\"newest\":%u,\"restored\":%u,",
+               (unsigned) (st.has_meta ? st.oldest_window * DEV3_WINDOW_SECONDS : 0),
+               (unsigned) (st.has_meta ? st.newest_window * DEV3_WINDOW_SECONDS : 0), (unsigned) st.restored);
+      append(num);
+      snprintf(num, sizeof(num),
+               "\"writes_ok\":%u,\"writes_skipped\":%u,\"writes_failed\":%u,\"rejected\":%u,\"last_ms\":%u}",
+               (unsigned) st.writes_ok, (unsigned) st.writes_skipped, (unsigned) st.writes_failed,
+               (unsigned) st.rejected, (unsigned) st.last_ms);
+      append(num);
+    }
     append("]}}");
     if (err == ESP_OK) err = flush_chunk_buffer_(raw_req, chunk, &chunk_pos);
     finalize_chunked_response_(raw_req, "Storage stats", err);
@@ -1627,10 +1687,9 @@ class HistoryWebHandler : public AsyncWebHandler {
   }
 
   void handle_history_(AsyncWebServerRequest *request, const char *rest) const {
-    // Public history endpoint used by the embedded dashboard.
-    // Phase 7 v7.7.1.1: Chunked HTTP streaming (BUG-082 fix).
-    // Streams NVS segments directly to the response without building
-    // a full std::string in RAM. Peak heap: ~744 bytes vs ~40 KB.
+    // Public history endpoint used by the embedded dashboard and by scripts/history_backup.py export.
+    // v7.7.2.2: it streams through dev_stream_history_(), as /api/v2/history does: the v3 windows, what the migration
+    // has not converted yet, then RAM. The CSV lines and the chunked transfer are those of v7.7.1.1 (BUG-082).
 
     const char *slash = strchr(rest, '/');
     if (slash == nullptr) {
@@ -1659,80 +1718,56 @@ class HistoryWebHandler : public AsyncWebHandler {
       return;
     }
 
-    int series_kind = -1;
-    HistoryBuffer *buf = nullptr;
+    int metric_idx = -1;
     if (strcmp(type, "temp") == 0) {
-      series_kind = HISTORY_SERIES_TEMP;
-      buf = devices[sensor_idx].metric_states[0].history;
+      metric_idx = 0;
     } else if (strcmp(type, "hum") == 0) {
-      series_kind = HISTORY_SERIES_HUM;
-      buf = devices[sensor_idx].metric_states[1].history;
-    } else {
+      metric_idx = 1;
+    }
+    if (metric_idx < 0 || metric_idx >= devices[sensor_idx].metric_count ||
+        devices[sensor_idx].metric_states[metric_idx].history == nullptr) {
       request->send(404);
       return;
     }
 
-    if (buf == nullptr) {
-      request->send(404);
+    if (dev3_migration_running_()) {
+      // The migration moves points between the stores: a stream read now could miss some.
+      send_json_error_(request, 503, "Migration in progress", 30);
       return;
     }
 
-    uint32_t latest_flash_epoch = 0;
-    nvs_handle_t handle;
-    bool have_nvs = open_history_nvs_(&handle, NVS_READONLY);
-    HistoryMeta meta = {};
     httpd_req_t *raw_req = static_cast<httpd_req_t *>(*request);
-
     httpd_resp_set_type(raw_req, "text/plain");
     httpd_resp_set_hdr(raw_req, "Cache-Control", "no-store");
 
-    if (have_nvs) {
-      if (load_history_meta_(handle, &meta) && meta.valid_segments > 0) {
-        SegmentSnapshot *snapshot = allocate_snapshot_();
-        if (snapshot != nullptr) {
-          int oldest_slot =
-              (meta.next_slot + PERSIST_SLOTS - meta.valid_segments) % PERSIST_SLOTS;
-
-          for (int n = 0; n < meta.valid_segments; n++) {
-            maybe_yield_nvs_scan_(n);
-            int slot = (oldest_slot + n) % PERSIST_SLOTS;
-            if (!load_snapshot_from_handle_(handle, slot, snapshot)) continue;
-
-            esp_err_t err = send_snapshot_series_chunk_(
-                raw_req, *snapshot, sensor_idx, series_kind);
-            if (err != ESP_OK) {
-              ESP_LOGW(TAG, "Chunked send failed at segment %d: %s",
-                       n, esp_err_to_name(err));
-              delete snapshot;
-              nvs_close(handle);
-              finalize_chunked_response_(raw_req, "History stream", err);
-              return;
-            }
-
-            if (snapshot->header.last_epoch > latest_flash_epoch) {
-              latest_flash_epoch = snapshot->header.last_epoch;
-            }
-          }
-          delete snapshot;
-        } else {
-          ESP_LOGE(TAG, "History stream: failed to allocate snapshot buffer");
-        }
-      }
-      nvs_close(handle);
+    struct Stream {
+      httpd_req_t *request;
+      char buffer[512];
+      int pos = 0;
+      esp_err_t error = ESP_OK;
+    } stream{raw_req, {}};
+    auto sink = [](void *ctx, const HistEntry &entry) {
+      auto &out = *static_cast<Stream *>(ctx);
+      out.error = append_csv_line_chunk_(out.request, out.buffer, sizeof(out.buffer), &out.pos, entry);
+      return out.error == ESP_OK;
+    };
+    const int sent = dev_stream_history_(sensor_idx, metric_idx, 0, false, sink, &stream);
+    if (sent < 0 && stream.error == ESP_OK) {
+      // The reader stopped on an NVS error or on a store that changed: the connection ends without the last chunk, so
+      // that the client sees an incomplete response and not a shorter history.
+      ESP_LOGW(TAG, "History stream stopped: an NVS read failed or the store changed");
+      httpd_sess_trigger_close(raw_req->handle, httpd_req_to_sockfd(raw_req));
+      return;
     }
-
-    esp_err_t err = send_history_buffer_chunk_(raw_req, *buf, latest_flash_epoch);
+    esp_err_t err = stream.error;
+    if (sent >= 0) err = flush_chunk_buffer_(raw_req, stream.buffer, &stream.pos);
     if (err != ESP_OK) {
-      ESP_LOGW(TAG, "Chunked send failed for RAM buffer: %s",
-               esp_err_to_name(err));
+      ESP_LOGW(TAG, "History chunked send failed: %s", esp_err_to_name(err));
       finalize_chunked_response_(raw_req, "History stream", err);
       return;
     }
 
     finalize_chunked_response_(raw_req, "History stream");
-
-    ESP_LOGD(TAG, "History streamed for sensor %d/%s (%d NVS segments + RAM)",
-             sensor_idx, type, have_nvs ? meta.valid_segments : 0);
   }
 
 #if AGGREGATOR_ENABLED
