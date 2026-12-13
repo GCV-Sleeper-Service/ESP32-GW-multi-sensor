@@ -495,6 +495,79 @@ struct DeviceSegment {
   HistEntry data[MAX_PERSIST_METRICS][PERSIST_POINTS_PER_SEGMENT] = {};
 };
 
+// ═══════════════════════════════════════════════════════════════════
+// Phase 7 — the v3 store (v7.7.2.2, PLAN-067)
+//   One blob per persistent device and 6-hour window: 2 rows of 24 points. The v2 rings stay (PLAN-089).
+//   A window is addressed by its time, so the store has no ring and no cursor.
+//   Every persisted struct is plain data with explicit reserved fields.
+// ═══════════════════════════════════════════════════════════════════
+
+static constexpr uint32_t DEV3_MAGIC = 0x44485633UL;    // "DHV3"
+static constexpr uint16_t DEV3_VERSION = 1;
+static constexpr uint32_t DEV3_WINDOW_SECONDS = 21600;  // 6 hours
+static constexpr int DEV3_POINTS = 24;                  // 15-minute points of one window
+static constexpr int DEV3_METRICS = 2;                  // rows of one blob
+static constexpr uint32_t DEV3_KEY_WINDOWS = 4096;      // three hex digits of the window key
+// The CSV import writes the old engine's keys, which v7.7.2.2 no longer reads: it answers 409 until the per-device import
+// of v7.7.3.1 (operator, 2026-12-11).
+static constexpr bool HISTORY_IMPORT_AVAILABLE = false;
+
+// The header of one window blob.
+struct DeviceWindowHeader {
+  uint32_t magic = DEV3_MAGIC;
+  uint16_t version = DEV3_VERSION;
+  uint16_t metric_count = 0;           // rows in use: 1 or 2
+  uint32_t layout_mark = 0;            // dev3_layout_mark_() of the device
+  uint32_t window_start = 0;           // epoch of the window's start, a multiple of DEV3_WINDOW_SECONDS
+  uint32_t saved_at_epoch = 0;
+  uint16_t counts[DEV3_METRICS] = {};  // points of each row
+  uint32_t reserved = 0;
+};
+
+// One blob per device and window; row k is the device's k-th metric with a history buffer.
+// A row holds its points in ascending order of epoch, one point for each epoch.
+struct DeviceWindow {
+  DeviceWindowHeader header;
+  HistEntry data[DEV3_METRICS][DEV3_POINTS] = {};
+};
+
+// One blob per persistent device: its id and the range of windows that may hold a blob.
+struct DeviceWindowMeta {
+  uint32_t magic = DEV3_MAGIC;
+  uint16_t version = DEV3_VERSION;
+  uint16_t metric_count = 0;
+  uint32_t layout_mark = 0;
+  uint32_t oldest_window = 0;          // no blob of this device lies below this window
+  uint32_t newest_window = 0;          // the newest window written (R11 re-audit, Astra M1)
+  char device_id[DEVICE_ID_MAX_LEN + 1] = {};  // NUL-terminated; detects hash collisions
+  uint8_t reserved_tail[3] = {};
+};
+
+// One blob, m3_mig: the state and the counters of the migration to v3.
+struct MigrationState {
+  uint32_t magic = DEV3_MAGIC;
+  uint16_t version = DEV3_VERSION;
+  uint16_t state = 0;                  // DEV3_MIG_RUNNING or DEV3_MIG_DONE
+  uint32_t started_epoch = 0;
+  uint32_t finished_epoch = 0;
+  uint32_t old_segments = 0;           // old segments converted
+  uint32_t old_unreadable = 0;         // old segments that the old engine could not load: erased, not converted
+  uint32_t no_room = 0;                // batches that stopped the run because not even one old segment had room
+  uint32_t occupied = 0;               // what stopped the last run: windows whose key holds another window
+  uint32_t points = 0;                 // points written to v3: new, or of another value
+  uint32_t dropped = 0;                // what stopped the last run: points that a full row refused or without a row in v3
+  uint32_t invalid = 0;                // what stopped the last run: points before 2024 or more than a day ahead of the clock
+  uint32_t reserved = 0;
+};
+
+static_assert(sizeof(HistEntry) == 8, "a point is an epoch and a value");
+static_assert(sizeof(DeviceWindowHeader) == 28, "the header of a window blob");
+static_assert(sizeof(DeviceWindow) == 412, "a window blob: 28 bytes and 2 rows of 24 points");
+static_assert(sizeof(DeviceWindowMeta) == 56, "the meta of a device's windows");
+static_assert(sizeof(MigrationState) == 48, "the state of the migration");
+static_assert(DEV3_POINTS * 900 == (int) DEV3_WINDOW_SECONDS, "24 points of 15 minutes fill a window");
+static_assert(DEV3_KEY_WINDOWS == (uint32_t) MAX_DEVICE_SLOTS, "the window key has the three hex digits of the segment key");
+
 // One state change of a binary metric (Rule 67).
 struct EventEntry {
   uint32_t epoch = 0;

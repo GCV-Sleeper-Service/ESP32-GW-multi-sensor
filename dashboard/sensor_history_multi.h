@@ -590,6 +590,79 @@ struct DeviceSegment {
   HistEntry data[MAX_PERSIST_METRICS][PERSIST_POINTS_PER_SEGMENT] = {};
 };
 
+// ═══════════════════════════════════════════════════════════════════
+// Phase 7 — the v3 store (v7.7.2.2, PLAN-067)
+//   One blob per persistent device and 6-hour window: 2 rows of 24 points. The v2 rings stay (PLAN-089).
+//   A window is addressed by its time, so the store has no ring and no cursor.
+//   Every persisted struct is plain data with explicit reserved fields.
+// ═══════════════════════════════════════════════════════════════════
+
+static constexpr uint32_t DEV3_MAGIC = 0x44485633UL;    // "DHV3"
+static constexpr uint16_t DEV3_VERSION = 1;
+static constexpr uint32_t DEV3_WINDOW_SECONDS = 21600;  // 6 hours
+static constexpr int DEV3_POINTS = 24;                  // 15-minute points of one window
+static constexpr int DEV3_METRICS = 2;                  // rows of one blob
+static constexpr uint32_t DEV3_KEY_WINDOWS = 4096;      // three hex digits of the window key
+// The CSV import writes the old engine's keys, which v7.7.2.2 no longer reads: it answers 409 until the per-device import
+// of v7.7.3.1 (operator, 2026-12-11).
+static constexpr bool HISTORY_IMPORT_AVAILABLE = false;
+
+// The header of one window blob.
+struct DeviceWindowHeader {
+  uint32_t magic = DEV3_MAGIC;
+  uint16_t version = DEV3_VERSION;
+  uint16_t metric_count = 0;           // rows in use: 1 or 2
+  uint32_t layout_mark = 0;            // dev3_layout_mark_() of the device
+  uint32_t window_start = 0;           // epoch of the window's start, a multiple of DEV3_WINDOW_SECONDS
+  uint32_t saved_at_epoch = 0;
+  uint16_t counts[DEV3_METRICS] = {};  // points of each row
+  uint32_t reserved = 0;
+};
+
+// One blob per device and window; row k is the device's k-th metric with a history buffer.
+// A row holds its points in ascending order of epoch, one point for each epoch.
+struct DeviceWindow {
+  DeviceWindowHeader header;
+  HistEntry data[DEV3_METRICS][DEV3_POINTS] = {};
+};
+
+// One blob per persistent device: its id and the range of windows that may hold a blob.
+struct DeviceWindowMeta {
+  uint32_t magic = DEV3_MAGIC;
+  uint16_t version = DEV3_VERSION;
+  uint16_t metric_count = 0;
+  uint32_t layout_mark = 0;
+  uint32_t oldest_window = 0;          // no blob of this device lies below this window
+  uint32_t newest_window = 0;          // the newest window written (R11 re-audit, Astra M1)
+  char device_id[DEVICE_ID_MAX_LEN + 1] = {};  // NUL-terminated; detects hash collisions
+  uint8_t reserved_tail[3] = {};
+};
+
+// One blob, m3_mig: the state and the counters of the migration to v3.
+struct MigrationState {
+  uint32_t magic = DEV3_MAGIC;
+  uint16_t version = DEV3_VERSION;
+  uint16_t state = 0;                  // DEV3_MIG_RUNNING or DEV3_MIG_DONE
+  uint32_t started_epoch = 0;
+  uint32_t finished_epoch = 0;
+  uint32_t old_segments = 0;           // old segments converted
+  uint32_t old_unreadable = 0;         // old segments that the old engine could not load: erased, not converted
+  uint32_t no_room = 0;                // batches that stopped the run because not even one old segment had room
+  uint32_t occupied = 0;               // what stopped the last run: windows whose key holds another window
+  uint32_t points = 0;                 // points written to v3: new, or of another value
+  uint32_t dropped = 0;                // what stopped the last run: points that a full row refused or without a row in v3
+  uint32_t invalid = 0;                // what stopped the last run: points before 2024 or more than a day ahead of the clock
+  uint32_t reserved = 0;
+};
+
+static_assert(sizeof(HistEntry) == 8, "a point is an epoch and a value");
+static_assert(sizeof(DeviceWindowHeader) == 28, "the header of a window blob");
+static_assert(sizeof(DeviceWindow) == 412, "a window blob: 28 bytes and 2 rows of 24 points");
+static_assert(sizeof(DeviceWindowMeta) == 56, "the meta of a device's windows");
+static_assert(sizeof(MigrationState) == 48, "the state of the migration");
+static_assert(DEV3_POINTS * 900 == (int) DEV3_WINDOW_SECONDS, "24 points of 15 minutes fill a window");
+static_assert(DEV3_KEY_WINDOWS == (uint32_t) MAX_DEVICE_SLOTS, "the window key has the three hex digits of the segment key");
+
 // One state change of a binary metric (Rule 67).
 struct EventEntry {
   uint32_t epoch = 0;
@@ -2340,6 +2413,1660 @@ static int dev_restore_json_(int persist_index, char *buf, size_t len, int part)
 static constexpr uint32_t HISTORY_VALID_EPOCH_MIN = 1704067200UL;  // 2024-01-01
 typedef bool (*DevHistorySink)(void *ctx, const HistEntry &entry);
 
+// The clock of the v3 code: the system time when it is valid (not before 2024), otherwise 0. A function of its own, so that
+// the host test supplies its own clock.
+static uint32_t dev3_clock_() {
+  const time_t now = ::time(nullptr);
+  return now >= (time_t) HISTORY_VALID_EPOCH_MIN ? (uint32_t) now : 0;
+}
+
+// The hourly persist runs on the main loop, whose task watchdog (5 seconds, with a panic) ESPHome feeds between its
+// components. The cycle feeds it before each device, so that each device's writes have the whole time. A function of its
+// own, so that the host test supplies its own.
+static void dev3_feed_watchdog_() { App.feed_wdt(); }
+
+// ═══════════════════════════════════════════════════════════════════
+// Phase 7 — the v3 store (v7.7.2.2, PLAN-067)
+//   One blob for each persistent device and 6-hour window, addressed by its time. The hourly persist puts the points of
+//   RAM into their windows and writes the windows that changed. A one-time migration converts the old engine's segments
+//   and erases them; the v2 rings stay as they are (R11 narrowed, PLAN-089). Nothing is erased or overwritten because of
+//   the clock: v3 gets room only when a device's write finds too little of it, by erasing that device's oldest window.
+//   Every read-modify-write of a v3 blob or meta runs under dev3_lock_().
+// ═══════════════════════════════════════════════════════════════════
+
+// A point more than this ahead of a valid clock is not written, not migrated and not served (#248 B11).
+static constexpr uint32_t DEV3_FUTURE_SECONDS = 86400;
+// Windows that one persist cycle of a device erases for room, at most (PLAN-089 (c)).
+static constexpr int DEV3_EVICT_PER_CYCLE = 2;
+// Windows that one persist cycle of a device looks at, at most, when it passes windows without a blob on its way to the
+// oldest blob: the cycle runs on the main loop, whose task watchdog is 5 seconds.
+static constexpr int DEV3_EVICT_LOOKUPS_PER_CYCLE = 64;
+// The room that a device's persist cycle wants above dev3_min_free_() before it writes: two windows and its meta. Below it,
+// the cycle erases the device's oldest windows first.
+static constexpr uint32_t DEV3_EVICT_ROOM = 2 * 15 + 4;
+// Old segments that the migration converts under one hold of the lock, at most; fewer when the room is short.
+static constexpr int DEV3_BATCH_SEGMENTS = 6;
+// Windows of a device that the migration's first pass checks again after a point came out of time order, at most; a run with
+// more stops before it writes anything.
+static constexpr int DEV3_CHECK_BACK_WINDOWS = 16;
+// Pages that the hourly writer leaves to a migration that has not ended, on top of the entries that the pages cannot give
+// a window blob: the spare page of NVS, and three pages for the writes of a batch.
+static constexpr uint32_t DEV3_MIGRATION_PAGES = 4;
+
+static constexpr NvsKey device3_meta_key_(const char *device_id) {
+  NvsKey key = device_meta_key_(device_id);
+  if (key.s[0] != '\0') {
+    key.s[0] = 'm';
+    key.s[1] = '3';
+  }
+  return key;
+}
+
+static constexpr NvsKey device3_window_key_(const char *device_id, uint32_t window) {
+  NvsKey key = device_segment_key_(device_id, (int) (window % DEV3_KEY_WINDOWS));
+  if (key.s[0] != '\0') key.s[1] = '3';
+  return key;
+}
+
+// The free entries below which nothing more is written to v3. free_entries of nvs_get_stats() counts every entry that holds
+// no live item, and a window blob of 15 entries cannot use the last 6 entries of a page of 126: those are taken off for every
+// page (R11 re-audit, Gemini F-13). On top: DEV_PERSIST_MIN_FREE_ENTRIES, two pages; while a migration has not ended, the
+// DEV3_MIGRATION_PAGES pages that it needs instead. (A blob of 412 bytes is never split: ESP-IDF 5.5 starts it on a new page
+// when the rest of a page is below 400 bytes, and the rest of a page is a multiple of 32 bytes, so it is 384 at most or 416
+// at least.)
+static constexpr uint32_t dev3_min_free_(uint32_t total_entries, bool migration_open) {
+  return total_entries / DEV_NVS_PAGE_ENTRIES * (DEV_NVS_PAGE_ENTRIES % dev_nvs_blob_entries_(sizeof(DeviceWindow))) +
+         (migration_open ? DEV3_MIGRATION_PAGES * DEV_NVS_PAGE_ENTRIES : (uint32_t) DEV_PERSIST_MIN_FREE_ENTRIES);
+}
+
+// A point that v3 takes: not before 2024, and, when the clock `now` is valid, not more than a day ahead of it.
+static constexpr bool dev3_epoch_valid_(uint32_t epoch, uint32_t now) {
+  return epoch >= HISTORY_VALID_EPOCH_MIN &&
+         (now < HISTORY_VALID_EPOCH_MIN || epoch <= now || epoch - now <= DEV3_FUTURE_SECONDS);
+}
+
+// Puts a point into a row of at most `cap` points, which holds its points in ascending order of epoch, one for each epoch.
+// A point of an epoch that the row holds takes the new value when `replace` is set, and stays otherwise. Returns 1 when the
+// row changed, 0 when it did not, -1 when a new epoch finds the row full.
+static int dev3_row_put_(HistEntry *row, uint16_t *count, int cap, uint32_t epoch, float value, bool replace) {
+  const int n = *count;
+  int i = n;
+  while (i > 0 && row[i - 1].epoch > epoch) i--;
+  if (i > 0 && row[i - 1].epoch == epoch) {
+    if (!replace || std::memcmp(&row[i - 1].value, &value, sizeof(float)) == 0) return 0;
+    row[i - 1].value = value;
+    return 1;
+  }
+  if (n >= cap) return -1;
+  for (int j = n; j > i; j--) row[j] = row[j - 1];
+  row[i].epoch = epoch;
+  row[i].value = value;
+  *count = (uint16_t) (n + 1);
+  return 1;
+}
+
+// The layout mark of a device in v3: FNV-1a over the keys of its metrics with a history buffer, in order, each key followed
+// by a 0 byte; 32 bits (#248 B6), never 0. 0 for an index outside devices[].
+static uint32_t dev3_layout_mark_(int device_index) {
+  if (device_index < 0 || device_index >= NUM_DEVICES) return 0;
+  const SensorEntity &device = devices[device_index];
+  uint32_t hash = 0x811c9dc5u;
+  for (int m = 0; m < device.metric_count; m++) {
+    if (device.metric_states[m].history == nullptr) continue;
+    const char *key = device.metric_defs[m].key;
+    for (; key != nullptr && *key != '\0'; key++) {
+      hash ^= (uint8_t) *key;
+      hash *= 16777619u;
+    }
+    hash *= 16777619u;
+  }
+  return hash == 0 ? 1 : hash;
+}
+
+// The row of metric `metric_index` of a device: the number of its metrics with a history buffer before it; -1 when the
+// metric has none or the indexes are out of range.
+static int dev3_row_of_metric_(int device_index, int metric_index) {
+  if (device_index < 0 || device_index >= NUM_DEVICES || metric_index < 0 ||
+      metric_index >= devices[device_index].metric_count ||
+      devices[device_index].metric_states[metric_index].history == nullptr) {
+    return -1;
+  }
+  int row = 0;
+  for (int m = 0; m < metric_index; m++) {
+    if (devices[device_index].metric_states[m].history != nullptr) row++;
+  }
+  return row;
+}
+
+// The index of a device among the persistent devices, or -1.
+static int dev3_persist_index_(int device_index) {
+  if (device_index < 0 || device_index >= NUM_DEVICES || devices[device_index].id == nullptr) return -1;
+  for (int p = 0; p < PERSIST_DEVICE_COUNT; p++) {
+    if (std::strcmp(PERSIST_DEVICE_IDS[p], devices[device_index].id) == 0) return p;
+  }
+  return -1;
+}
+
+// A blob of window `window` of a device with metric_count rows and the layout mark `mark`: this format, counts in range,
+// every point inside the window, each row in ascending order of epoch.
+static bool dev3_window_valid_(const DeviceWindow &win, uint32_t window, uint8_t metric_count, uint32_t mark) {
+  if (win.header.magic != DEV3_MAGIC || win.header.version != DEV3_VERSION || win.header.metric_count != metric_count ||
+      win.header.layout_mark != mark || win.header.window_start / DEV3_WINDOW_SECONDS != window ||
+      win.header.window_start % DEV3_WINDOW_SECONDS != 0) {
+    return false;
+  }
+  for (int k = 0; k < DEV3_METRICS; k++) {
+    const int n = win.header.counts[k];
+    if (n > DEV3_POINTS || (k >= metric_count && n != 0)) return false;
+    for (int p = 0; p < n; p++) {
+      const uint32_t epoch = win.data[k][p].epoch;
+      if (epoch / DEV3_WINDOW_SECONDS != window || (p > 0 && epoch <= win.data[k][p - 1].epoch)) return false;
+    }
+  }
+  return true;
+}
+
+// Reads the blob of `window` of device `id` into *win. Returns 1 for a valid blob of that window; 0 when the key is absent or
+// holds something else (another window, which shares the key every DEV3_KEY_WINDOWS windows, another size, layout or format):
+// *win is then an empty window of this device; -1 for any other NVS error. *held, when given, is the other window when the
+// key holds a valid blob of this device's layout for another window, and UINT32_MAX otherwise: a writer must not take the
+// key while that window is kept (R11 external round, X1).
+static int dev3_window_load_(nvs_handle_t handle, const char *id, uint32_t window, uint8_t metric_count, uint32_t mark,
+                             DeviceWindow *win, uint32_t *held = nullptr) {
+  const NvsKey key = device3_window_key_(id, window);
+  if (held != nullptr) *held = UINT32_MAX;
+  if (win == nullptr || key.s[0] == '\0') return -1;
+  size_t size = sizeof(DeviceWindow);
+  const esp_err_t err = nvs_get_blob(handle, key.s, win, &size);
+  if (err == ESP_OK && size == sizeof(DeviceWindow) && dev3_window_valid_(*win, window, metric_count, mark)) return 1;
+  if (held != nullptr && err == ESP_OK && size == sizeof(DeviceWindow) && win->header.window_start % DEV3_WINDOW_SECONDS == 0) {
+    const uint32_t other = win->header.window_start / DEV3_WINDOW_SECONDS;
+    if (other != window && other % DEV3_KEY_WINDOWS == window % DEV3_KEY_WINDOWS &&
+        dev3_window_valid_(*win, other, metric_count, mark)) {
+      *held = other;
+    }
+  }
+  const bool absent = err == ESP_OK || err == ESP_ERR_NVS_NOT_FOUND || err == ESP_ERR_NVS_INVALID_LENGTH;
+  *win = DeviceWindow();
+  win->header.metric_count = metric_count;
+  win->header.layout_mark = mark;
+  win->header.window_start = window * DEV3_WINDOW_SECONDS;
+  if (!absent) ESP_LOGE(TAG, "V3 nvs_get_blob(%s) failed: %s", key.s, esp_err_to_name(err));
+  return absent ? 0 : -1;
+}
+
+// Whether the key of `window` of device `id` holds a blob of that window, of any layout: 1 yes; 0 no (the key is absent or
+// holds another window, another size or another format); -1 for any other NVS error. *buf is the buffer of the read.
+static int dev3_key_window_(nvs_handle_t handle, const char *id, uint32_t window, DeviceWindow *buf) {
+  const NvsKey key = device3_window_key_(id, window);
+  if (buf == nullptr || key.s[0] == '\0') return -1;
+  size_t size = sizeof(DeviceWindow);
+  const esp_err_t err = nvs_get_blob(handle, key.s, buf, &size);
+  if (err == ESP_ERR_NVS_NOT_FOUND || err == ESP_ERR_NVS_INVALID_LENGTH) return 0;
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "V3 nvs_get_blob(%s) failed: %s", key.s, esp_err_to_name(err));
+    return -1;
+  }
+  return size == sizeof(DeviceWindow) && buf->header.magic == DEV3_MAGIC &&
+                 buf->header.window_start % DEV3_WINDOW_SECONDS == 0 &&
+                 buf->header.window_start / DEV3_WINDOW_SECONDS == window
+             ? 1
+             : 0;
+}
+
+// Reads the v3 meta of device `id`. Returns 1 for its meta; 0 for none (absent, another size or format); -1 for another NVS
+// error; -2 when the key holds the meta of another device id (a hash collision).
+static int dev3_meta_load_(nvs_handle_t handle, const char *id, DeviceWindowMeta *meta) {
+  const NvsKey key = device3_meta_key_(id);
+  if (meta == nullptr || key.s[0] == '\0') return -1;
+  DeviceWindowMeta loaded;
+  size_t size = sizeof(loaded);
+  const esp_err_t err = nvs_get_blob(handle, key.s, &loaded, &size);
+  if (err == ESP_ERR_NVS_NOT_FOUND || err == ESP_ERR_NVS_INVALID_LENGTH) return 0;
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "V3 nvs_get_blob(%s) failed: %s", key.s, esp_err_to_name(err));
+    return -1;
+  }
+  if (size != sizeof(loaded) || loaded.magic != DEV3_MAGIC || loaded.version != DEV3_VERSION) return 0;
+  if (std::strncmp(loaded.device_id, id, sizeof(loaded.device_id)) != 0) return -2;
+  *meta = loaded;
+  return 1;
+}
+
+static esp_err_t dev3_meta_save_(nvs_handle_t handle, const char *id, const DeviceWindowMeta &meta) {
+  const NvsKey key = device3_meta_key_(id);
+  if (key.s[0] == '\0') return ESP_FAIL;
+  esp_err_t err = nvs_set_blob(handle, key.s, &meta, sizeof(meta));
+  if (err == ESP_OK) err = nvs_commit(handle);
+  if (err != ESP_OK) ESP_LOGE(TAG, "V3 meta write (%s) failed: %s", key.s, esp_err_to_name(err));
+  return err;
+}
+
+// The result of the last persist cycle of one device in v3.
+enum Dev3Result : uint8_t {
+  DEV3_PENDING = 0,    // no cycle since the boot
+  DEV3_OK = 1,         // at least one window or the meta was written
+  DEV3_UNCHANGED = 2,  // v3 holds every point of RAM already
+  DEV3_EMPTY = 3,      // the device has no point that v3 takes
+  DEV3_NVS_LOW = 4,    // fewer free entries than dev3_min_free_(), or NVS had no room for a write
+  DEV3_BUSY = 5,       // the migration held the lock: the next cycle catches up
+  DEV3_MISSING = 6,    // the id is not in devices[]
+  DEV3_COLLISION = 7,  // the meta blob of the key holds another device id
+  DEV3_ERROR = 8,      // an allocation, an NVS call or the read-back compare failed
+};
+
+static constexpr const char *dev3_result_name_(uint8_t result) {
+  return result == DEV3_PENDING ? "pending"
+       : result == DEV3_OK ? "ok"
+       : result == DEV3_UNCHANGED ? "unchanged"
+       : result == DEV3_EMPTY ? "empty"
+       : result == DEV3_NVS_LOW ? "nvs_low"
+       : result == DEV3_BUSY ? "busy"
+       : result == DEV3_MISSING ? "missing"
+       : result == DEV3_COLLISION ? "collision"
+       : result == DEV3_ERROR ? "error" : "unknown";
+}
+
+// RAM only: the persist path and the boot restore write it, /api/storage-stats reads it, on two tasks. Both take a copy of
+// one device's status through the two functions below, under g_dev_persist_status_mux.
+struct Dev3Status {
+  uint32_t writes_ok = 0;       // results OK since the boot
+  uint32_t writes_skipped = 0;  // results UNCHANGED, EMPTY, NVS_LOW and BUSY since the boot
+  uint32_t writes_failed = 0;   // results MISSING, COLLISION and ERROR since the boot
+  uint32_t rejected = 0;        // points that the persist path did not take since the boot: not valid, a full row, or a
+                                // window whose key holds another window
+  uint32_t evicted = 0;         // windows that the persist path erased for room since the boot (PLAN-089 (c))
+  uint32_t oldest_window = 0;   // from the device's meta, at the boot restore and after each cycle
+  uint32_t newest_window = 0;
+  uint32_t last_ms = 0;         // the duration of the device's last persist cycle
+  uint16_t restored = 0;        // points that the boot restore took from v3
+  uint8_t last_result = DEV3_PENDING;
+  bool has_meta = false;
+};
+static Dev3Status g_dev3_status[PERSIST_DEVICE_ARRAY_LEN] = {};
+
+static Dev3Status dev3_status_get_(int persist_index) {
+  Dev3Status status;
+  if (persist_index < 0 || persist_index >= PERSIST_DEVICE_COUNT) return status;
+  portENTER_CRITICAL(&g_dev_persist_status_mux);
+  status = g_dev3_status[persist_index];
+  portEXIT_CRITICAL(&g_dev_persist_status_mux);
+  return status;
+}
+
+static void dev3_status_put_(int persist_index, const Dev3Status &status) {
+  if (persist_index < 0 || persist_index >= PERSIST_DEVICE_COUNT) return;
+  portENTER_CRITICAL(&g_dev_persist_status_mux);
+  g_dev3_status[persist_index] = status;
+  portEXIT_CRITICAL(&g_dev_persist_status_mux);
+}
+
+// The lock of v3: the hourly persist, each batch of the migration and the erase of the partition hold it. Created once by
+// restore_all_devices_v3() at boot. Without it nothing is written.
+static SemaphoreHandle_t g_dev3_lock = nullptr;
+
+static bool dev3_lock_(TickType_t wait) {
+  return g_dev3_lock != nullptr && xSemaphoreTake(g_dev3_lock, wait) == pdTRUE;
+}
+
+static void dev3_unlock_() {
+  if (g_dev3_lock != nullptr) xSemaphoreGive(g_dev3_lock);
+}
+
+// ── The state of the migration to v3, in RAM ──
+static constexpr uint16_t DEV3_MIG_RUNNING = 1;
+static constexpr uint16_t DEV3_MIG_DONE = 2;
+
+enum Dev3MigView : uint8_t {
+  DEV3_VIEW_NONE = 0,     // nothing to migrate
+  DEV3_VIEW_WAITING = 1,  // the task waits for a valid clock
+  DEV3_VIEW_RUNNING = 2,
+  DEV3_VIEW_DONE = 3,
+  DEV3_VIEW_FAILED = 4,   // the last run stopped: the hourly tick starts the next one
+};
+
+static constexpr const char *dev3_view_name_(uint8_t view) {
+  return view == DEV3_VIEW_WAITING ? "waiting"
+       : view == DEV3_VIEW_RUNNING ? "running"
+       : view == DEV3_VIEW_DONE ? "done"
+       : view == DEV3_VIEW_FAILED ? "failed" : "none";
+}
+
+// RAM only: the migration task writes them, the hourly persist, /api/storage-stats and the handlers read them, under
+// g_dev_persist_status_mux. g_dev3_store_changes counts every erase of a key that a reader may read (a batch of the
+// migration, the end of its phase 1, an erase for room) and the erases of the partition, at both ends: a history reader that
+// finds another count at its end has read a store that changed under it.
+static MigrationState g_dev3_mig = {};
+static uint8_t g_dev3_mig_view = DEV3_VIEW_NONE;
+static uint32_t g_dev3_store_changes = 0;
+
+static void dev3_mig_publish_(const MigrationState &state, uint8_t view) {
+  portENTER_CRITICAL(&g_dev_persist_status_mux);
+  g_dev3_mig = state;
+  g_dev3_mig_view = view;
+  portEXIT_CRITICAL(&g_dev_persist_status_mux);
+}
+
+static MigrationState dev3_mig_get_(uint8_t *view) {
+  MigrationState state;
+  portENTER_CRITICAL(&g_dev_persist_status_mux);
+  state = g_dev3_mig;
+  if (view != nullptr) *view = g_dev3_mig_view;
+  portEXIT_CRITICAL(&g_dev_persist_status_mux);
+  return state;
+}
+
+static bool dev3_migration_running_() {
+  uint8_t view = DEV3_VIEW_NONE;
+  dev3_mig_get_(&view);
+  return view == DEV3_VIEW_RUNNING;
+}
+
+// Whether a task of the migration exists: it waits for the clock or runs. A delete of the history is refused then
+// (R11 external round, X9), and the hourly writer writes nothing (PLAN-089 (b)).
+static bool dev3_migration_active_() {
+  uint8_t view = DEV3_VIEW_NONE;
+  dev3_mig_get_(&view);
+  return view == DEV3_VIEW_WAITING || view == DEV3_VIEW_RUNNING;
+}
+
+// Whether a migration has not ended: old keys may be left. The hourly writer then erases nothing and leaves it room.
+static bool dev3_migration_open_() {
+  uint8_t view = DEV3_VIEW_NONE;
+  dev3_mig_get_(&view);
+  return view == DEV3_VIEW_WAITING || view == DEV3_VIEW_RUNNING || view == DEV3_VIEW_FAILED;
+}
+
+static void dev3_store_changed_() {
+  portENTER_CRITICAL(&g_dev_persist_status_mux);
+  g_dev3_store_changes++;
+  portEXIT_CRITICAL(&g_dev_persist_status_mux);
+}
+
+static uint32_t dev3_store_changes_() {
+  portENTER_CRITICAL(&g_dev_persist_status_mux);
+  const uint32_t changes = g_dev3_store_changes;
+  portEXIT_CRITICAL(&g_dev_persist_status_mux);
+  return changes;
+}
+
+// After the erase of the partition: no device has a result or a range, and no migration is left.
+static void dev3_history_erased_() {
+  for (int i = 0; i < PERSIST_DEVICE_COUNT; i++) dev3_status_put_(i, Dev3Status());
+  dev3_mig_publish_(MigrationState(), DEV3_VIEW_NONE);
+}
+
+// The delete task's start and end (R11 external round, X9). The erase holds the v3 lock, so that it never runs inside a
+// persist cycle or a batch of the migration, and it counts as a change of the store, so that a history read in progress
+// ends with an error. It never runs without the lock, nor while a task of the migration waits for the clock or runs:
+// dev3_delete_begin_() then holds nothing and returns false.
+static bool dev3_delete_begin_() {
+  const bool locked = dev3_lock_(portMAX_DELAY);
+  if (!locked || dev3_migration_active_()) {
+    if (locked) dev3_unlock_();
+    ESP_LOGE(TAG, "delete_data task: the v3 lock is not available or a migration waits or runs; nothing is erased");
+    return false;
+  }
+  dev3_store_changed_();
+  return true;
+}
+
+// `erased`: the partition was erased, also when it could not be started again after (R11 re-audit, Gemini F-22).
+static void dev3_delete_end_(bool erased) {
+  if (erased) dev3_history_erased_();
+  dev3_store_changed_();
+  dev3_unlock_();
+}
+
+// One device's window in RAM while the persist path or the migration changes it, with the device's meta.
+struct Dev3Cache {
+  DeviceWindow win;
+  DeviceWindowMeta meta;
+  uint32_t window = 0;
+  uint32_t mark = 0;
+  int device_index = -1;
+  uint8_t metric_count = 0;
+  bool loaded = false;        // win holds the blob of `window`, or an empty window
+  bool dirty = false;         // win differs from the blob
+  bool meta_fetched = false;  // the meta key was read
+  bool has_meta = false;      // meta holds the device's meta, or the one that was written
+  bool collision = false;
+};
+
+// What one persist cycle of a device, or one batch of the migration, does and counts.
+struct Dev3Work {
+  nvs_handle_t handle = 0;
+  uint32_t now = 0;               // the valid clock of the cycle or the run
+  DeviceWindow *verify = nullptr; // the buffer of the read-back
+  int ops = 0;                    // NVS calls, for the yield
+  uint32_t points = 0;            // points put: new, or of another value
+  uint32_t dropped = 0;           // points that a full row refused, or of a row that the device does not persist
+  uint32_t invalid = 0;           // points that dev3_epoch_valid_() refuses
+  uint32_t blobs = 0;             // windows and metas written
+  bool reserve = false;           // the hourly writer while a migration has not ended: dev3_min_free_() leaves it room
+  bool skip_occupied = false;     // the hourly writer: a window whose key holds another window is passed, not a failure
+  bool low = false;               // too few free entries, or no room for a write: nothing more is written
+  bool failed = false;            // an NVS error, a failed write or a failed compare: nothing more is written
+  uint32_t occupied = 0;          // windows whose key holds another window: never overwritten (PLAN-089 (c)), not written
+};
+
+static void dev3_cache_init_(Dev3Cache *cache, int persist_index) {
+  *cache = Dev3Cache();
+  cache->device_index = find_device_index_(PERSIST_DEVICE_IDS[persist_index]);
+  cache->metric_count = PERSIST_METRIC_COUNTS[persist_index];
+  cache->mark = dev3_layout_mark_(cache->device_index);
+}
+
+// Marks the work failed after the error `err` of a write. A partition without room is "low", not an error.
+static void dev3_write_failed_(Dev3Work &work, esp_err_t err) {
+  if (err == ESP_ERR_NVS_NOT_ENOUGH_SPACE) work.low = true;
+  work.failed = true;
+}
+
+// Checks the guard of free entries before each write: the write of `entries` must leave the guard free. false when nothing
+// may be written (R11 external round, X7: a check once a cycle let a device write several windows below the guard).
+static bool dev3_room_(Dev3Work &work, uint32_t entries) {
+  if (work.failed) return false;
+  nvs_stats_t stats{};
+  if (nvs_get_stats(HISTORY_PARTITION_LABEL, &stats) != ESP_OK) {
+    ESP_LOGE(TAG, "V3 nvs_get_stats(%s) failed", HISTORY_PARTITION_LABEL);
+    work.failed = true;
+    return false;
+  }
+  if (stats.free_entries < dev3_min_free_((uint32_t) stats.total_entries, work.reserve) + entries) {
+    work.low = true;
+    work.failed = true;
+    return false;
+  }
+  return true;
+}
+
+// Reads the meta of persistent device p into the cache, once. false after an NVS error, or when the key holds the meta of
+// another device id.
+static bool dev3_meta_fetch_(Dev3Work &work, int p, Dev3Cache &cache) {
+  if (work.failed) return false;
+  if (cache.meta_fetched) return true;
+  maybe_yield_nvs_scan_(++work.ops);
+  const int loaded = dev3_meta_load_(work.handle, PERSIST_DEVICE_IDS[p], &cache.meta);
+  if (loaded < 0) {
+    cache.collision = loaded == -2;
+    work.failed = true;
+    return false;
+  }
+  cache.meta_fetched = true;
+  cache.has_meta = loaded == 1;
+  return true;
+}
+
+// Saves `meta` as the meta of persistent device p; the cache takes it only when the write succeeded, so that the status
+// never shows a range that NVS does not hold. false after a failure.
+static bool dev3_meta_write_(Dev3Work &work, int p, Dev3Cache &cache, const DeviceWindowMeta &meta) {
+  maybe_yield_nvs_scan_(++work.ops);
+  const esp_err_t err = dev3_meta_save_(work.handle, PERSIST_DEVICE_IDS[p], meta);
+  if (err != ESP_OK) {
+    dev3_write_failed_(work, err);
+    return false;
+  }
+  cache.meta = meta;
+  cache.has_meta = true;
+  work.blobs++;
+  return true;
+}
+
+// Makes the meta of persistent device p cover `window` before a blob of that window is written: a device without a meta gets
+// one of just that window, and a meta of another layout takes this layout; a window below oldest_window lowers it, one above
+// newest_window raises it, and nothing lowers newest_window, so that it is always the newest window written and the boot
+// restore reads the newest blobs (R11 external round, X8; R11 re-audit, Astra M1 and Gemini F-09: not the clock's window).
+// The meta is saved before the blob, so a restart between the two finds a range with a window that has no blob yet.
+static bool dev3_meta_cover_(Dev3Work &work, int p, Dev3Cache &cache, uint32_t window) {
+  if (!dev3_meta_fetch_(work, p, cache)) return false;
+  DeviceWindowMeta meta = cache.meta;
+  bool save = false;
+  if (!cache.has_meta) {
+    meta = DeviceWindowMeta();
+    meta.metric_count = cache.metric_count;
+    meta.layout_mark = cache.mark;
+    meta.oldest_window = window;
+    meta.newest_window = window;
+    std::strncpy(meta.device_id, PERSIST_DEVICE_IDS[p], DEVICE_ID_MAX_LEN);
+    meta.device_id[DEVICE_ID_MAX_LEN] = '\0';
+    save = true;
+  } else if (meta.metric_count != cache.metric_count || meta.layout_mark != cache.mark) {
+    // A meta of another layout keeps its range: the windows of the old layout read as absent, and leave for room.
+    meta.metric_count = cache.metric_count;
+    meta.layout_mark = cache.mark;
+    save = true;
+  }
+  if (window < meta.oldest_window) {
+    meta.oldest_window = window;
+    save = true;
+  }
+  if (window > meta.newest_window) {
+    meta.newest_window = window;
+    save = true;
+  }
+  if (!save) return true;
+  if (!dev3_room_(work, dev_nvs_blob_entries_(sizeof(DeviceWindowMeta)))) return false;
+  return dev3_meta_write_(work, p, cache, meta);
+}
+
+// Writes the cached window of persistent device p when it changed, reads it back and compares. false after a failure.
+static bool dev3_cache_flush_(Dev3Work &work, int p, Dev3Cache &cache) {
+  if (work.failed) return false;
+  if (!cache.loaded || !cache.dirty) return true;
+  // The room of the window and of a meta that its cover may write, before either is written.
+  if (!dev3_room_(work, dev_nvs_blob_entries_(sizeof(DeviceWindow)) + dev_nvs_blob_entries_(sizeof(DeviceWindowMeta)))) {
+    return false;
+  }
+  if (!dev3_meta_cover_(work, p, cache, cache.window)) return false;
+  const NvsKey key = device3_window_key_(PERSIST_DEVICE_IDS[p], cache.window);
+  cache.win.header.saved_at_epoch = work.now;
+  maybe_yield_nvs_scan_(++work.ops);
+  esp_err_t err = nvs_set_blob(work.handle, key.s, &cache.win, sizeof(DeviceWindow));
+  if (err == ESP_OK) err = nvs_commit(work.handle);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "V3 window %s: the write failed (%s)", key.s, esp_err_to_name(err));
+    dev3_write_failed_(work, err);
+    return false;
+  }
+  size_t size = sizeof(DeviceWindow);
+  maybe_yield_nvs_scan_(++work.ops);
+  err = nvs_get_blob(work.handle, key.s, work.verify, &size);
+  if (err != ESP_OK || size != sizeof(DeviceWindow) || std::memcmp(work.verify, &cache.win, sizeof(DeviceWindow)) != 0) {
+    ESP_LOGE(TAG, "V3 window %s: the read-back failed or differs (%s)", key.s, esp_err_to_name(err));
+    work.failed = true;
+    return false;
+  }
+  cache.dirty = false;
+  work.blobs++;
+  return true;
+}
+
+// Makes `window` the cached window of persistent device p, after writing another one that changed. false after a failure.
+// A key that holds a valid blob of another window of this device (a key serves one window every DEV3_KEY_WINDOWS windows)
+// never takes `window`: the window is counted in `occupied`, so that no window is ever overwritten because of the clock (R11
+// external round, X1; PLAN-089 (c)); the migration then stops, and the hourly writer passes the window (skip_occupied).
+static bool dev3_cache_seek_(Dev3Work &work, int p, Dev3Cache &cache, uint32_t window) {
+  if (work.failed) return false;
+  if (cache.loaded && cache.window == window) return true;
+  if (!dev3_cache_flush_(work, p, cache)) return false;
+  cache.loaded = false;
+  maybe_yield_nvs_scan_(++work.ops);
+  uint32_t held = UINT32_MAX;
+  if (dev3_window_load_(work.handle, PERSIST_DEVICE_IDS[p], window, cache.metric_count, cache.mark, &cache.win, &held) < 0) {
+    work.failed = true;
+    return false;
+  }
+  if (held != UINT32_MAX) {
+    ESP_LOGE(TAG, "V3 window %u of %s: its key holds window %u; nothing is written",
+             (unsigned) window, PERSIST_DEVICE_IDS[p], (unsigned) held);
+    work.occupied++;
+    if (!work.skip_occupied) work.failed = true;
+    return false;
+  }
+  cache.window = window;
+  cache.loaded = true;
+  cache.dirty = false;
+  return true;
+}
+
+// Puts one point into row `row` of the cached window and counts what it did.
+static void dev3_cache_put_(Dev3Work &work, Dev3Cache &cache, int row, const HistEntry &point, bool replace) {
+  const int put = dev3_row_put_(cache.win.data[row], &cache.win.header.counts[row], DEV3_POINTS, point.epoch, point.value,
+                                replace);
+  if (put < 0) {
+    work.dropped++;
+  } else if (put > 0) {
+    cache.dirty = true;
+    work.points++;
+  }
+}
+
+// The lowest window, not below `from`, of a point of the device's RAM rows that the persist path takes at the clock `now`;
+// UINT32_MAX for none.
+static uint32_t dev3_ram_next_window_(const Dev3Cache &cache, uint32_t now, uint32_t from) {
+  uint32_t next = UINT32_MAX;
+  for (int k = 0; k < cache.metric_count && k < DEV3_METRICS; k++) {
+    const HistoryBuffer *row = dev_row_buffer_(cache.device_index, k);
+    for (int i = 0; row != nullptr && i < row->count(); i++) {
+      const uint32_t epoch = row->at_logical(i).epoch;
+      const uint32_t window = epoch / DEV3_WINDOW_SECONDS;
+      if (window >= from && window < next && dev3_epoch_valid_(epoch, now)) next = window;
+    }
+  }
+  return next;
+}
+
+// Erases the oldest windows of persistent device p for room (PLAN-089 (c)): only while the partition holds fewer free
+// entries than dev3_min_free_() and DEV3_EVICT_ROOM, at most DEV3_EVICT_PER_CYCLE windows, from oldest_window up, never
+// `below` (the lowest window that the cycle writes) nor newest_window or above. A window without a blob is passed without
+// being counted, up to DEV3_EVICT_LOOKUPS_PER_CYCLE windows. A key is erased only when it holds that window, of any layout.
+// The erase comes before the meta's new oldest_window: a cut between the two leaves a range whose first windows have no blob,
+// which the next cycle passes. The clock decides nothing here: a window goes because it is the device's oldest and the room
+// is short, never because of its age. The change counter moves at both ends of each erase. false after a failure;
+// *evicted counts the windows erased.
+static bool dev3_evict_(Dev3Work &work, int p, Dev3Cache &cache, uint32_t below, uint32_t *evicted) {
+  const char *id = PERSIST_DEVICE_IDS[p];
+  DeviceWindowMeta meta = cache.meta;
+  const uint32_t first = meta.oldest_window;
+  int looked = 0;
+  while (*evicted < (uint32_t) DEV3_EVICT_PER_CYCLE && looked < DEV3_EVICT_LOOKUPS_PER_CYCLE && meta.oldest_window < below &&
+         meta.oldest_window < meta.newest_window) {
+    nvs_stats_t stats{};
+    maybe_yield_nvs_scan_(++work.ops);
+    if (nvs_get_stats(HISTORY_PARTITION_LABEL, &stats) != ESP_OK) {
+      ESP_LOGE(TAG, "V3 nvs_get_stats(%s) failed", HISTORY_PARTITION_LABEL);
+      work.failed = true;
+      return false;
+    }
+    if (stats.free_entries >= dev3_min_free_((uint32_t) stats.total_entries, false) + DEV3_EVICT_ROOM) break;
+    const uint32_t old = meta.oldest_window;
+    looked++;
+    maybe_yield_nvs_scan_(++work.ops);
+    const int held = dev3_key_window_(work.handle, id, old, work.verify);
+    if (held < 0) {
+      work.failed = true;
+      return false;
+    }
+    if (held == 1) {
+      dev3_store_changed_();
+      maybe_yield_nvs_scan_(++work.ops);
+      esp_err_t err = nvs_erase_key(work.handle, device3_window_key_(id, old).s);
+      if (err == ESP_ERR_NVS_NOT_FOUND) err = ESP_OK;
+      if (err == ESP_OK) err = nvs_commit(work.handle);
+      dev3_store_changed_();
+      if (err != ESP_OK) {
+        ESP_LOGE(TAG, "V3 erase for room: window %u of %s: %s", (unsigned) old, id, esp_err_to_name(err));
+        work.failed = true;
+        return false;
+      }
+      (*evicted)++;
+    }
+    meta.oldest_window = old + 1;
+  }
+  if (meta.oldest_window == first) return true;
+  maybe_yield_nvs_scan_(++work.ops);
+  const esp_err_t err = dev3_meta_save_(work.handle, id, meta);
+  if (err != ESP_OK) {
+    dev3_write_failed_(work, err);   // the meta still names the erased windows: the next cycle passes them
+    return false;
+  }
+  cache.meta = meta;
+  work.blobs++;
+  return true;
+}
+
+// One persist cycle of persistent device p at the valid clock `now`, under the lock; never while a task of the migration
+// waits or runs (dev3_persist_cycle_() answers `busy` then, PLAN-089 (b)).
+//   1. Room: when no migration is open and the partition is short of free entries, dev3_evict_() erases the device's
+//      oldest windows below the lowest window of its RAM points, before anything is written.
+//   2. Every point of the device's RAM rows goes into its window. A point of an epoch that v3 holds changes nothing: what is
+//      persisted stays as it is, and the precedence of the migration with it. The windows that changed are written, the
+//      meta first. No mark of the last persisted epoch is kept: a cycle that was missed is caught up by the next one, and a
+//      wrong clock cannot hold later writes (#248 B11).
+// `migration_open`: a migration has not ended (it stopped and waits for its next run): nothing is erased, and
+// dev3_min_free_() leaves it room.
+static uint8_t persist_device_v3_(nvs_handle_t handle, int p, uint32_t now, bool migration_open, Dev3Cache *cache,
+                                  DeviceWindow *verify) {
+  const int64_t started = esp_timer_get_time();
+  Dev3Status status = dev3_status_get_(p);
+  Dev3Work work;
+  work.handle = handle;
+  work.now = now;
+  work.verify = verify;
+  work.reserve = migration_open;
+  work.skip_occupied = true;
+  const char *id = PERSIST_DEVICE_IDS[p];
+  uint8_t result = DEV3_ERROR;
+  uint32_t evicted = 0;
+  do {
+    dev3_cache_init_(cache, p);
+    if (cache->device_index < 0) {
+      result = DEV3_MISSING;
+      break;
+    }
+    if (!dev3_meta_fetch_(work, p, *cache)) break;
+    uint32_t taken = 0;
+    for (int k = 0; k < cache->metric_count && k < DEV3_METRICS; k++) {
+      const HistoryBuffer *row = dev_row_buffer_(cache->device_index, k);
+      for (int i = 0; row != nullptr && i < row->count(); i++) {
+        const uint32_t epoch = row->at_logical(i).epoch;
+        if (epoch == 0) continue;
+        if (!dev3_epoch_valid_(epoch, now)) work.invalid++;
+        else taken++;
+      }
+    }
+    uint32_t window = dev3_ram_next_window_(*cache, now, 0);
+    if (taken == 0 || window == UINT32_MAX) {
+      result = DEV3_EMPTY;
+      break;
+    }
+    if (!migration_open && cache->has_meta && !dev3_evict_(work, p, *cache, window, &evicted)) break;
+    // Each window that changes gets its meta first (dev3_cache_flush_()): a new device, a lower or a higher window. A window
+    // whose key holds another window is passed and counted; the newer windows are still written.
+    while (window != UINT32_MAX) {
+      if (!dev3_cache_seek_(work, p, *cache, window)) {
+        if (work.failed) break;
+        window = dev3_ram_next_window_(*cache, now, window + 1);
+        continue;
+      }
+      dev3_feed_watchdog_();   // before each window: a sparse RAM can touch many windows (R11 external round, X28)
+      for (int k = 0; k < cache->metric_count && k < DEV3_METRICS; k++) {
+        const HistoryBuffer *row = dev_row_buffer_(cache->device_index, k);
+        for (int i = 0; row != nullptr && i < row->count(); i++) {
+          const HistEntry point = row->at_logical(i);
+          if (point.epoch / DEV3_WINDOW_SECONDS != window || !dev3_epoch_valid_(point.epoch, now)) continue;
+          dev3_cache_put_(work, *cache, k, point, false);
+        }
+      }
+      if (!dev3_cache_flush_(work, p, *cache)) break;
+      window = dev3_ram_next_window_(*cache, now, window + 1);
+    }
+    if (work.failed) break;
+    result = work.blobs > 0 ? DEV3_OK : DEV3_UNCHANGED;
+  } while (false);
+  if (work.failed) result = work.low ? DEV3_NVS_LOW : cache->collision ? DEV3_COLLISION : DEV3_ERROR;
+
+  status.last_result = result;
+  status.rejected += work.invalid + work.dropped + work.occupied;   // R11 re-audit, Gemini F-13: occupied counts too
+  status.evicted += evicted;
+  if (cache->has_meta && !cache->collision) {
+    status.has_meta = true;
+    status.oldest_window = cache->meta.oldest_window;
+    status.newest_window = cache->meta.newest_window;
+  }
+  if (result == DEV3_OK) status.writes_ok++;
+  else if (result == DEV3_UNCHANGED || result == DEV3_EMPTY || result == DEV3_NVS_LOW) status.writes_skipped++;
+  else status.writes_failed++;
+  status.last_ms = (uint32_t) ((esp_timer_get_time() - started) / 1000);
+  dev3_status_put_(p, status);
+  if (result != DEV3_OK && result != DEV3_UNCHANGED) {
+    ESP_LOGW(TAG, "V3 persist %s: %s", id, dev3_result_name_(result));
+  }
+  return result;
+}
+
+// One persist cycle of every persistent device: v3 only. While a task of the migration waits or runs, nothing is written:
+// every device's result is `busy`, its points stay in RAM, and the next cycle catches up (PLAN-089 (b)). The check comes under
+// the lock, which the start of a migration also holds.
+static void dev3_persist_cycle_(uint32_t now) {
+  if (PERSIST_DEVICE_COUNT == 0) return;
+  auto all = [](uint8_t result) {
+    for (int i = 0; i < PERSIST_DEVICE_COUNT; i++) {
+      Dev3Status status = dev3_status_get_(i);
+      status.last_result = result;
+      if (result == DEV3_BUSY) status.writes_skipped++;
+      else status.writes_failed++;
+      dev3_status_put_(i, status);
+    }
+  };
+  if (!dev3_lock_(0)) {
+    all(DEV3_BUSY);
+    ESP_LOGW(TAG, "V3 persist: the lock is held; the next cycle catches up");
+    return;
+  }
+  if (dev3_migration_active_()) {
+    dev3_unlock_();
+    all(DEV3_BUSY);
+    ESP_LOGW(TAG, "V3 persist: a migration waits or runs; the points stay in RAM and the next cycle catches up");
+    return;
+  }
+  Dev3Cache *cache = new (std::nothrow) Dev3Cache();
+  DeviceWindow *verify = cache == nullptr ? nullptr : new (std::nothrow) DeviceWindow();
+  nvs_handle_t handle;
+  esp_err_t err = ESP_FAIL;
+  if (verify != nullptr) {
+    err = nvs_open_from_partition(HISTORY_PARTITION_LABEL, HISTORY_NAMESPACE, NVS_READWRITE, &handle);
+  }
+  if (verify == nullptr || err != ESP_OK) {
+    all(DEV3_ERROR);
+    ESP_LOGE(TAG, "V3 persist allocation or open failed: %s", esp_err_to_name(err));
+    delete verify;
+    delete cache;
+    dev3_unlock_();
+    return;
+  }
+  const bool migration_open = dev3_migration_open_();
+  unsigned written = 0;
+  unsigned skipped = 0;
+  unsigned failed = 0;
+  for (int i = 0; i < PERSIST_DEVICE_COUNT; i++) {
+    maybe_yield_nvs_scan_(i);
+    dev3_feed_watchdog_();
+    const uint8_t result = persist_device_v3_(handle, i, now, migration_open, cache, verify);
+    if (result == DEV3_OK) written++;
+    else if (result == DEV3_UNCHANGED || result == DEV3_EMPTY || result == DEV3_NVS_LOW) skipped++;
+    else failed++;
+  }
+  nvs_close(handle);
+  delete verify;
+  delete cache;
+  dev3_unlock_();
+  ESP_LOGI(TAG, "V3 persist: %u written, %u skipped, %u failed", written, skipped, failed);
+}
+
+// Defined in deferred-management.h: starts the migration task when something is left for it. `retry`: the hourly tick,
+// which acts only after a run that stopped and does not wait for the lock.
+static void schedule_history_migration_(bool retry);
+
+// The hourly tick of v7.7.2.2, called from the YAML at minute ${persist_minute} with the clock: the persist cycle of v3,
+// then a new start of a migration that stopped, so that it is tried once an hour and not only at a boot.
+static void persist_all_devices_v3(uint32_t saved_at_epoch = 0) {
+  if (saved_at_epoch < HISTORY_VALID_EPOCH_MIN) return;
+  dev3_persist_cycle_(saved_at_epoch);
+  schedule_history_migration_(true);
+}
+
+// ── The boot restore from v3 ──
+// After the two restores of v7.7.2.1, each row of a persistent device becomes the union of what it holds and the points of
+// the DEV3_RESTORE_WINDOWS newest windows of the device's meta; at the same epoch the point in RAM stays. The newest points
+// stay, in ascending order. It opens the partition read-only and writes nothing. It also creates the lock.
+static constexpr int DEV3_RESTORE_WINDOWS = 5;
+static constexpr int DEV3_RESTORE_POINTS = HistoryBuffer::CAP + DEV3_RESTORE_WINDOWS * DEV3_POINTS;
+
+static void restore_all_devices_v3() {
+  if (g_dev3_lock == nullptr) g_dev3_lock = xSemaphoreCreateMutex();
+  if (g_dev3_lock == nullptr) ESP_LOGE(TAG, "V3: the lock could not be created; nothing will be written");
+  if (PERSIST_DEVICE_COUNT == 0) return;
+  DeviceWindow *win = new (std::nothrow) DeviceWindow();
+  HistEntry *merged = win == nullptr ? nullptr : new (std::nothrow) HistEntry[DEV3_METRICS * DEV3_RESTORE_POINTS];
+  nvs_handle_t handle;
+  esp_err_t err = ESP_FAIL;
+  if (merged != nullptr) err = nvs_open_from_partition(HISTORY_PARTITION_LABEL, HISTORY_NAMESPACE, NVS_READONLY, &handle);
+  if (merged == nullptr || err != ESP_OK) {
+    if (merged == nullptr || err != ESP_ERR_NVS_NOT_FOUND) {
+      ESP_LOGW(TAG, "V3 restore: %s", merged == nullptr ? "allocation failed" : esp_err_to_name(err));
+    }
+    delete[] merged;
+    delete win;
+    return;
+  }
+  int reads = 0;
+  for (int p = 0; p < PERSIST_DEVICE_COUNT; p++) {
+    const char *id = PERSIST_DEVICE_IDS[p];
+    const int device_index = find_device_index_(id);
+    const uint8_t metric_count = PERSIST_METRIC_COUNTS[p];
+    const uint32_t mark = dev3_layout_mark_(device_index);
+    DeviceWindowMeta meta;
+    maybe_yield_nvs_scan_(++reads);
+    if (device_index < 0 || dev3_meta_load_(handle, id, &meta) != 1 || meta.metric_count != metric_count ||
+        meta.layout_mark != mark) {
+      continue;
+    }
+    Dev3Status status = dev3_status_get_(p);
+    status.has_meta = true;
+    status.oldest_window = meta.oldest_window;
+    status.newest_window = meta.newest_window;
+    uint16_t counts[DEV3_METRICS] = {};
+    for (int k = 0; k < metric_count && k < DEV3_METRICS; k++) {
+      const HistoryBuffer *row = dev_row_buffer_(device_index, k);
+      for (int i = 0; row != nullptr && i < row->count(); i++) {
+        const HistEntry point = row->at_logical(i);
+        if (point.epoch != 0) {
+          dev3_row_put_(merged + k * DEV3_RESTORE_POINTS, &counts[k], DEV3_RESTORE_POINTS, point.epoch, point.value, true);
+        }
+      }
+    }
+    uint32_t taken = 0;
+    for (int j = DEV3_RESTORE_WINDOWS - 1; j >= 0; j--) {
+      if (meta.newest_window < (uint32_t) j || meta.newest_window - j < meta.oldest_window) continue;
+      maybe_yield_nvs_scan_(++reads);
+      if (dev3_window_load_(handle, id, meta.newest_window - j, metric_count, mark, win) != 1) continue;
+      for (int k = 0; k < metric_count && k < DEV3_METRICS; k++) {
+        for (int n = 0; n < win->header.counts[k]; n++) {
+          if (dev3_row_put_(merged + k * DEV3_RESTORE_POINTS, &counts[k], DEV3_RESTORE_POINTS, win->data[k][n].epoch,
+                            win->data[k][n].value, false) > 0) {
+            taken++;
+          }
+        }
+      }
+    }
+    for (int k = 0; k < metric_count && k < DEV3_METRICS && taken != 0; k++) {
+      HistoryBuffer *row = dev_row_buffer_(device_index, k);
+      if (row == nullptr) continue;
+      row->clear();
+      const int first = counts[k] > HistoryBuffer::CAP ? counts[k] - HistoryBuffer::CAP : 0;
+      for (int i = first; i < counts[k]; i++) {
+        row->add(merged[k * DEV3_RESTORE_POINTS + i].epoch, merged[k * DEV3_RESTORE_POINTS + i].value);
+      }
+    }
+    status.restored = (uint16_t) (taken > 0xFFFFu ? 0xFFFFu : taken);
+    dev3_status_put_(p, status);
+    ESP_LOGI(TAG, "V3 restore %s: %u points from windows %u to %u", id, (unsigned) taken,
+             (unsigned) meta.oldest_window, (unsigned) meta.newest_window);
+  }
+  nvs_close(handle);
+  delete[] merged;
+  delete win;
+}
+
+// ── The migration to v3 (one time, resumable) ──
+// It converts the old engine only; the v2 rings stay as they are, and the reader and the boot restore read them as v7.7.2.1
+// does (R11 narrowed, PLAN-089). A run first reads the whole old store and the v3 windows that it maps to, and writes
+// nothing: a point that a batch would refuse ends the run there, before its first write or erase (PLAN-089 (a)). Then
+// phase 1: the old engine's segments, oldest first, in batches of up to DEV3_BATCH_SEGMENTS, fewer when the room is short:
+// their points go into v3 (an old point replaces a point of the same epoch); the windows that changed are written, each once,
+// read back and compared; then hist_meta is saved with valid_segments lowered by the batch; then the batch's seg_NNN keys are
+// erased. The end of phase 1 converts every seg_NNN key that is left (an orphan of a cut, or a segment that hist_meta no longer
+// counts) as a batch does, with fill, before it erases it, and then erases hist_meta. A source blob is erased only when every
+// one of its points is in v3; an NVS error, a failed write or a failed compare stops the run with nothing of its batch
+// erased. A point is never judged by its age. A blob that v7.7.2.1 did not serve (an old segment that it does not load) is
+// counted and erased. Every legacy blob is judged from one read, so that a read error is never taken for a blob to erase. A
+// run that stopped leaves m3_mig at "running": the next hourly tick, or the next boot, starts another run. While a task of
+// the migration waits or runs, the hourly writer writes nothing (PLAN-089 (b)), so the first pass stays true for the run.
+
+// Reads m3_mig. 1: the state, in *state. 0: no such key, or a blob of another size or format. -1: any other NVS error, which
+// never counts as "no state" (R11 external round, X6).
+static int dev3_mig_load_(nvs_handle_t handle, MigrationState *state) {
+  MigrationState loaded;
+  size_t size = sizeof(loaded);
+  const esp_err_t err = nvs_get_blob(handle, "m3_mig", &loaded, &size);
+  if (err == ESP_ERR_NVS_NOT_FOUND || err == ESP_ERR_NVS_INVALID_LENGTH) return 0;
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "V3 nvs_get_blob(m3_mig) failed: %s", esp_err_to_name(err));
+    return -1;
+  }
+  if (size != sizeof(loaded) || loaded.magic != DEV3_MAGIC || loaded.version != DEV3_VERSION) return 0;
+  *state = loaded;
+  return 1;
+}
+
+static bool dev3_mig_save_(nvs_handle_t handle, const MigrationState &state) {
+  esp_err_t err = nvs_set_blob(handle, "m3_mig", &state, sizeof(state));
+  if (err == ESP_OK) err = nvs_commit(handle);
+  if (err != ESP_OK) ESP_LOGE(TAG, "V3 migration: the write of m3_mig failed: %s", esp_err_to_name(err));
+  return err == ESP_OK;
+}
+
+// Whether the key exists: 1 yes, 0 no, -1 an NVS error.
+static int dev3_key_exists_(nvs_handle_t handle, const char *key) {
+  size_t size = 0;
+  const esp_err_t err = nvs_get_blob(handle, key, nullptr, &size);
+  return err == ESP_OK || err == ESP_ERR_NVS_INVALID_LENGTH ? 1 : err == ESP_ERR_NVS_NOT_FOUND ? 0 : -1;
+}
+
+// The one probe of what is left for the migration (R11 re-audit, Astra M2 and Gemini F-12): 1 when the old engine's meta
+// exists or a run did not end; 0 when nothing is left, with *state the saved state of a run that ended, or a new one; -1 on
+// any NVS error, which never counts as "nothing left". The v2 rings are not the migration's (PLAN-089).
+static int dev3_migration_probe_(nvs_handle_t handle, MigrationState *state) {
+  *state = MigrationState();
+  const int old = dev3_key_exists_(handle, "hist_meta");
+  if (old < 0) return -1;
+  MigrationState loaded;
+  const int got = dev3_mig_load_(handle, &loaded);
+  if (got < 0) return -1;
+  if (got == 1) *state = loaded;
+  return old == 1 || (got == 1 && loaded.state == DEV3_MIG_RUNNING) ? 1 : 0;
+}
+
+// Reads hist_meta once and judges it as load_history_meta_() does. 1: the old engine's meta, in *meta. 0: no such key, or
+// a blob that the old engine does not use (another size or schema): v7.7.2.1 served nothing through it. -1: any other NVS
+// error.
+static int dev3_old_meta_read_(nvs_handle_t handle, HistoryMeta *meta) {
+  std::memset((void *) meta, 0, sizeof(HistoryMeta));
+  size_t size = sizeof(HistoryMeta);
+  const esp_err_t err = nvs_get_blob(handle, "hist_meta", meta, &size);
+  if (err == ESP_ERR_NVS_NOT_FOUND || err == ESP_ERR_NVS_INVALID_LENGTH) return 0;
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "V3 nvs_get_blob(hist_meta) failed: %s", esp_err_to_name(err));
+    return -1;
+  }
+  if (meta->magic != HISTORY_META_MAGIC || meta->version != HISTORY_META_VERSION ||
+      meta->points_per_series != HISTORY_POINTS_PER_SERIES || meta->points_per_segment != PERSIST_POINTS_PER_SEGMENT) {
+    return 0;
+  }
+  if (meta->num_sensors == NUM_SENSORS) return meta->valid_segments <= PERSIST_SLOTS && meta->next_slot < PERSIST_SLOTS ? 1 : 0;
+  // BUG-046: the old engine takes a meta of a build with another NUM_SENSORS and resets its fields that are out of range.
+  meta->num_sensors = NUM_SENSORS;
+  if (meta->valid_segments > PERSIST_SLOTS) meta->valid_segments = 0;
+  if (meta->next_slot >= PERSIST_SLOTS) meta->next_slot = 0;
+  if (meta->last_written_slot != 0xFFFF && meta->last_written_slot >= PERSIST_SLOTS) meta->last_written_slot = 0xFFFF;
+  return 1;
+}
+
+// Reads the old engine's segment of `slot` once and judges it as load_snapshot_from_handle_() does. 1: a segment, in
+// *snapshot. 0: no such key, or a blob that the old engine does not load (another size or schema): the export of v7.7.2.1
+// did not serve it; *absent, when given, says which. -1: any other NVS error.
+static int dev3_old_segment_read_(nvs_handle_t handle, int slot, SegmentSnapshot *snapshot, bool *absent = nullptr) {
+  char key[12];
+  make_segment_key_(slot, key, sizeof(key));
+  std::memset((void *) snapshot, 0, sizeof(SegmentSnapshot));
+  size_t size = sizeof(SegmentSnapshot);
+  const esp_err_t err = nvs_get_blob(handle, key, snapshot, &size);
+  if (absent != nullptr) *absent = err == ESP_ERR_NVS_NOT_FOUND;
+  if (err == ESP_ERR_NVS_NOT_FOUND || err == ESP_ERR_NVS_INVALID_LENGTH) return 0;
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "V3 nvs_get_blob(%s) failed: %s", key, esp_err_to_name(err));
+    return -1;
+  }
+  if (snapshot->header.magic != HISTORY_META_MAGIC || snapshot->header.version != HISTORY_META_VERSION ||
+      snapshot->header.num_sensors != NUM_SENSORS || snapshot->header.points_per_series != HISTORY_POINTS_PER_SERIES ||
+      snapshot->header.points_per_segment != PERSIST_POINTS_PER_SEGMENT) {
+    return 0;
+  }
+  for (int i = 0; i < NUM_SENSORS; i++) {
+    if (snapshot->temp_counts[i] > PERSIST_POINTS_PER_SEGMENT || snapshot->hum_counts[i] > PERSIST_POINTS_PER_SEGMENT) return 0;
+  }
+  return 1;
+}
+
+// ── The v2 rings, for the reader only ──
+// The migration neither reads nor erases a ring (PLAN-089); the reader serves a ring's points as v7.7.2.1 did, in the order
+// in which its boot restore took them.
+
+// Whether a ring meta is one that /api/v2/history of v7.7.2.1 read: this device's, of this firmware's layout, with a ring
+// that the write path of v7.7.1.3 to v7.7.2.1 leaves behind.
+static bool dev_ring_usable_(const DeviceHistoryMeta &meta, int persist_index, int device_index) {
+  return std::strncmp(meta.device_id, PERSIST_DEVICE_IDS[persist_index], sizeof(meta.device_id)) == 0 &&
+         meta.metric_count == PERSIST_METRIC_COUNTS[persist_index] &&
+         meta.points_per_segment == PERSIST_POINTS_PER_SEGMENT &&
+         (meta.reserved == 0 || meta.reserved == dev_layout_mark_(device_index)) &&
+         dev_row_buffer_(device_index, meta.metric_count - 1) != nullptr &&
+         dev_ring_consistent_(meta.max_slots, meta.next_slot, meta.valid_segments);
+}
+
+// The writes of a usable ring in their order, oldest first, as the boot restore of v7.7.2.1 takes them
+// (restore_device_ring_()): the valid_segments slots behind the cursor, from the oldest; and a valid segment at the cursor
+// that is newer than the meta, the ring's newest write whose meta write did not happen, last. In a full ring the cursor's
+// slot is otherwise the oldest write; in a ring that is not full a blob at the cursor that is not newer lies outside it.
+struct DevRingOrder {
+  int start = 0;   // the slot of the oldest write
+  int count = 0;   // the writes: valid_segments, and one more for the newer segment at the cursor of a ring that is not full
+};
+
+// Fills *order for a usable ring from one read of the cursor's slot, with the buffer seg. false after an NVS error.
+static bool dev_ring_order_(nvs_handle_t handle, const char *id, const DeviceHistoryMeta &meta, uint16_t mark,
+                            DeviceSegment *seg, DevRingOrder *order) {
+  const NvsKey key = device_segment_key_(id, meta.next_slot);
+  size_t size = sizeof(DeviceSegment);
+  const esp_err_t err = nvs_get_blob(handle, key.s, seg, &size);
+  if (err != ESP_OK && err != ESP_ERR_NVS_NOT_FOUND && err != ESP_ERR_NVS_INVALID_LENGTH) {
+    ESP_LOGE(TAG, "V3 nvs_get_blob(%s) failed: %s", key.s, esp_err_to_name(err));
+    return false;
+  }
+  const bool unmarked_ok = (meta.reserved_tail[0] & DEV_META_MARKED_RING) == 0;
+  const bool newer = err == ESP_OK && size == sizeof(DeviceSegment) &&
+                     dev_segment_valid_(*seg, (uint8_t) meta.metric_count, mark, unmarked_ok) &&
+                     dev_segment_newest_(*seg) > meta.last_persist_epoch;
+  const bool full = meta.valid_segments == meta.max_slots;
+  order->start = (meta.next_slot + meta.max_slots - meta.valid_segments + (full && newer ? 1 : 0)) % meta.max_slots;
+  order->count = meta.valid_segments + (!full && newer ? 1 : 0);
+  return true;
+}
+
+// Reads the index-th write of a usable ring in the order of dev_ring_order_(), 0 the oldest. Returns 1 for a segment to
+// use, 0 for an empty slot, 2 for a blob that cannot be read as a segment of this ring (another size, format or layout
+// mark), 3 for a segment of this ring that the boot restore of v7.7.2.1 refused (a slot of mark 0 in a ring that v7.7.1.4
+// or later started, or newer than the meta at a slot that is not the cursor's; issue #248 A1, #258); -1 for another NVS
+// error. The reader sends the points of 1 only.
+static int dev_ring_read_(nvs_handle_t handle, const char *id, const DeviceHistoryMeta &meta, uint16_t mark,
+                          const DevRingOrder &order, int index, DeviceSegment *seg) {
+  const int slot = (order.start + index) % meta.max_slots;
+  const NvsKey key = device_segment_key_(id, slot);
+  size_t size = sizeof(DeviceSegment);
+  const esp_err_t err = nvs_get_blob(handle, key.s, seg, &size);
+  if (err == ESP_ERR_NVS_NOT_FOUND) return 0;
+  if (err != ESP_OK && err != ESP_ERR_NVS_INVALID_LENGTH) {
+    ESP_LOGE(TAG, "V3 nvs_get_blob(%s) failed: %s", key.s, esp_err_to_name(err));
+    return -1;
+  }
+  const bool unmarked_ok = (meta.reserved_tail[0] & DEV_META_MARKED_RING) == 0;
+  if (err != ESP_OK || size != sizeof(DeviceSegment) || !dev_segment_valid_(*seg, (uint8_t) meta.metric_count, mark, true)) {
+    return 2;
+  }
+  if (!dev_segment_valid_(*seg, (uint8_t) meta.metric_count, mark, unmarked_ok)) return 3;
+  return dev_segment_newest_(*seg) <= meta.last_persist_epoch || slot == meta.next_slot || meta.reserved == 0 ? 1 : 3;
+}
+
+// One point of a batch of the migration, with its row.
+struct Dev3Point {
+  HistEntry entry;
+  uint8_t row;
+};
+// The points of one device in one batch, at most.
+static constexpr int DEV3_BATCH_POINTS = DEV3_BATCH_SEGMENTS * DEV3_METRICS * PERSIST_POINTS_PER_SEGMENT;
+
+// Puts the points of one batch of persistent device p into v3, in their order, window by window from the lowest, and
+// writes each window that changed once. A point that v3 does not take (not valid, of a row that the device does not
+// persist, or refused by a full row) is counted, and once such a point is counted nothing more is written. A point is never
+// judged by its age. false after a failure.
+static bool dev3_put_batch_(Dev3Work &work, int p, Dev3Cache &cache, const Dev3Point *points, int count, bool replace) {
+  if (work.failed) return false;
+  dev3_cache_init_(&cache, p);
+  // The device's meta first: a key that holds another device's meta (a collision of the hash) stops the batch, also when
+  // no point would change a window (R11 external round, X2).
+  if (count > 0 && !dev3_meta_fetch_(work, p, cache)) return false;
+  for (int i = 0; i < count; i++) {
+    if (!dev3_epoch_valid_(points[i].entry.epoch, work.now)) work.invalid++;
+    else if (points[i].row >= cache.metric_count || points[i].row >= DEV3_METRICS) work.dropped++;
+  }
+  uint32_t from = 0;
+  while (work.dropped == 0 && work.invalid == 0) {
+    uint32_t window = UINT32_MAX;
+    for (int i = 0; i < count; i++) {
+      const uint32_t w = points[i].entry.epoch / DEV3_WINDOW_SECONDS;
+      if (w >= from && w < window) window = w;
+    }
+    if (window == UINT32_MAX) break;
+    if (!dev3_cache_seek_(work, p, cache, window)) return false;
+    for (int i = 0; i < count; i++) {
+      if (points[i].entry.epoch / DEV3_WINDOW_SECONDS == window) dev3_cache_put_(work, cache, points[i].row, points[i].entry, replace);
+    }
+    if (work.dropped != 0) break;   // a full row refused a point: this window is not written
+    if (!dev3_cache_flush_(work, p, cache)) return false;
+    from = window + 1;
+  }
+  return true;
+}
+
+// The end of a batch, or of the first pass: false when a point did not go to v3, or after a failure. The counts of what
+// stopped the run go to *state, in RAM, for /api/storage-stats.
+static bool dev3_batch_ok_(const Dev3Work &work, MigrationState *state) {
+  if (!work.failed && work.dropped == 0 && work.invalid == 0 && work.occupied == 0) return true;
+  state->dropped += work.dropped;
+  state->invalid += work.invalid;
+  state->occupied += work.occupied;
+  ESP_LOGE(TAG, "V3 migration stopped: %u points refused by a full row or without a row, %u windows whose key holds another "
+           "window, %u not valid%s", (unsigned) work.dropped, (unsigned) work.occupied, (unsigned) work.invalid,
+           work.failed ? ", or an NVS call, a compare or a collision" : "");
+  return false;
+}
+
+// Puts the points of the old segments snapshots[0 .. count - 1] that the old engine loads (have[i]) into v3, sensor by
+// sensor. With `replace` the segments come oldest first and a point replaces one of its epoch, so the later one in ring
+// order wins; without, they come newest first, each segment's points from its last, and a point fills only an epoch that
+// v3 lacks, so again the later one wins. A point of a sensor without a v3 row is counted in `dropped`.
+static void dev3_put_old_(Dev3Work &work, Dev3Cache *cache, const SegmentSnapshot *snapshots, const bool *have, int count,
+                          Dev3Point *points, bool replace) {
+  for (int s = 0; s < NUM_SENSORS && !work.failed; s++) {
+    const int p = dev3_persist_index_(s);
+    int n_points = 0;
+    for (int i = 0; i < count; i++) {
+      for (int kind = 0; have[i] && kind < 2; kind++) {
+        const HistEntry *entries = kind == HISTORY_SERIES_TEMP ? snapshots[i].temp[s] : snapshots[i].hum[s];
+        const int n = kind == HISTORY_SERIES_TEMP ? snapshots[i].temp_counts[s] : snapshots[i].hum_counts[s];
+        const int row = dev3_row_of_metric_(s, kind);
+        for (int j = 0; j < n; j++) {
+          const int k = replace ? j : n - 1 - j;
+          if (entries[k].epoch == 0) continue;   // no point: the old export skips it too
+          if (p < 0 || row < 0 || n_points >= DEV3_BATCH_POINTS) {
+            work.dropped++;
+            continue;
+          }
+          points[n_points++] = {entries[k], (uint8_t) row};
+        }
+      }
+    }
+    if (p >= 0) dev3_put_batch_(work, p, *cache, points, n_points, replace);
+  }
+}
+
+// The slot of the old engine's ring at position n of the order in which the first pass reads it: the ring's order of
+// writes, from the slot at next_slot (the oldest write) to the newest, so that the segments that hist_meta no longer counts
+// (older than the counted ones, BUG-048) come before them and the windows rise.
+static int dev3_check_slot_(const HistoryMeta &meta, bool usable, int n) {
+  return ((usable ? meta.next_slot : 0) + n) % PERSIST_SLOTS;
+}
+
+// Puts one old point of sensor s into the first pass's window of its device (cache), as a batch would: a point of a sensor
+// or a row that v3 does not take is counted in `dropped`, one that is not valid in `invalid`; a window whose key holds another
+// window in `occupied` (a read of the window); a 25th epoch of a row in `dropped`. A point of a window below the cache's
+// window goes to back[] (at most DEV3_CHECK_BACK_WINDOWS, then `dropped`). A point of `only`, when it is not UINT32_MAX, is
+// the only one taken: the check of one window again. *lo and *hi follow the lowest and the highest window of the points.
+static void dev3_check_point_(Dev3Work &work, Dev3Cache &cache, int s, int kind, const HistEntry &entry, uint32_t only,
+                              uint32_t *back, int *n_back, uint32_t *lo, uint32_t *hi) {
+  const int p = dev3_persist_index_(s);
+  const int row = dev3_row_of_metric_(s, kind);
+  const uint32_t window = entry.epoch / DEV3_WINDOW_SECONDS;
+  if (only != UINT32_MAX && window != only) return;
+  if (p < 0 || row < 0 || row >= cache.metric_count) {
+    work.dropped++;
+    return;
+  }
+  if (!dev3_epoch_valid_(entry.epoch, work.now)) {
+    work.invalid++;
+    return;
+  }
+  if (window < *lo) *lo = window;
+  if (window > *hi) *hi = window;
+  if (cache.loaded && window < cache.window) {
+    for (int b = 0; b < *n_back; b++) {
+      if (back[b] == window) return;
+    }
+    if (*n_back >= DEV3_CHECK_BACK_WINDOWS) {
+      ESP_LOGE(TAG, "V3 migration: more than %d windows of %s out of time order", DEV3_CHECK_BACK_WINDOWS, PERSIST_DEVICE_IDS[p]);
+      work.dropped++;
+      return;
+    }
+    back[(*n_back)++] = window;
+    return;
+  }
+  if (!cache.loaded || window != cache.window) {
+    uint32_t held = UINT32_MAX;
+    maybe_yield_nvs_scan_(++work.ops);
+    if (dev3_window_load_(work.handle, PERSIST_DEVICE_IDS[p], window, cache.metric_count, cache.mark, &cache.win, &held) < 0) {
+      work.failed = true;
+      return;
+    }
+    cache.window = window;
+    cache.loaded = true;
+    if (held != UINT32_MAX) {
+      ESP_LOGE(TAG, "V3 migration: the key of window %u of %s holds window %u", (unsigned) window, PERSIST_DEVICE_IDS[p],
+               (unsigned) held);
+      work.occupied++;
+      return;
+    }
+  }
+  if (dev3_row_put_(cache.win.data[row], &cache.win.header.counts[row], DEV3_POINTS, entry.epoch, entry.value, true) < 0) {
+    work.dropped++;
+  }
+}
+
+// One read of every old segment for the device of sensor s, in the order of dev3_check_slot_(), each point through
+// dev3_check_point_(). Sensors without a persistent device are read too: any point of theirs is refused.
+static void dev3_check_scan_(Dev3Work &work, Dev3Cache &cache, SegmentSnapshot *snap, const HistoryMeta &meta, bool usable,
+                             int s, uint32_t only, uint32_t *back, int *n_back, uint32_t *lo, uint32_t *hi) {
+  for (int n = 0; n < PERSIST_SLOTS && !work.failed && work.dropped == 0 && work.invalid == 0 && work.occupied == 0; n++) {
+    maybe_yield_nvs_scan_(++work.ops);
+    const int read = dev3_old_segment_read_(work.handle, dev3_check_slot_(meta, usable, n), snap);
+    if (read < 0) {
+      work.failed = true;
+      break;
+    }
+    if (read == 0) continue;   // absent, or a blob that the old engine does not load: erased without its points, as v7.7.2.1 did not serve it
+    // the segment's points window by window from the lowest, both rows of a window together, as a batch puts them: a segment
+    // whose hour ends on a window's start reaches two windows
+    uint32_t from = 0;
+    for (;;) {
+      uint32_t w = UINT32_MAX;
+      for (int kind = 0; kind < 2; kind++) {
+        const HistEntry *entries = kind == HISTORY_SERIES_TEMP ? snap->temp[s] : snap->hum[s];
+        const int count = kind == HISTORY_SERIES_TEMP ? snap->temp_counts[s] : snap->hum_counts[s];
+        for (int j = 0; j < count; j++) {
+          const uint32_t pw = entries[j].epoch / DEV3_WINDOW_SECONDS;
+          if (entries[j].epoch != 0 && pw >= from && pw < w) w = pw;
+        }
+      }
+      if (w == UINT32_MAX) break;
+      for (int kind = 0; kind < 2; kind++) {
+        const HistEntry *entries = kind == HISTORY_SERIES_TEMP ? snap->temp[s] : snap->hum[s];
+        const int count = kind == HISTORY_SERIES_TEMP ? snap->temp_counts[s] : snap->hum_counts[s];
+        for (int j = 0; j < count; j++) {
+          if (entries[j].epoch != 0 && entries[j].epoch / DEV3_WINDOW_SECONDS == w) {
+            dev3_check_point_(work, cache, s, kind, entries[j], only, back, n_back, lo, hi);
+          }
+        }
+      }
+      from = w + 1;
+    }
+  }
+}
+
+// The first pass of a run (PLAN-089 (a)): reads hist_meta, every old segment and the v3 windows that their points go to, and
+// writes nothing. It refuses the run when a batch would refuse a point: a point that is not valid, of a sensor or a row that
+// v3 does not take, a window whose key holds another window, a row of a window that would hold more than DEV3_POINTS epochs.
+// For each sensor the pass keeps the window that its points reach in the cache, with the epochs of v3 and of the old points
+// merged; a point of a lower window (the clock went back) puts that window on a list, and each window of the list is checked
+// again at the end, by one more read of every segment. Two windows of one device that share a key (DEV3_KEY_WINDOWS
+// windows apart) would stop a batch: a device whose points and v3 range span that many windows is refused too, as
+// `occupied`. Returns 1 to go on; 0 for a refusal, counted in *state; -1 after an NVS error. Nothing is written or erased
+// in either case.
+static int dev3_migrate_check_(nvs_handle_t handle, uint32_t now, Dev3Cache *cache, SegmentSnapshot *snap,
+                               MigrationState *state) {
+  HistoryMeta meta;
+  const int usable = dev3_old_meta_read_(handle, &meta);
+  if (usable < 0) return -1;
+  Dev3Work work;
+  work.handle = handle;
+  work.now = now;
+  for (int s = 0; s < NUM_SENSORS && !work.failed; s++) {
+    const int p = dev3_persist_index_(s);
+    uint32_t back[DEV3_CHECK_BACK_WINDOWS];
+    int n_back = 0;
+    uint32_t lo = UINT32_MAX, hi = 0;
+    dev3_cache_init_(cache, p < 0 ? 0 : p);
+    if (p >= 0 && !dev3_meta_fetch_(work, p, *cache)) break;   // a key that holds another device's meta stops here too
+    dev3_check_scan_(work, *cache, snap, meta, usable == 1, s, UINT32_MAX, back, &n_back, &lo, &hi);
+    for (int b = 0; b < n_back && !work.failed && work.dropped == 0 && work.invalid == 0 && work.occupied == 0; b++) {
+      cache->loaded = false;
+      dev3_check_scan_(work, *cache, snap, meta, usable == 1, s, back[b], back, &n_back, &lo, &hi);
+    }
+    if (p >= 0 && cache->has_meta && lo != UINT32_MAX) {
+      if (cache->meta.oldest_window < lo) lo = cache->meta.oldest_window;
+      if (cache->meta.newest_window > hi) hi = cache->meta.newest_window;
+    }
+    if (!work.failed && lo != UINT32_MAX && hi - lo >= DEV3_KEY_WINDOWS) {
+      ESP_LOGE(TAG, "V3 migration: the windows of %s span %u windows: two of them would share a key", PERSIST_DEVICE_IDS[p],
+               (unsigned) (hi - lo + 1));
+      work.occupied++;
+    }
+    if (work.dropped != 0 || work.invalid != 0 || work.occupied != 0) break;
+  }
+  if (work.failed && !cache->collision) return -1;
+  return dev3_batch_ok_(work, state) ? 1 : 0;
+}
+
+// The entries that converting snapshots[0 .. n - 1] may need at most before the batch frees anything: a window blob for each
+// distinct sensor and window that their points reach, a meta for each sensor, the migration state and hist_meta (R11
+// re-audit, Astra H1).
+static uint32_t dev3_batch_need_(const SegmentSnapshot *snapshots, const bool *have, int n) {
+  static constexpr int MAX = DEV3_BATCH_SEGMENTS * 2 * PERSIST_POINTS_PER_SEGMENT;
+  uint32_t windows = 0;
+  for (int s = 0; s < NUM_SENSORS; s++) {
+    uint32_t seen[MAX];
+    int n_seen = 0;
+    for (int i = 0; i < n; i++) {
+      for (int kind = 0; have[i] && kind < 2; kind++) {
+        const HistEntry *entries = kind == HISTORY_SERIES_TEMP ? snapshots[i].temp[s] : snapshots[i].hum[s];
+        const int count = kind == HISTORY_SERIES_TEMP ? snapshots[i].temp_counts[s] : snapshots[i].hum_counts[s];
+        for (int j = 0; j < count; j++) {
+          if (entries[j].epoch == 0) continue;
+          const uint32_t w = entries[j].epoch / DEV3_WINDOW_SECONDS;
+          int k = 0;
+          while (k < n_seen && seen[k] != w) k++;
+          if (k == n_seen && n_seen < MAX) seen[n_seen++] = w;
+        }
+      }
+    }
+    windows += (uint32_t) n_seen;
+  }
+  return windows * dev_nvs_blob_entries_(sizeof(DeviceWindow)) + NUM_SENSORS * dev_nvs_blob_entries_(sizeof(DeviceWindowMeta)) +
+         dev_nvs_blob_entries_(sizeof(MigrationState)) + dev_nvs_blob_entries_(sizeof(HistoryMeta));
+}
+
+// The largest n, from `batch` down to 1, whose dev3_batch_need_() leaves dev3_min_free_() free; 0 when not even one segment
+// fits, and -1 after an NVS error.
+static int dev3_batch_fit_(const SegmentSnapshot *snapshots, const bool *have, int batch) {
+  nvs_stats_t stats{};
+  if (nvs_get_stats(HISTORY_PARTITION_LABEL, &stats) != ESP_OK) return -1;
+  const uint32_t floor = dev3_min_free_((uint32_t) stats.total_entries, false);
+  for (int n = batch; n > 0; n--) {
+    if (stats.free_entries >= floor + dev3_batch_need_(snapshots, have, n)) return n;
+  }
+  return 0;
+}
+
+// One batch of phase 1, under the lock. Returns 1 when the old engine holds more segments; 0 when it holds none (no meta,
+// a meta that v7.7.2.1 does not use, or no segment left); -1 when the run stops.
+static int dev3_migrate_old_batch_(nvs_handle_t handle, uint32_t now, Dev3Cache *cache, DeviceWindow *verify,
+                                   SegmentSnapshot *snapshots, Dev3Point *points, MigrationState *state) {
+  HistoryMeta meta;
+  const int usable = dev3_old_meta_read_(handle, &meta);
+  if (usable < 0) return -1;
+  if (usable == 0 || meta.valid_segments == 0) return 0;
+  int batch = meta.valid_segments < DEV3_BATCH_SEGMENTS ? meta.valid_segments : DEV3_BATCH_SEGMENTS;
+  const int oldest = (meta.next_slot + PERSIST_SLOTS - meta.valid_segments) % PERSIST_SLOTS;
+  Dev3Work work;
+  work.handle = handle;
+  work.now = now;
+  work.verify = verify;
+  bool have[DEV3_BATCH_SEGMENTS] = {};
+  for (int i = 0; i < batch; i++) {
+    maybe_yield_nvs_scan_(++work.ops);
+    const int read = dev3_old_segment_read_(handle, (oldest + i) % PERSIST_SLOTS, &snapshots[i]);
+    if (read < 0) return -1;   // nothing was written or erased
+    have[i] = read == 1;
+  }
+  // As many segments as the room takes, at least one (R11 re-audit, Astra H1): a batch never stops halfway for room.
+  const int fit = dev3_batch_fit_(snapshots, have, batch);
+  if (fit <= 0) {
+    if (fit == 0) {
+      state->no_room++;
+      ESP_LOGE(TAG, "V3 migration: not enough free entries for one old segment; nothing is written");
+    }
+    return -1;
+  }
+  batch = fit;
+  uint32_t converted = 0;
+  uint32_t unreadable = 0;
+  for (int i = 0; i < batch; i++) {
+    if (have[i]) converted++;
+    else unreadable++;
+  }
+  dev3_put_old_(work, cache, snapshots, have, batch, points, true);
+  if (!dev3_batch_ok_(work, state)) return -1;
+  meta.valid_segments = (uint16_t) (meta.valid_segments - batch);
+  if (!save_history_meta_(handle, meta)) return -1;
+  char key[12];
+  for (int i = 0; i < batch; i++) {
+    make_segment_key_((oldest + i) % PERSIST_SLOTS, key, sizeof(key));
+    maybe_yield_nvs_scan_(++work.ops);
+    const esp_err_t err = nvs_erase_key(handle, key);
+    if (err != ESP_OK && err != ESP_ERR_NVS_NOT_FOUND) {
+      ESP_LOGW(TAG, "V3 migration: erasing %s failed: %s; the end of phase 1 tries again", key, esp_err_to_name(err));
+    }
+  }
+  nvs_commit(handle);
+  state->old_segments += converted;
+  state->old_unreadable += unreadable;
+  state->points += work.points;
+  if (!dev3_mig_save_(handle, *state)) return -1;
+  return meta.valid_segments > 0 ? 1 : 0;
+}
+
+// The end of phase 1, after a read of hist_meta showed no segment left or a meta that v7.7.2.1 does not use. Every seg_NNN
+// key that is left is read once: an orphan of a cut after the save of hist_meta, whose points are in v3, or a segment that
+// hist_meta no longer counts (the old engine's boot restore lowers valid_segments when one of its newest segments does not
+// load, BUG-048). The keys are read in ring order from the newest (the slot before next_slot) to the oldest. A segment that
+// the old engine loads goes into v3 as a batch of phase 1 does, but with fill: its point takes only an epoch that v3
+// lacks. An orphan is older in ring order than every segment that phase 1 converted; a segment that BUG-048 left
+// uncounted is newer, so at an epoch that both hold the older value stays (no point is lost). Its windows are written
+// and compared, then it is erased and counted in old_segments. A segment that the old engine
+// does not load is erased and counted in old_unreadable: v7.7.2.1 did not serve it. Nothing is erased before its points
+// are in v3 (operator, 2026-12-12). Then hist_meta. Each batch of up to DEV3_BATCH_SEGMENTS keys holds the lock, and so does
+// the erase of hist_meta. false when the run stops: an NVS error, a failed write or compare, or a point that v3 does not
+// take, with nothing of that batch erased.
+static bool dev3_migrate_old_end_(nvs_handle_t handle, uint32_t now, Dev3Cache *cache, DeviceWindow *verify,
+                                  SegmentSnapshot *snapshots, Dev3Point *points, MigrationState *state) {
+  HistoryMeta meta;
+  const int usable = dev3_old_meta_read_(handle, &meta);
+  if (usable < 0) return false;
+  const int newest = ((usable == 1 ? meta.next_slot : 0) + PERSIST_SLOTS - 1) % PERSIST_SLOTS;
+  int n = 0;   // keys read
+  while (n < PERSIST_SLOTS) {
+    if (!dev3_lock_(portMAX_DELAY)) return false;
+    dev3_store_changed_();
+    Dev3Work work;
+    work.handle = handle;
+    work.now = now;
+    work.verify = verify;
+    int slots[DEV3_BATCH_SEGMENTS] = {};
+    bool have[DEV3_BATCH_SEGMENTS] = {};
+    int batch = 0;
+    int scanned = 0;   // the lock goes back after 64 slots, also when they are all absent (R11 external round, X28)
+    uint32_t converted = 0;
+    uint32_t unreadable = 0;
+    for (; n < PERSIST_SLOTS && batch < DEV3_BATCH_SEGMENTS && scanned < 64 && !work.failed; n++, scanned++) {
+      const int slot = (newest + PERSIST_SLOTS - n) % PERSIST_SLOTS;
+      maybe_yield_nvs_scan_(++work.ops);
+      bool absent = false;
+      const int read = dev3_old_segment_read_(handle, slot, &snapshots[batch], &absent);
+      if (read < 0) work.failed = true;   // nothing of this batch is erased
+      if (read < 0 || absent) continue;
+      have[batch] = read == 1;
+      if (read == 1) converted++;
+      else unreadable++;
+      slots[batch++] = slot;
+    }
+    dev3_put_old_(work, cache, snapshots, have, batch, points, false);
+    const bool ok = dev3_batch_ok_(work, state);
+    if (ok && batch > 0) {
+      char key[12];
+      for (int i = 0; i < batch; i++) {
+        make_segment_key_(slots[i], key, sizeof(key));
+        maybe_yield_nvs_scan_(++work.ops);
+        const esp_err_t err = nvs_erase_key(handle, key);
+        if (err != ESP_OK && err != ESP_ERR_NVS_NOT_FOUND) {
+          ESP_LOGE(TAG, "V3 migration: erasing %s failed: %s", key, esp_err_to_name(err));
+          work.failed = true;
+          break;
+        }
+      }
+      if (!work.failed && nvs_commit(handle) != ESP_OK) work.failed = true;
+      if (!work.failed) {
+        state->old_segments += converted;
+        state->old_unreadable += unreadable;
+        state->points += work.points;
+      }
+    }
+    dev3_store_changed_();   // at both ends of a batch, so that a read that overlaps it sees a change (X9)
+    dev3_unlock_();
+    if (!ok || work.failed || (batch > 0 && !dev3_mig_save_(handle, *state))) return false;
+  }
+  if (!dev3_lock_(portMAX_DELAY)) return false;
+  dev3_store_changed_();   // hist_meta goes: a read that overlaps it sees a change (R11 re-audit, Gemini F-11)
+  esp_err_t err = nvs_erase_key(handle, "hist_meta");
+  if (err == ESP_ERR_NVS_NOT_FOUND) err = ESP_OK;
+  if (err == ESP_OK) err = nvs_commit(handle);
+  dev3_store_changed_();
+  dev3_unlock_();
+  if (err != ESP_OK) ESP_LOGE(TAG, "V3 migration: erasing hist_meta failed: %s", esp_err_to_name(err));
+  return err == ESP_OK;
+}
+
+// One run of the migration, at the valid clock `now`. true: nothing is left and m3_mig says "done". false: it stopped;
+// m3_mig stays at "running", and the next hourly tick or the next boot starts another run.
+static bool dev3_migrate_run_(uint32_t now) {
+  nvs_handle_t handle;
+  MigrationState state;
+  if (nvs_open_from_partition(HISTORY_PARTITION_LABEL, HISTORY_NAMESPACE, NVS_READWRITE, &handle) != ESP_OK) {
+    dev3_mig_publish_(state, DEV3_VIEW_FAILED);
+    return false;
+  }
+  Dev3Cache *cache = new (std::nothrow) Dev3Cache();
+  DeviceWindow *verify = new (std::nothrow) DeviceWindow();
+  SegmentSnapshot *snapshots = new (std::nothrow) SegmentSnapshot[DEV3_BATCH_SEGMENTS];
+  Dev3Point *points = new (std::nothrow) Dev3Point[DEV3_BATCH_POINTS];
+  bool ok = cache != nullptr && verify != nullptr && snapshots != nullptr && points != nullptr;
+  const int loaded = ok ? dev3_mig_load_(handle, &state) : -1;
+  if (loaded < 0) ok = false;   // a state that cannot be read is never replaced: the next run tries again
+  if (ok && (loaded == 0 || state.state != DEV3_MIG_RUNNING)) {
+    state = MigrationState();
+    state.state = DEV3_MIG_RUNNING;
+    state.started_epoch = now;
+  }
+  state.dropped = 0;   // what stopped the last run, not this one
+  state.invalid = 0;
+  state.occupied = 0;
+  if (ok) ok = dev3_mig_save_(handle, state);
+  // "failed" is published only at the end of the run: the hourly tick starts the next run when it reads it.
+  dev3_mig_publish_(state, DEV3_VIEW_RUNNING);
+  const int old = ok ? dev3_key_exists_(handle, "hist_meta") : -1;
+  if (old == 1) {
+    // The first pass: nothing is written or erased before every point of the old store is known to go to v3.
+    const int checked = dev3_migrate_check_(handle, now, cache, snapshots, &state);
+    if (checked != 1) ok = false;
+    if (checked == 0) dev3_mig_save_(handle, state);   // what refused the run, also after a restart
+  }
+  int more = ok ? old : -1;
+  while (more == 1) {
+    if (!dev3_lock_(portMAX_DELAY)) {
+      more = -1;
+      break;
+    }
+    dev3_store_changed_();
+    more = dev3_migrate_old_batch_(handle, now, cache, verify, snapshots, points, &state);
+    dev3_store_changed_();
+    dev3_unlock_();
+    dev3_mig_publish_(state, DEV3_VIEW_RUNNING);
+  }
+  ok = ok && more == 0;
+  if (ok && old == 1) {
+    // Only here: a read of hist_meta showed no segment left, or a meta that v7.7.2.1 does not use.
+    ok = dev3_migrate_old_end_(handle, now, cache, verify, snapshots, points, &state);
+    dev3_mig_publish_(state, DEV3_VIEW_RUNNING);
+  }
+  if (ok) {
+    const uint32_t finished = dev3_clock_();
+    state.state = DEV3_MIG_DONE;
+    state.finished_epoch = finished != 0 ? finished : now;
+    ok = dev3_mig_save_(handle, state);
+  }
+  if (ok && dev3_lock_(portMAX_DELAY)) {
+    // The ranges of /api/storage-stats, which the next persist cycle would bring only an hour later.
+    for (int p = 0; p < PERSIST_DEVICE_COUNT; p++) {
+      DeviceWindowMeta meta;
+      if (dev3_meta_load_(handle, PERSIST_DEVICE_IDS[p], &meta) != 1) continue;
+      Dev3Status status = dev3_status_get_(p);
+      status.has_meta = true;
+      status.oldest_window = meta.oldest_window;
+      status.newest_window = meta.newest_window;
+      dev3_status_put_(p, status);
+    }
+    dev3_unlock_();
+  }
+  nvs_close(handle);
+  delete[] points;
+  delete[] snapshots;
+  delete verify;
+  delete cache;
+  dev3_mig_publish_(state, ok ? DEV3_VIEW_DONE : DEV3_VIEW_FAILED);
+  ESP_LOGI(TAG, "V3 migration %s: %u old segments (%u unreadable), %u points; refused: %u dropped, %u invalid, %u occupied, "
+           "%u for room", ok ? "done" : "stopped", (unsigned) state.old_segments, (unsigned) state.old_unreadable,
+           (unsigned) state.points, (unsigned) state.dropped, (unsigned) state.invalid, (unsigned) state.occupied,
+           (unsigned) state.no_room);
+  return ok;
+}
+
+// ── The v3 part of the history reader ──
+// The points of one row of a device's windows, from `window` to `top`, in ascending order.
+struct Dev3Cursor {
+  nvs_handle_t handle = 0;
+  const char *id = nullptr;
+  DeviceWindow *win = nullptr;
+  int *reads = nullptr;
+  uint32_t mark = 0;
+  uint32_t window = 0;   // the window that is loaded, or the next to load
+  uint32_t top = 0;      // the last window
+  int row = 0;
+  int pos = 0;
+  uint8_t metric_count = 0;
+  bool active = false;   // false: no v3 part, or its end
+  bool loaded = false;
+  bool error = false;    // an NVS error ended it
+};
+
+// The current point of the cursor, or nullptr at its end or after an NVS error. An absent window is an empty one.
+static const HistEntry *dev3_cursor_peek_(Dev3Cursor &cur) {
+  while (cur.active) {
+    if (cur.loaded && cur.pos < cur.win->header.counts[cur.row]) return &cur.win->data[cur.row][cur.pos];
+    if (cur.loaded) {
+      cur.loaded = false;
+      if (cur.window >= cur.top) {
+        cur.active = false;
+        break;
+      }
+      cur.window++;
+    }
+    maybe_yield_nvs_scan_(++*cur.reads);
+    if (dev3_window_load_(cur.handle, cur.id, cur.window, cur.metric_count, cur.mark, cur.win) < 0) {
+      cur.error = true;
+      cur.active = false;
+      break;
+    }
+    cur.loaded = true;
+    cur.pos = 0;
+  }
+  return nullptr;
+}
+
+// The history reader of both history routes (v7.7.2.2): the points of one metric of a device in ascending order of epoch,
+// each epoch once, from `since_epoch` on. It merges two streams and then adds RAM:
+//   - the legacy stream, while the migration has left something: the old engine's segments in ring order (the first
+//     NUM_SENSORS devices, metrics 0 and 1), then the ring in the order of its writes as the boot restore of v7.7.2.1 took
+//     them (dev_ring_order_()), through a filter that lets only rising epochs pass. The migration converts the old engine
+//     only: a ring stays and is read here after the migration too (PLAN-089);
+//   - the v3 windows of the device's range. A v3 point is sent before the first legacy point that is newer. At the same
+//     epoch an old point wins over v3, as the migration decides it, and v3 wins over a ring point;
+//   - then the points of RAM that are newer than everything sent.
+// A point that dev3_epoch_valid_() refuses is not sent and does not move the filter (PR #256, review C F1). It opens a
+// read-only handle of its own, writes nothing and yields between reads (Rule 40's conditions for a read in a handler).
+// It takes no lock: when a batch of the migration or an erase of the partition changed the store during the read, the
+// stream ends with -1, as after an NVS error, because points may be missing from it. Before the migration ends, the
+// legacy part is what v7.7.2.1 served, with one rising filter: a ring point inside a gap of the old engine, and a segment
+// that hist_meta no longer counts, are not sent until the migration has converted them (R11 external round, X10).
+// Returns the number of points sent, or -1 for bad arguments, a sink that refused a point, an NVS error, or a store that
+// changed during the read.
 static int dev_stream_history_(int device_index, int metric_index, uint32_t since_epoch, bool ram_only,
                                DevHistorySink sink, void *ctx) {
   if (sink == nullptr || device_index < 0 || device_index >= NUM_DEVICES) return -1;
@@ -2348,98 +4075,132 @@ static int dev_stream_history_(int device_index, int metric_index, uint32_t sinc
   const HistoryBuffer *history = device.metric_states[metric_index].history;
   if (history == nullptr) return -1;
 
+  const uint32_t now = dev3_clock_();
   uint32_t newest = 0;
   int sent = 0;
   auto emit = [&](const HistEntry &point) {
-    if (point.epoch < since_epoch || point.epoch <= newest) return true;
+    if (point.epoch < since_epoch || point.epoch <= newest || !dev3_epoch_valid_(point.epoch, now)) return true;
     if (!sink(ctx, point)) return false;
     newest = point.epoch;
     sent++;
     return true;
   };
 
+  const uint32_t changes = dev3_store_changes_();
   nvs_handle_t handle;
-  if (!ram_only && nvs_open_from_partition(HISTORY_PARTITION_LABEL, HISTORY_NAMESPACE, NVS_READONLY, &handle) == ESP_OK) {
+  // Only a partition without the namespace has no stored point; any other error of the open ends the stream, so that a
+  // client never takes RAM's points for the whole history (R11 external round, X5).
+  const esp_err_t open_err =
+      ram_only ? ESP_ERR_NVS_NOT_FOUND : nvs_open_from_partition(HISTORY_PARTITION_LABEL, HISTORY_NAMESPACE, NVS_READONLY, &handle);
+  if (open_err != ESP_OK && open_err != ESP_ERR_NVS_NOT_FOUND) return -1;
+  if (open_err == ESP_OK) {
     const bool complete = [&]() {
       int reads = 0;
-      int persist_index = 0;
-      while (persist_index < PERSIST_DEVICE_COUNT &&
-             std::strcmp(PERSIST_DEVICE_IDS[persist_index], device.id) != 0) persist_index++;
-      int row = 0;
-      for (int i = 0; i < metric_index; i++) {
-        if (device.metric_states[i].history != nullptr) row++;
+      const int persist_index = dev3_persist_index_(device_index);
+      const int row = dev3_row_of_metric_(device_index, metric_index);
+
+      // The v3 part: the windows from the device's oldest, or the window of since_epoch, to the window of a day ahead.
+      DeviceWindow window;
+      Dev3Cursor cur;
+      if (persist_index >= 0 && row >= 0 && row < PERSIST_METRIC_COUNTS[persist_index] && row < DEV3_METRICS) {
+        DeviceWindowMeta meta3;
+        maybe_yield_nvs_scan_(++reads);
+        const int loaded = dev3_meta_load_(handle, device.id, &meta3);
+        if (loaded < 0) return false;   // an NVS error, or the meta of another device id (a collision of the hash)
+        const uint32_t mark = dev3_layout_mark_(device_index);
+        if (loaded == 1 && meta3.metric_count == PERSIST_METRIC_COUNTS[persist_index] && meta3.layout_mark == mark) {
+          const uint32_t top = (now != 0 ? now / DEV3_WINDOW_SECONDS : meta3.newest_window) +
+                               DEV3_FUTURE_SECONDS / DEV3_WINDOW_SECONDS;
+          uint32_t low = meta3.oldest_window;
+          if (since_epoch / DEV3_WINDOW_SECONDS > low) low = since_epoch / DEV3_WINDOW_SECONDS;
+          if (top >= DEV3_KEY_WINDOWS && low < top - DEV3_KEY_WINDOWS + 1) low = top - DEV3_KEY_WINDOWS + 1;
+          if (low <= top) {
+            cur.handle = handle;
+            cur.id = device.id;
+            cur.win = &window;
+            cur.reads = &reads;
+            cur.mark = mark;
+            cur.window = low;
+            cur.top = top;
+            cur.row = row;
+            cur.metric_count = PERSIST_METRIC_COUNTS[persist_index];
+            cur.active = true;
+          }
+        }
       }
 
-      DeviceHistoryMeta meta;
-      const uint16_t mark = dev_layout_mark_(device_index);
-      bool have_ring = false;
-      if (persist_index < PERSIST_DEVICE_COUNT) {
-        maybe_yield_nvs_scan_(++reads);
-        have_ring = load_device_meta_(handle, device.id, &meta) == 1 &&
-                    std::strncmp(meta.device_id, device.id, sizeof(meta.device_id)) == 0 &&
-                    meta.metric_count == PERSIST_METRIC_COUNTS[persist_index] &&
-                    meta.points_per_segment == PERSIST_POINTS_PER_SEGMENT &&
-                    (meta.reserved == 0 || meta.reserved == mark) &&
-                    dev_row_buffer_(device_index, meta.metric_count - 1) != nullptr &&
-                    row < meta.metric_count &&
-                    dev_ring_consistent_(meta.max_slots, meta.next_slot, meta.valid_segments);
-      }
-
-      DeviceSegment segment;
-      const int ring_count = have_ring ? meta.valid_segments : 0;
-      const int ring_start = have_ring ? (meta.next_slot + meta.max_slots - ring_count) % meta.max_slots : 0;
-      const bool unmarked_ok = (meta.reserved_tail[0] & DEV_META_MARKED_RING) == 0;
-      auto read_ring = [&](int index) {
-        const int slot = (ring_start + index) % meta.max_slots;
-        const NvsKey key = device_segment_key_(device.id, slot);
-        size_t size = sizeof(segment);
-        maybe_yield_nvs_scan_(++reads);
-        if (nvs_get_blob(handle, key.s, &segment, &size) != ESP_OK || size != sizeof(segment) ||
-            !dev_segment_valid_(segment, meta.metric_count, mark, unmarked_ok)) return false;
-        return dev_segment_newest_(segment) <= meta.last_persist_epoch ||
-               (meta.reserved == 0 && slot != meta.next_slot);
+      // One point of the legacy stream: the v3 points before it go first.
+      uint32_t legacy_newest = 0;
+      auto legacy = [&](const HistEntry &point, bool wins) {
+        if (point.epoch <= legacy_newest || !dev3_epoch_valid_(point.epoch, now)) return true;
+        legacy_newest = point.epoch;
+        const HistEntry *v3 = dev3_cursor_peek_(cur);
+        while (v3 != nullptr && v3->epoch < point.epoch) {
+          if (!emit(*v3)) return false;
+          cur.pos++;
+          v3 = dev3_cursor_peek_(cur);
+        }
+        if (v3 != nullptr && v3->epoch == point.epoch) {
+          const HistEntry kept = wins ? point : *v3;
+          cur.pos++;
+          return emit(kept);
+        }
+        return emit(point);
       };
 
-      // Keep the first contributing segment while streaming the older history.
-      int first_ring = 0;
-      uint32_t cut = 0;
-      for (; first_ring < ring_count; first_ring++) {
-        if (!read_ring(first_ring) || segment.counts[row] == 0) continue;
-        cut = segment.data[row][0].epoch;
-        for (int i = 1; i < segment.counts[row]; i++) {
-          if (segment.data[row][i].epoch < cut) cut = segment.data[row][i].epoch;
-        }
-        break;
-      }
-
-      if (device_index < NUM_SENSORS && metric_index < 2 && (cut == 0 || since_epoch < cut)) {
+      if (device_index < NUM_SENSORS && metric_index < 2) {
         HistoryMeta old_meta;
         maybe_yield_nvs_scan_(++reads);
-        if (load_history_meta_(handle, &old_meta)) {
+        const int usable = dev3_old_meta_read_(handle, &old_meta);
+        if (usable < 0) return false;
+        if (usable == 1) {
           const int oldest = (old_meta.next_slot + PERSIST_SLOTS - old_meta.valid_segments) % PERSIST_SLOTS;
           SegmentSnapshot snapshot;
           for (int i = 0; i < old_meta.valid_segments; i++) {
             maybe_yield_nvs_scan_(++reads);
-            if (!load_snapshot_from_handle_(handle, (oldest + i) % PERSIST_SLOTS, &snapshot)) continue;
+            const int read = dev3_old_segment_read_(handle, (oldest + i) % PERSIST_SLOTS, &snapshot);
+            if (read < 0) return false;
+            if (read == 0) continue;
             const HistEntry *entries = metric_index == 0 ? snapshot.temp[device_index] : snapshot.hum[device_index];
             const int count = metric_index == 0 ? snapshot.temp_counts[device_index] : snapshot.hum_counts[device_index];
             for (int p = 0; p < count; p++) {
-              if ((cut == 0 || entries[p].epoch < cut) && !emit(entries[p])) return false;
+              if (!legacy(entries[p], true)) return false;
             }
           }
         }
       }
 
-      for (int i = first_ring; i < ring_count; i++) {
-        if (i != first_ring && !read_ring(i)) continue;
-        for (int p = 0; p < segment.counts[row]; p++) {
-          if (!emit(segment.data[row][p])) return false;
+      if (persist_index >= 0 && row >= 0) {
+        DeviceHistoryMeta meta;
+        maybe_yield_nvs_scan_(++reads);
+        const int ring = load_device_meta_(handle, device.id, &meta);
+        if (ring < 0) return false;
+        if (ring == 1 && dev_ring_usable_(meta, persist_index, device_index) && row < meta.metric_count) {
+          const uint16_t mark = dev_layout_mark_(device_index);
+          DeviceSegment segment;
+          DevRingOrder order;
+          maybe_yield_nvs_scan_(++reads);
+          if (!dev_ring_order_(handle, device.id, meta, mark, &segment, &order)) return false;
+          for (int i = 0; i < order.count; i++) {
+            maybe_yield_nvs_scan_(++reads);
+            const int read = dev_ring_read_(handle, device.id, meta, mark, order, i, &segment);
+            if (read < 0) return false;
+            if (read != 1) continue;
+            for (int p = 0; p < segment.counts[row]; p++) {
+              if (!legacy(segment.data[row][p], false)) return false;
+            }
+          }
         }
       }
-      return true;
+
+      for (const HistEntry *v3 = dev3_cursor_peek_(cur); v3 != nullptr; v3 = dev3_cursor_peek_(cur)) {
+        if (!emit(*v3)) return false;
+        cur.pos++;
+      }
+      return !cur.error;
     }();
     nvs_close(handle);
-    if (!complete) return -1;
+    if (!complete || changes != dev3_store_changes_()) return -1;
   }
 
   for (int i = 0; i < history->count(); i++) {
@@ -2509,6 +4270,38 @@ static_assert(dev_ring_consistent_(dev_ring_plan_(24, 0, 24, 119).max_slots, dev
               dev_ring_consistent_(dev_ring_plan_(119, 10, 10, 24).max_slots, dev_ring_plan_(119, 10, 10, 24).next_slot, dev_ring_plan_(119, 10, 10, 24).valid_segments),
               "every ring of the plan is consistent");
 
+// ── Phase 7 compile-time test of the v3 store (v7.7.2.2): a supplied test; do not change it ──
+static_assert(p7_key_is_(device3_meta_key_("office"), "m3_aa8eba31"), "v3 meta key of office");
+static_assert(p7_key_is_(device3_meta_key_("wan_ping"), "m3_7a81c392"), "v3 meta key of wan_ping");
+static_assert(p7_key_is_(device3_window_key_("office", 0), "d3_aa8eba31_000"), "v3 window key, window 0");
+static_assert(p7_key_is_(device3_window_key_("office", 4096), "d3_aa8eba31_000"), "a window 4,096 windows later shares the key");
+static_assert(p7_key_is_(device3_window_key_("office", 83340), "d3_aa8eba31_58c"), "v3 window key of epoch 1,800,144,000");
+static_assert(p7_key_is_(device3_window_key_("wan_ping", 4095), "d3_7a81c392_fff"), "v3 window key, the last key");
+static_assert(p7_key_is_(device3_meta_key_(""), "") && p7_key_is_(device3_window_key_(nullptr, 0), ""), "no id, no v3 key");
+static_assert(dev_nvs_blob_entries_(sizeof(DeviceWindow)) == 15, "a window blob uses 15 entries");
+static_assert(dev_nvs_blob_entries_(sizeof(DeviceWindowMeta)) == 4 && dev_nvs_blob_entries_(sizeof(MigrationState)) == 4,
+              "a v3 meta and the migration state use 4 entries each");
+static_assert(sizeof(DeviceWindow) > 384 && sizeof(DeviceWindow) <= 416,
+              "a window blob fills 13 data entries: the rest of a page takes it whole or is below 400 bytes");
+static_assert(dev3_min_free_(16128, false) == 128 * 6 + DEV_PERSIST_MIN_FREE_ENTRIES && dev3_min_free_(16128, true) == 1272 &&
+              dev3_min_free_(129024, true) == 6648 && dev3_min_free_(129024, false) == 1024 * 6 + DEV_PERSIST_MIN_FREE_ENTRIES,
+              "the free entries that v3 leaves: the page tails, and 2 pages or what a migration needs");
+static_assert(dev3_epoch_valid_(1704067200u, 0) && !dev3_epoch_valid_(1704067199u, 0) && !dev3_epoch_valid_(0, 0),
+              "no point before 2024");
+static_assert(dev3_epoch_valid_(1800086400u, 1800000000u) && !dev3_epoch_valid_(1800086401u, 1800000000u) &&
+              dev3_epoch_valid_(1790000000u, 1800000000u), "at most a day ahead of a valid clock");
+static_assert(dev3_epoch_valid_(2000000000u, 0) && dev3_epoch_valid_(2000000000u, 1000), "a clock that is not valid refuses nothing");
+static_assert(dev3_result_name_(DEV3_OK)[0] == 'o' && dev3_result_name_(DEV3_BUSY)[0] == 'b' &&
+              dev3_result_name_(200)[0] == 'u' && dev3_view_name_(DEV3_VIEW_DONE)[0] == 'd' &&
+              dev3_view_name_(DEV3_VIEW_NONE)[0] == 'n' && dev3_view_name_(200)[0] == 'n', "result and state names");
+static constexpr bool dev3_metric_counts_ok_() {
+  for (int i = 0; i < PERSIST_DEVICE_COUNT; i++) {
+    if (PERSIST_METRIC_COUNTS[i] < 1 || PERSIST_METRIC_COUNTS[i] > DEV3_METRICS) return false;
+  }
+  return true;
+}
+static_assert(dev3_metric_counts_ok_(),
+              "v3 holds 1 or 2 metrics of each persistent device: this manifest has a device with another count (PLAN-067)");
 // ═══════════════════════════════════════════════════════════════════
 // health-check.h — Periodic telemetry task (Phase 7 Step v7.7.1.0)
 // Source fragment: firmware/core/health-check.h
@@ -2620,6 +4413,63 @@ static void schedule_delete_data_() {
     ESP_LOGE(TAG, "schedule_delete_data_: xTaskCreate failed (ret=%d)", (int)ret);
     s_delete_data_in_progress = false;
   }
+}
+
+// ── Deferred management task: the migration to v3 (v7.7.2.2, PLAN-067) ────
+// The migration writes and erases NVS, so it runs on a task of its own (Rule 40). It waits for a valid clock, because a
+// point is placed and judged by its time.
+
+static void dev3_migration_task_(void *) {
+  uint32_t now = dev3_clock_();
+  while (now == 0) {
+    vTaskDelay(pdMS_TO_TICKS(5000));
+    now = dev3_clock_();
+  }
+  dev3_migrate_run_(now);
+  vTaskDelete(nullptr);
+}
+
+// Starts the migration when something is left for it; otherwise it shows the state that an earlier run saved. Called at
+// boot, after the restores (`retry` false), and by the hourly tick (`retry` true), which acts only after a run that stopped.
+// It holds the v3 lock and reads the view under it, so that it never overlaps the erase of a delete and the hourly writer
+// sees "waiting" before it writes (R11 re-audit, Gemini F-04); the hourly tick does not wait for the lock: it tries again an
+// hour later. One probe of the store decides (Astra M2, Gemini F-12): an NVS error shows "failed", never "none".
+static void schedule_history_migration_(bool retry) {
+  if (!dev3_lock_(retry ? 0 : portMAX_DELAY)) return;
+  uint8_t view = DEV3_VIEW_NONE;
+  dev3_mig_get_(&view);
+  if (retry && view != DEV3_VIEW_FAILED) {
+    dev3_unlock_();
+    return;
+  }
+  MigrationState saved;
+  int probe = -1;
+  nvs_handle_t handle;
+  const esp_err_t err = nvs_open_from_partition(HISTORY_PARTITION_LABEL, HISTORY_NAMESPACE, NVS_READONLY, &handle);
+  if (err == ESP_ERR_NVS_NOT_FOUND) {
+    probe = 0;   // no namespace yet: no key
+  } else if (err == ESP_OK) {
+    probe = dev3_migration_probe_(handle, &saved);
+    nvs_close(handle);
+  } else {
+    // The store cannot be read: "failed", so that the hourly writer keeps the migration's room and the next hourly tick
+    // tries again (R11 external round, X6).
+    ESP_LOGE(TAG, "schedule_history_migration_: nvs_open_from_partition failed: %s", esp_err_to_name(err));
+  }
+  if (probe < 0) {
+    dev3_mig_publish_(saved, DEV3_VIEW_FAILED);
+  } else if (probe == 0) {
+    const bool done = saved.state == DEV3_MIG_DONE;
+    dev3_mig_publish_(done ? saved : MigrationState(), done ? DEV3_VIEW_DONE : DEV3_VIEW_NONE);
+  } else {
+    // "waiting" before the task exists: from here on the hourly writer writes nothing until the run ends.
+    dev3_mig_publish_(saved, DEV3_VIEW_WAITING);
+    if (xTaskCreate(dev3_migration_task_, "hist_mig3", 8192, nullptr, 1, nullptr) != pdPASS) {
+      ESP_LOGE(TAG, "schedule_history_migration_: xTaskCreate failed");
+      dev3_mig_publish_(saved, DEV3_VIEW_FAILED);
+    }
+  }
+  dev3_unlock_();
 }
 
 
