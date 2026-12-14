@@ -72,7 +72,7 @@ class HistoryWebHandler : public AsyncWebHandler {
     }
 
     if (request->method() == HTTP_OPTIONS) {
-      return is_post_or_options_route_(p);
+      return is_post_or_options_route_(p) || is_device_delete_route_(p);
     }
 
     if (request->method() == HTTP_POST) {
@@ -84,12 +84,13 @@ class HistoryWebHandler : public AsyncWebHandler {
       return is_post_or_options_route_(p);
     }
 
-#if AGGREGATOR_ENABLED
     if (request->method() == HTTP_DELETE) {
+      if (is_device_delete_route_(p)) return true;
+#if AGGREGATOR_ENABLED
       if (strncmp(p, "/api/aggregator/satellite/",
                   AGGREGATOR_SATELLITE_ROUTE_PREFIX_LEN) == 0) return true;
-    }
 #endif
+    }
 
     return false;
   }
@@ -172,17 +173,21 @@ class HistoryWebHandler : public AsyncWebHandler {
       return;
     }
 
-#if AGGREGATOR_ENABLED
     if (request->method() == HTTP_DELETE) {
+      if (is_device_delete_route_(p)) {
+        handle_delete_device_history_(request, p + DEVICE_DELETE_PREFIX_LEN);
+        return;
+      }
+#if AGGREGATOR_ENABLED
       if (strncmp(p, "/api/aggregator/satellite/",
                   AGGREGATOR_SATELLITE_ROUTE_PREFIX_LEN) == 0) {
         handle_delete_satellite_(request);
         return;
       }
+#endif
       request->send(404);
       return;
     }
-#endif
     // Route GET to POST-only aggregator endpoints — handlers return 405 (BUG-078 T4)
 #if AGGREGATOR_ENABLED
       if (strncmp(p, "/api/aggregator/add-satellite", 29) == 0) {
@@ -293,6 +298,14 @@ class HistoryWebHandler : public AsyncWebHandler {
 
   static int64_t now_ms_() {
     return esp_timer_get_time() / 1000;
+  }
+
+  static constexpr size_t DEVICE_DELETE_PREFIX_LEN = sizeof("/api/v2/history/") - 1;
+
+  bool is_device_delete_route_(const char *p) const {
+    if (p == nullptr || strncmp(p, "/api/v2/history/", DEVICE_DELETE_PREFIX_LEN) != 0) return false;
+    const char *id = p + DEVICE_DELETE_PREFIX_LEN;
+    return *id != '\0' && strchr(id, '/') == nullptr;
   }
 
   static std::string trim_copy_(const std::string &input) {
@@ -688,6 +701,10 @@ class HistoryWebHandler : public AsyncWebHandler {
       send_json_error_(request, 503, "Migration in progress", 30);
       return;
     }
+    if (dev3_delete_reserved_()) {
+      send_json_error_(request, 409, "Delete in progress", 30);
+      return;
+    }
 
     httpd_req_t *raw_req = static_cast<httpd_req_t *>(*request);
     httpd_resp_set_type(raw_req, "text/plain");
@@ -807,27 +824,43 @@ class HistoryWebHandler : public AsyncWebHandler {
     schedule_reboot_();
   }
 
+  bool send_delete_refusal_(AsyncWebServerRequest *request, uint8_t admit) const {
+    switch (admit) {
+      case DEV3_ADMIT_OK: return false;
+      case DEV3_ADMIT_UNKNOWN: send_json_error_(request, 404, "Unknown device"); break;
+      case DEV3_ADMIT_LOCKED: send_json_error_(request, 409, "History store busy", 30); break;
+      case DEV3_ADMIT_MIGRATION: send_json_error_(request, 409, "Migration not done"); break;
+      case DEV3_ADMIT_RESERVED: send_json_error_(request, 409, "Delete already in progress"); break;
+      default: send_json_error_(request, 500, "Delete not admitted"); break;
+    }
+    return true;
+  }
+
+  void send_delete_accepted_(AsyncWebServerRequest *request, const char *device_id, int persist_index) const {
+    char body[144];
+    snprintf(body, sizeof(body), "{\"ok\":true,\"device_id\":\"%s\",\"state\":\"scheduled\",\"message\":\"Delete scheduled\"}",
+             device_id);
+    auto *resp = request->beginResponse(202, "application/json", std::string(body));
+    add_common_headers_(resp);
+    request->send(resp);
+    schedule_delete_data_(persist_index);
+  }
+
   void handle_delete_data_(AsyncWebServerRequest *request) const {
     if (!authenticate_management_(request)) return;
+    if (send_delete_refusal_(request, dev3_delete_admit_(DEV3_DELETE_ALL))) return;
+    send_delete_accepted_(request, "*", DEV3_DELETE_ALL);
+  }
 
-    if (dev3_migration_active_()) {
-      send_json_error_(request, 409, "Migration in progress");
+  void handle_delete_device_history_(AsyncWebServerRequest *request, const char *device_id) const {
+    if (!authenticate_management_(request)) return;
+    const int persist_index = dev3_persist_index_of_(device_id);
+    if (persist_index < 0) {
+      send_json_error_(request, 404, "Unknown device");
       return;
     }
-
-    if (s_delete_data_in_progress) {
-      send_json_error_(request, 409, "Delete already in progress");
-      return;
-    }
-    s_delete_data_in_progress = true;
-
-    // Respond immediately — NVS erase deferred to delete_data_task_
-    auto *resp = request->beginResponseStream("application/json");
-    add_common_headers_(resp);
-    resp->print("{\"ok\":true,\"message\":\"History clearing scheduled\"}");
-    request->send(resp);
-
-    schedule_delete_data_();
+    if (send_delete_refusal_(request, dev3_delete_admit_(persist_index))) return;
+    send_delete_accepted_(request, PERSIST_DEVICE_IDS[persist_index], persist_index);
   }
 
 
@@ -1383,7 +1416,55 @@ class HistoryWebHandler : public AsyncWebHandler {
   }
 
 
+  void handle_device_key_count_(AsyncWebServerRequest *request, const std::string &device_id) const {
+    if (!authenticate_management_(request)) return;
+    const int persist_index = dev3_persist_index_of_(device_id.c_str());
+    if (persist_index < 0) {
+      send_json_error_(request, 404, "Unknown device");
+      return;
+    }
+    const char *id = PERSIST_DEVICE_IDS[persist_index];
+    const NvsKey meta3 = device3_meta_key_(id);
+    unsigned counts[5] = {};
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open_from_partition(HISTORY_PARTITION_LABEL, HISTORY_NAMESPACE, NVS_READONLY, &handle);
+    if (err == ESP_OK) {
+      size_t reads = 0;
+      nvs_iterator_t iterator = nullptr;
+      err = nvs_entry_find_in_handle(handle, NVS_TYPE_ANY, &iterator);
+      while (err == ESP_OK) {
+        nvs_entry_info_t info;
+        err = nvs_entry_info(iterator, &info);
+        maybe_yield_nvs_scan_(++reads);
+        if (err != ESP_OK) break;
+        ++counts[dev3_delete_key_class_(info.key, meta3.s)];
+        err = nvs_entry_next(&iterator);
+      }
+      nvs_release_iterator(iterator);
+      nvs_close(handle);
+    }
+    if (err != ESP_ERR_NVS_NOT_FOUND && err != ESP_OK) {
+      send_json_error_(request, 500, "NVS read failed");
+      return;
+    }
+
+    httpd_req_t *raw_req = static_cast<httpd_req_t *>(*request);
+    httpd_resp_set_type(raw_req, "application/json");
+    httpd_resp_set_hdr(raw_req, "Cache-Control", "no-store");
+    char chunk[160];
+    int chunk_pos = snprintf(chunk, sizeof(chunk),
+                             "{\"ok\":true,\"device\":\"%s\",\"d3\":%u,\"ds\":%u,\"dm\":%u,\"m3\":%u,\"total\":%u}",
+                             id, counts[1], counts[2], counts[3], counts[4],
+                             counts[1] + counts[2] + counts[3] + counts[4]);
+    err = flush_chunk_buffer_(raw_req, chunk, &chunk_pos);
+    finalize_chunked_response_(raw_req, "Device key count", err);
+  }
+
   void handle_storage_stats_(AsyncWebServerRequest *request) const {
+    if (request->hasParam("keys")) {
+      handle_device_key_count_(request, request->getParam("keys")->value());
+      return;
+    }
     uint32_t nvs_size = find_partition_size_bytes_(
         "nvs", ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_NVS);
     uint32_t otadata_size = find_partition_size_bytes_(
@@ -1555,8 +1636,14 @@ class HistoryWebHandler : public AsyncWebHandler {
              "\"points\":%u,\"dropped\":%u,\"invalid\":%u,\"occupied\":%u,",
              (unsigned) mig.points, (unsigned) mig.dropped, (unsigned) mig.invalid, (unsigned) mig.occupied);
     append(num);
-    snprintf(num, sizeof(num), "\"started\":%u,\"finished\":%u},\"devices\":[",
+    snprintf(num, sizeof(num), "\"started\":%u,\"finished\":%u},",
              (unsigned) mig.started_epoch, (unsigned) mig.finished_epoch);
+    append(num);
+    const Dev3DeleteStatus deletion = dev3_delete_get_(nullptr);
+    const int p = deletion.persist_index;
+    snprintf(num, sizeof(num), "\"delete\":{\"state\":\"%s\",\"device\":\"%s\",\"erased\":%u,\"failed\":%u,\"finished\":%u},\"devices\":[",
+             dev3_delete_state_name_(deletion.state), p >= 0 && p < PERSIST_DEVICE_COUNT ? PERSIST_DEVICE_IDS[p] : "*",
+             (unsigned) deletion.erased, (unsigned) deletion.failed, (unsigned) deletion.finished_epoch);
     append(num);
     for (int i = 0; i < PERSIST_DEVICE_COUNT; i++) {
       const Dev3Status st = dev3_status_get_(i);
@@ -1733,6 +1820,10 @@ class HistoryWebHandler : public AsyncWebHandler {
     if (dev3_migration_running_()) {
       // The migration moves points between the stores: a stream read now could miss some.
       send_json_error_(request, 503, "Migration in progress", 30);
+      return;
+    }
+    if (dev3_delete_reserved_()) {
+      send_json_error_(request, 409, "Delete in progress", 30);
       return;
     }
 

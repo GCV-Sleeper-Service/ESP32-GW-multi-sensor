@@ -278,17 +278,22 @@ static bool save_history_meta_(nvs_handle_t handle, const HistoryMeta &meta) {
   return true;
 }
 
-static bool clear_persisted_history_() {
+static bool clear_persisted_history_(bool *erased = nullptr) {
+  if (erased != nullptr) *erased = false;
   esp_err_t err = nvs_flash_erase_partition(HISTORY_PARTITION_LABEL);
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "nvs_flash_erase_partition(%s) failed: %s",
              HISTORY_PARTITION_LABEL, esp_err_to_name(err));
     return false;
   }
+  if (erased != nullptr) {
+    *erased = true;
+  } else {
+    clear_runtime_histories_();
+  }
   err = ensure_history_nvs_ready_();
   if (err != ESP_OK) return false;
 
-  clear_runtime_histories_();
   ESP_LOGW(TAG, "History partition '%s' cleared", HISTORY_PARTITION_LABEL);
   return true;
 }
@@ -2025,32 +2030,183 @@ static uint32_t dev3_store_changes_() {
   return changes;
 }
 
-// After the erase of the partition: no device has a result or a range, and no migration is left.
-static void dev3_history_erased_() {
-  for (int i = 0; i < PERSIST_DEVICE_COUNT; i++) dev3_status_put_(i, Dev3Status());
-  dev3_mig_publish_(MigrationState(), DEV3_VIEW_NONE);
-}
+enum Dev3DeleteState : uint8_t {
+  DEV3_DEL_NONE = 0, DEV3_DEL_SCHEDULED = 1, DEV3_DEL_RUNNING = 2, DEV3_DEL_DONE = 3, DEV3_DEL_FAILED = 4, DEV3_DEL_REFUSED = 5,
+};
+static constexpr int DEV3_DELETE_ALL = -1;
+struct Dev3DeleteStatus {
+  uint32_t finished_epoch = 0;
+  uint16_t erased = 0;
+  uint16_t failed = 0;
+  int16_t persist_index = DEV3_DELETE_ALL;
+  uint8_t state = DEV3_DEL_NONE;
+};
+static Dev3DeleteStatus g_dev3_delete = {};
+static bool g_dev3_delete_reserved = false;
+static bool g_dev3_mig_known = false;
 
-// The delete task's start and end (R11 external round, X9). The erase holds the v3 lock, so that it never runs inside a
-// persist cycle or a batch of the migration, and it counts as a change of the store, so that a history read in progress
-// ends with an error. It never runs without the lock, nor while a task of the migration waits for the clock or runs:
-// dev3_delete_begin_() then holds nothing and returns false.
-static bool dev3_delete_begin_() {
-  const bool locked = dev3_lock_(portMAX_DELAY);
-  if (!locked || dev3_migration_active_()) {
-    if (locked) dev3_unlock_();
-    ESP_LOGE(TAG, "delete_data task: the v3 lock is not available or a migration waits or runs; nothing is erased");
-    return false;
+static constexpr const char *dev3_delete_state_name_(uint8_t state) {
+  switch (state) {
+    case DEV3_DEL_SCHEDULED: return "scheduled";
+    case DEV3_DEL_RUNNING: return "running";
+    case DEV3_DEL_DONE: return "done";
+    case DEV3_DEL_FAILED: return "failed";
+    case DEV3_DEL_REFUSED: return "refused";
+    default: return "none";
   }
-  dev3_store_changed_();
-  return true;
 }
 
-// `erased`: the partition was erased, also when it could not be started again after (R11 re-audit, Gemini F-22).
-static void dev3_delete_end_(bool erased) {
-  if (erased) dev3_history_erased_();
-  dev3_store_changed_();
-  dev3_unlock_();
+static Dev3DeleteStatus dev3_delete_get_(bool *reserved) {
+  portENTER_CRITICAL(&g_dev_persist_status_mux);
+  const Dev3DeleteStatus status = g_dev3_delete;
+  if (reserved != nullptr) *reserved = g_dev3_delete_reserved;
+  portEXIT_CRITICAL(&g_dev_persist_status_mux);
+  return status;
+}
+
+static void dev3_delete_put_(const Dev3DeleteStatus &status, bool reserved) {
+  portENTER_CRITICAL(&g_dev_persist_status_mux);
+  g_dev3_delete = status;
+  g_dev3_delete_reserved = reserved;
+  portEXIT_CRITICAL(&g_dev_persist_status_mux);
+}
+
+static bool dev3_delete_reserved_() {
+  bool reserved;
+  dev3_delete_get_(&reserved);
+  return reserved;
+}
+
+enum Dev3Admit : uint8_t {
+  DEV3_ADMIT_OK = 0, DEV3_ADMIT_UNKNOWN = 1, DEV3_ADMIT_LOCKED = 2, DEV3_ADMIT_MIGRATION = 3, DEV3_ADMIT_RESERVED = 4,
+};
+
+static constexpr bool dev3_delete_view_ok_(int persist_index, uint8_t view) {
+  if (persist_index == DEV3_DELETE_ALL) return view != DEV3_VIEW_WAITING && view != DEV3_VIEW_RUNNING;
+  return view == DEV3_VIEW_NONE || view == DEV3_VIEW_DONE;
+}
+
+static int dev3_persist_index_of_(const char *device_id) {
+  if (device_id == nullptr || *device_id == '\0') return -1;
+  for (int p = 0; p < PERSIST_DEVICE_COUNT; ++p) {
+    if (std::strcmp(PERSIST_DEVICE_IDS[p], device_id) == 0) return p;
+  }
+  return -1;
+}
+
+static int dev3_delete_key_class_(const char *key, const char *meta3) {
+  if (key == nullptr || meta3 == nullptr || std::strlen(meta3) != 11) return 0;
+  const size_t length = std::strlen(key);
+  if (length != 11 && length != 15) return 0;
+  if (std::memcmp(key + 2, meta3 + 2, 9) != 0) return 0;
+  if (length == 11) {
+    if (std::memcmp(key, "dm", 2) == 0) return 3;
+    return std::memcmp(key, "m3", 2) == 0 ? 4 : 0;
+  }
+  if (key[11] != '_') return 0;
+  for (int i = 12; i < 15; ++i) {
+    const char digit = key[i];
+    if (!(digit >= '0' && digit <= '9') && !(digit >= 'a' && digit <= 'f')) return 0;
+  }
+  if (std::memcmp(key, "d3", 2) == 0) return 1;
+  return std::memcmp(key, "ds", 2) == 0 ? 2 : 0;
+}
+
+template <typename Meta>
+static int dev3_delete_owner_(nvs_handle_t handle, const char *key, uint32_t magic, uint16_t version, const char *id) {
+  Meta meta;
+  size_t size = sizeof(meta);
+  const esp_err_t err = nvs_get_blob(handle, key, &meta, &size);
+  if (err == ESP_ERR_NVS_NOT_FOUND) return 0;
+  if (err != ESP_OK || size != sizeof(meta) || meta.magic != magic || meta.version != version) return -1;
+  meta.device_id[sizeof(meta.device_id) - 1] = '\0';
+  return std::strcmp(meta.device_id, id) == 0 ? 1 : -1;
+}
+
+static constexpr int DEV3_DELETE_BATCH = 32;
+static bool dev3_delete_class_(nvs_handle_t handle, const char *meta3, int cls, uint16_t *erased, uint16_t *failed) {
+  size_t calls = 0;
+  while (true) {
+    NvsKey keys[DEV3_DELETE_BATCH];
+    int count = 0;
+    nvs_iterator_t iterator = nullptr;
+    esp_err_t err = nvs_entry_find_in_handle(handle, NVS_TYPE_ANY, &iterator);
+    while (err == ESP_OK) {
+      nvs_entry_info_t info;
+      err = nvs_entry_info(iterator, &info);
+      maybe_yield_nvs_scan_(++calls);
+      if (err != ESP_OK) break;
+      if (dev3_delete_key_class_(info.key, meta3) == cls) {
+        std::memcpy(keys[count++].s, info.key, sizeof(NvsKey::s));
+        if (count == DEV3_DELETE_BATCH) break;
+      }
+      err = nvs_entry_next(&iterator);
+    }
+    nvs_release_iterator(iterator);
+    if (err != ESP_OK && err != ESP_ERR_NVS_NOT_FOUND) return false;
+    if (count == 0) return true;
+
+    bool erase_failed = false;
+    for (int i = 0; i < count; ++i) {
+      maybe_yield_nvs_scan_(++calls);
+      err = nvs_erase_key(handle, keys[i].s);
+      if (err == ESP_OK) {
+        ++*erased;
+      } else if (err != ESP_ERR_NVS_NOT_FOUND) {
+        ++*failed;
+        erase_failed = true;
+        break;
+      }
+    }
+    const esp_err_t commit = nvs_commit(handle);
+    if (erase_failed) return false;
+    if (commit != ESP_OK) {
+      ++*failed;
+      return false;
+    }
+  }
+}
+
+static uint8_t dev3_delete_device_(int persist_index, uint16_t *erased, uint16_t *failed) {
+  const char *id = PERSIST_DEVICE_IDS[persist_index];
+  nvs_handle_t handle;
+  const esp_err_t err = nvs_open_from_partition(HISTORY_PARTITION_LABEL, HISTORY_NAMESPACE, NVS_READWRITE, &handle);
+  if (err == ESP_ERR_NVS_NOT_FOUND) return DEV3_DEL_DONE;
+  if (err != ESP_OK) return DEV3_DEL_FAILED;
+
+  const NvsKey meta3 = device3_meta_key_(id);
+  const int v3_owner = dev3_delete_owner_<DeviceWindowMeta>(handle, meta3.s, DEV3_MAGIC, DEV3_VERSION, id);
+  const int ring_owner = dev3_delete_owner_<DeviceHistoryMeta>(handle, device_meta_key_(id).s, DEV_HIST_MAGIC, DEV_HIST_VERSION, id);
+  if (v3_owner < 0 || ring_owner < 0) {
+    nvs_close(handle);
+    return DEV3_DEL_REFUSED;
+  }
+  const bool ok =
+      (v3_owner == 0 || dev3_delete_class_(handle, meta3.s, 1, erased, failed)) &&
+      (ring_owner == 0 || (dev3_delete_class_(handle, meta3.s, 2, erased, failed) &&
+                           dev3_delete_class_(handle, meta3.s, 3, erased, failed))) &&
+      (v3_owner == 0 || dev3_delete_class_(handle, meta3.s, 4, erased, failed));
+  nvs_close(handle);
+  return ok ? DEV3_DEL_DONE : DEV3_DEL_FAILED;
+}
+
+static void dev3_delete_clear_ram_(int persist_index) {
+  if (persist_index == DEV3_DELETE_ALL) {
+    clear_runtime_histories_();
+    for (int i = 0; i < PERSIST_DEVICE_COUNT; ++i) {
+      dev3_status_put_(i, Dev3Status());
+      dev_persist_status_put_(i, DevicePersistStatus());
+    }
+    dev3_mig_publish_(MigrationState(), DEV3_VIEW_NONE);
+    return;
+  }
+  const int device_index = find_device_index_(PERSIST_DEVICE_IDS[persist_index]);
+  for (int row = 0; row < 2; ++row) {
+    HistoryBuffer *history = dev_row_buffer_(device_index, row);
+    if (history != nullptr) history->clear();
+  }
+  dev3_status_put_(persist_index, Dev3Status());
+  dev_persist_status_put_(persist_index, DevicePersistStatus());
 }
 
 // One device's window in RAM while the persist path or the migration changes it, with the device's meta.
@@ -3441,6 +3597,8 @@ static int dev_stream_history_(int device_index, int metric_index, uint32_t sinc
   for (int i = 0; i < history->count(); i++) {
     if (!emit(history->at_logical(i))) return -1;
   }
+  // v7.7.2.3 (H7): a delete admitted or run since the start: the answer ends without its last chunk, as on a changed store.
+  if (changes != dev3_store_changes_() || dev3_delete_reserved_()) return -1;
   return sent;
 }
 
