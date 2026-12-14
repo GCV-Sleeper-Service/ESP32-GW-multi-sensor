@@ -83,6 +83,24 @@ if [[ "${1:-}" == "--check" ]]; then
         echo "FAIL: HTTP_DELETE handler registration is missing."
         FAIL=1
     fi
+    if grep -q 'config\.max_open_sockets = 4;' "$TARGET_DIR/web_server_idf.cpp"; then
+        echo "OK: socket cap patch is applied"
+    else
+        echo "FAIL: Socket cap patch (BUG-084) is missing."
+        FAIL=1
+    fi
+    if grep -q 'httpd_queue_work(s_stream_lru_hd, stream_lru_refresh, nullptr)' "$TARGET_DIR/web_server_idf.cpp"; then
+        echo "OK: event stream LRU patch is applied"
+    else
+        echo "FAIL: Event stream LRU patch (BUG-084) is missing."
+        FAIL=1
+    fi
+    if grep -q 'status = "202 Accepted";' "$TARGET_DIR/web_server_idf.cpp"; then
+        echo "OK: 202 Accepted patch is applied"
+    else
+        echo "FAIL: 202 Accepted patch (v7.7.2.3) is missing."
+        FAIL=1
+    fi
     if [[ "$FAIL" -eq 0 ]]; then
         echo "    $TARGET_DIR/web_server_idf.cpp"
 
@@ -92,7 +110,10 @@ if [[ "${1:-}" == "--check" ]]; then
         LOCAL="$TARGET_DIR/web_server_idf.cpp"
         DIFF_COUNT=$(diff \
             <(sed -e '/config\.stack_size = 16384;/d' \
-                  -e '/PATCH2-BEGIN/,/PATCH2-END/d' "$LOCAL") \
+                  -e '/PATCH2-BEGIN/,/PATCH2-END/d' \
+                  -e '/PATCH3-BEGIN/,/PATCH3-END/d' \
+                  -e '/PATCH4-BEGIN/,/PATCH4-END/d' \
+                  -e '/PATCH5-BEGIN/,/PATCH5-END/d' "$LOCAL") \
             "$UPSTREAM" | grep -c '^[<>]' || true)
         if [[ "$DIFF_COUNT" -gt 0 ]]; then
             echo "WARNING: Upstream web_server_idf.cpp has diverged ($DIFF_COUNT line differences)."
@@ -198,19 +219,149 @@ PYEOF
     fi
 fi
 
+# ── Patch 3: socket cap for boards without PSRAM (BUG-084, #224) ─────────────
+if grep -q 'config\.max_open_sockets = 4;' "$CPP_FILE"; then
+    echo "Patch 3 (socket cap) already present — skipping."
+else
+    if ! grep -q '  config.lru_purge_enable = true;' "$CPP_FILE"; then
+        echo "ERROR: Cannot find the lru_purge_enable anchor in $CPP_FILE"
+        exit 1
+    fi
+    sed -i '/  config.lru_purge_enable = true;/a\  // PATCH3-BEGIN: BUG-084 socket cap (#224)\n#if !defined(CONFIG_SPIRAM)\n  config.max_open_sockets = 4;  // PATCHED: BUG-084 — a board without PSRAM crashed under 8 connections; 4 held\n#endif\n  // PATCH3-END: BUG-084 socket cap' "$CPP_FILE"
+    if grep -q 'config\.max_open_sockets = 4;' "$CPP_FILE"; then
+        echo "Patch 3 (socket cap) applied successfully."
+    else
+        echo "ERROR: Patch 3 (socket cap) application failed."
+        exit 1
+    fi
+fi
+
+# ── Patch 4: an open event stream counts as used (BUG-084, #224) ─────────────
+if grep -q 'httpd_queue_work(s_stream_lru_hd, stream_lru_refresh, nullptr)' "$CPP_FILE"; then
+    echo "Patch 4 (event stream LRU) already present — skipping."
+else
+    python3 - "$CPP_FILE" << 'PYEOF'
+import sys
+
+path = sys.argv[1]
+with open(path, 'r') as f:
+    content = f.read()
+
+anchor = 'bool AsyncEventSource::loop() {\n'
+before = """// PATCH4-BEGIN: BUG-084 an open event stream counts as used (#224)
+// PATCHED: BUG-084 — httpd counts a socket as used only when a request on it ends, and an event stream gets no request
+// after its GET, so the LRU purge of a full server closes the stream first and the browser waits its retry of 30 s.
+// Every 250 ms the main loop notes each open stream (its socket and its session) and queues ONE work item with
+// httpd_queue_work(); in the httpd task the item counts a socket as used only while it still belongs to that session
+// (httpd_sess_get_ctx), so a closed or reused socket is never promoted. One item at most is queued: the next only after it
+// ran, or 250 ms after the queue refused it; never on age alone. A lost item stops the refresh, and the purge then works as
+// without this patch. One event source per server: WebServer::events_.
+static constexpr int STREAM_LRU_MAX = 8;
+static httpd_handle_t s_stream_lru_hd = nullptr;
+static int s_stream_lru_fd[STREAM_LRU_MAX] = {};
+static void *s_stream_lru_ctx[STREAM_LRU_MAX] = {};
+static int s_stream_lru_n = 0;
+static std::atomic<bool> s_stream_lru_pending{false};
+static void stream_lru_refresh(void * /*unused*/) {
+  for (int i = 0; i < s_stream_lru_n; i++) {
+    if (httpd_sess_get_ctx(s_stream_lru_hd, s_stream_lru_fd[i]) == s_stream_lru_ctx[i]) {
+      httpd_sess_update_lru_counter(s_stream_lru_hd, s_stream_lru_fd[i]);
+    }
+  }
+  s_stream_lru_pending.store(false);
+}
+// PATCH4-END: BUG-084 an open event stream counts as used
+"""
+after = """  // PATCH4-BEGIN: BUG-084 an open event stream counts as used (#224)
+  static uint32_t stream_lru_ms = 0;  // PATCHED: BUG-084 — see stream_lru_refresh()
+  if (millis() - stream_lru_ms >= 250 && !s_stream_lru_pending.load()) {
+    stream_lru_ms = millis();
+    int n = 0;
+    for (auto *ses : this->sessions_) {
+      const int fd = ses->fd_.load();
+      if (fd == 0 || n >= STREAM_LRU_MAX) continue;
+      s_stream_lru_hd = ses->hd_;
+      s_stream_lru_fd[n] = fd;
+      s_stream_lru_ctx[n] = ses;
+      n++;
+    }
+    if (n > 0) {
+      s_stream_lru_n = n;
+      s_stream_lru_pending.store(true);
+      if (httpd_queue_work(s_stream_lru_hd, stream_lru_refresh, nullptr) != ESP_OK) s_stream_lru_pending.store(false);
+    }
+  }
+  // PATCH4-END: BUG-084 an open event stream counts as used
+"""
+
+if content.count(anchor) != 1:
+    print("ERROR: anchor 'bool AsyncEventSource::loop() {' not found once", file=sys.stderr)
+    sys.exit(1)
+
+content = content.replace(anchor, before + anchor + after, 1)
+with open(path, 'w') as f:
+    f.write(content)
+print("Patch 4 (event stream LRU) applied successfully.")
+PYEOF
+fi
+
+# ── Patch 5: 202 Accepted in the status switch (v7.7.2.3) ────────────────────
+if grep -q 'status = "202 Accepted";' "$CPP_FILE"; then
+    echo "Patch 5 (202 Accepted) already present — skipping."
+else
+    python3 - "$CPP_FILE" << 'PYEOF'
+import sys
+
+path = sys.argv[1]
+with open(path, 'r') as f:
+    content = f.read()
+
+anchor = """    case 200:
+      status = HTTPD_200;
+      break;
+"""
+patch = """    // PATCH5-BEGIN: 202 Accepted (v7.7.2.3)
+    case 202:
+      status = "202 Accepted";  // PATCHED: v7.7.2.3 — both deletes answer 202; the default below maps it to 500
+      break;
+    // PATCH5-END: 202 Accepted
+"""
+
+if content.count(anchor) != 1:
+    print("ERROR: the anchor of 'case 200:' not found once", file=sys.stderr)
+    sys.exit(1)
+
+content = content.replace(anchor, anchor + patch, 1)
+with open(path, 'w') as f:
+    f.write(content)
+print("Patch 5 (202 Accepted) applied successfully.")
+PYEOF
+fi
+
 # ── Record metadata ───────────────────────────────────────────────────────────
 ESPHOME_VERSION=$(esphome version 2>/dev/null || echo "unknown")
 cat > "$TARGET_DIR/PATCH_INFO.md" << EOF
 # web_server_idf local component override
 
 ## What
-Two patches to \`web_server_idf.cpp\`, method \`AsyncWebServer::begin()\`:
+Five patches to \`web_server_idf.cpp\`: Patches 1 to 3 in \`AsyncWebServer::begin()\`, Patch 4 at
+\`AsyncEventSource::loop()\`, Patch 5 in the status switch of \`AsyncWebServerRequest::send()\`:
 
 **Patch 1 — Stack size (BUG-076):** \`config.stack_size = 16384\` after \`HTTPD_DEFAULT_CONFIG()\`
 
 **Patch 2 — DELETE handler (BUG-079):** Register an \`HTTP_DELETE\` URI handler so
 ESP-IDF httpd routes DELETE requests to the AsyncWebServer handler chain instead
 of returning a plain-text 405 "Specified method is invalid for this resource".
+
+**Patch 3 — Socket cap (BUG-084, #224):** \`config.max_open_sockets = 4\` after
+\`config.lru_purge_enable = true\`, only when \`CONFIG_SPIRAM\` is not defined (boards without
+PSRAM: C3, C6). Boards with PSRAM keep ESP-IDF's default of 7.
+
+**Patch 4 — Event stream LRU (BUG-084, #224):** every 250 ms, \`AsyncEventSource::loop()\` queues one work
+item with \`httpd_queue_work()\`, on every board; in the httpd task it calls \`httpd_sess_update_lru_counter()\` for each
+open event stream whose socket still belongs to its session (\`httpd_sess_get_ctx()\`). At most one item is queued.
+
+**Patch 5 — 202 Accepted (v7.7.2.3):** \`case 202\` maps to \`"202 Accepted"\`; without it the switch's default sends 500.
 
 ## Why
 
@@ -230,12 +381,27 @@ before calling any \`canHandle()\` or \`handleRequest()\` on our handler objects
 Adding an explicit DELETE handler registration routes DELETE requests through the
 same \`request_handler\` path as GET (no body to read).
 
+### Patch 3 — Socket cap
+BUG-084: a board without PSRAM crashed under 8 concurrent HTTP connections; 4 held.
+ESP-IDF's default is 7 open sockets. With LRU purge on, a new connection beyond the
+cap closes the least recently used one instead of opening an eighth.
+
+### Patch 4 — Event stream LRU
+ESP-IDF counts a socket as used only when a request on it ends. The dashboard's event stream
+(\`/events\`) gets no request after its GET, so at the cap of Patch 3 it became the least recently
+used socket and a new connection (the aggregator polls with a new connection each time) closed it;
+the browser then waits the stream's retry of 30 s. With Patch 4 the purge closes an idle socket.
+A burst of requests that ends on every other socket within 250 ms of a refresh, followed by a new connection, can
+still close the stream; the browser then reconnects after 30 s.
+
 ## Reference
 - BUG-075, BUG-076 (stack size)
 - LESSON-OPS-100, LESSON-OPS-101 (stack size)
 - Critical Rules 40, 41 (stack size)
 - BUG-079 (DELETE handler)
 - LESSON-OPS-108, LESSON-OPS-109 (DELETE handler)
+- BUG-084, issue #224 (socket cap, event stream LRU)
+- R12 external round, H1 (202 Accepted), H3 (one work item, session check)
 
 ## Upstream source
 - ESPHome version: ${ESPHOME_VERSION}

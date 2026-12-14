@@ -54,7 +54,13 @@ if [[ -z "${ESP_USER:-}" || -z "${ESP_PASS:-}" ]]; then
     echo "ERROR: ESP_USER and ESP_PASS must be set in your shell (SEC-003). This script holds no login." >&2
     exit 2
 fi
-AUTH="${ESP_USER}:${ESP_PASS}"
+# curl gets the login as a config on its stdin (curl -K -), never in its arguments, which the process list shows (R12, H8).
+# printf is a bash builtin: it starts no process. A backslash or a double quote in the login is escaped for curl's config.
+curl_auth() {
+    local u="${ESP_USER//\\/\\\\}" p="${ESP_PASS//\\/\\\\}"
+    u="${u//\"/\\\"}"; p="${p//\"/\\\"}"
+    printf 'user = "%s:%s"\n' "$u" "$p" | curl -K - "$@"
+}
 BASE="http://${TARGET}"
 WAVES=5
 MIN_WM=999999
@@ -94,7 +100,7 @@ echo "-----------------------------------------------------------"
 echo ""
 
 echo "-- Pre-stress baseline --"
-BASELINE=$(curl -s --max-time 15 -u "$AUTH" "${BASE}/api/status/full")
+BASELINE=$(curl_auth -s --max-time 15 "${BASE}/api/status/full")
 if [[ -z "$BASELINE" ]]; then
     echo "ERROR: Could not reach ${BASE}/api/status/full"
     echo "       Is the board online and running project firmware?"
@@ -126,7 +132,7 @@ for wave in $(seq 1 "$WAVES"); do
     WAVE_PIDS=()
     WAVE_STATUSES=()
     for endpoint in "${WAVE_ENDPOINTS[@]}"; do
-        curl -s --max-time 15 -u "$AUTH" "${BASE}/${endpoint}" -o /dev/null &
+        curl_auth -s --max-time 15 "${BASE}/${endpoint}" -o /dev/null &
         WAVE_PIDS+=($!)
     done
 
@@ -144,7 +150,7 @@ for wave in $(seq 1 "$WAVES"); do
 
     sleep 2
 
-    POST=$(curl -s --max-time 15 -u "$AUTH" "${BASE}/api/status/full")
+    POST=$(curl_auth -s --max-time 15 "${BASE}/api/status/full")
     if [[ -z "$POST" ]]; then
         echo "  ERROR: Board unreachable after wave ${wave}. Likely crashed (BUG-084 heap exhaustion)."
         echo "  Aborting remaining waves."
