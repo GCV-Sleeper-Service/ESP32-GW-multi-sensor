@@ -239,9 +239,16 @@ cycle PASS
 proxy PASS: .191 serves 94 points of .189's office/temp, 23.8 h
 ```
 
-Satellite provisioning passed after the device work and `git status --short` returned no paths. The .184 24-hour reading is due from 02:31:31 PST on December 14. It is pending.
+Satellite provisioning passed after the device work and `git status --short` returned no paths. The .184 24-hour reading passed on December 14.
 
-The .184 and .173 cycle checks ran at 10:06 PST on their original upload boots, about 7 hours and 35 minutes and 7 hours and 21 minutes after the respective migration readings. They establish successful later persists and preserved history. The first hourly writes were unobserved. The .191 proxy transcript establishes the matching history response. Its reported firmware version remains to be confirmed by the operator.
+The .184 and .173 cycle checks ran at 10:06 PST on their original upload boots, about 7 hours and 35 minutes and 7 hours and 21 minutes after the respective migration readings. They establish successful later persists and preserved history. The first hourly writes were unobserved. The operator accepted the cycle evidence with the passing 24-hour check. The .191 proxy transcript establishes the matching history response. The operator separately read `"version": "v7.7.2.1"` on December 13.
+
+### 5.8 .184 24-hour check
+
+```text
+c6day: 192.168.120.184 on v7.7.2.2, uptime 87457 s, 87304 s after the line of dev 192.168.120.184 after; migration done; 4 devices ok, unchanged or empty with writes_failed 0; min_free_heap 128164 B, at least 1,024 B; free_heap 130332 B, at 2026-12-14T10:46:35Z
+c6day PASS
+```
 
 ## Stops and resumptions
 
