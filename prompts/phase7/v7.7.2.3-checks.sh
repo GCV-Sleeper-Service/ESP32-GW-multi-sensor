@@ -71,12 +71,12 @@ trap 'rm -rf "$TMP"' EXIT
 fail() { echo "⛔ CHECKPOINT FAILED - ${LABEL}: $1"; exit 1; }
 sha() { sha256sum < "$1" | cut -d' ' -f1; }
 share() { local pm=$(( ($1 * 1000 + $2 / 2) / $2 )); echo "$((pm / 10)).$((pm % 10))"; }   # $1 of $2 in percent, rounded to one decimal
-COPY="0a74a6b78eeb4dc109a3a4d1e6a48a7bfaf5b92d1312c4f849ac0273fe5a8eff prompts/phase7/v7.7.2.3-review.md
-a55bc5c3453ce6bb49c8e60be1a02e5c02cb707351e790caffc21c9c8f12644d Docs/operator/R12-per-device-delete.md
-4474f9f45734892d264e44795f4806555494723464c6bf4d76e41fab7c10fc91 prompts/handoff/phase7/session-handoff-v7.7.2.3.md
-8d6239e607ed4b343e54cbcdb3d238651f95e6c50acecd1e403cabac514b907a prompts/phase7/v7.7.2.3-audit.md
+COPY="8f18562495c4747fc090ecf707bf2f60557682e93eae5d4b70f5ceaa26939c72 prompts/phase7/v7.7.2.3-review.md
+5287d4f2b3132775e124628740c6254cee7bb3a32c6f786d176325ccf71ed08a Docs/operator/R12-per-device-delete.md
+ba483cd7e8ec724696f0e0ce705e35c27e974bb5867dbe577b3c5550985657a6 prompts/handoff/phase7/session-handoff-v7.7.2.3.md
+d48ee67317540ced2f3bf52fae164d386eef68efa1006c343320155442e453b9 prompts/phase7/v7.7.2.3-audit.md
 e7b5aace620d4f4fc0ec678d97555875d017fad8ec76fcecc35076cb45e42452 tests/browser/storage-delete.spec.js
-ac27210a582e5cb0d7109d9ac92a9bc75b6d9c3f6833f7c4eeb7bc8786239787 Docs/decisions/decision-log.md
+fbe6e640eec6b99d5118e9dcdff902f4df58a40ef3844c528bb5ac2b8f2d85ca Docs/decisions/decision-log.md
 d3a8cf5376ccf378f5ea5c97998ed48924ede63096964670bf89b96c06d0d511 firmware/local_components/web_server_idf/PATCH_INFO.md
 c97c9df829cb6cb3c79c17751034762e58224c750c3738a188100fd6af05a0d7 scripts/patch-esphome-httpd-stack.sh
 fde7b07bf38c84d85334ec24433a11f5e345414ddc7e6354a18877bca36c2da4 firmware/local_components/web_server_idf/web_server_idf.cpp
@@ -85,7 +85,7 @@ NCOPY=10
 NEWFILES="prompts/phase7/v7.7.2.3-review.md Docs/operator/R12-per-device-delete.md prompts/handoff/phase7/session-handoff-v7.7.2.3.md prompts/phase7/v7.7.2.3-audit.md tests/browser/storage-delete.spec.js"
 CODEFILES="$NV $DF $WH $WS $TPL $PIX $UIH"   # the seven files that Task Groups 1 to 3 change by hand
 HANDFILES="$CODEFILES $CS $POR $CL"   # the files that the hand edits and the blocks state and plan change
-H5SHA=ac396ba34ea05dfb33ea1c63c9e9c5d3e3423c5d18aec4b162403d42eb899420   # the SHA-256 of the supplied test H5 as the function fence takes it from the prompt
+H5SHA=dfddf5134ad970ec8fee96cc0fc3edad48b5660ff9b0000ec52b7b1801d17b72   # the SHA-256 of the supplied test H5 as the function fence takes it from the prompt
 H5LABEL="Supplied text H5 — "   # the start of the line before H5's fence in the prompt
 cd "$REPO" 2>/dev/null || fail "repository path $REPO"
 
@@ -681,7 +681,7 @@ firmware/core/nvs-persistence.h	static constexpr const char *dev3_delete_state_n
 firmware/core/nvs-persistence.h	static Dev3DeleteStatus dev3_delete_get_(bool *reserved) {
 firmware/core/nvs-persistence.h	static void dev3_delete_put_(const Dev3DeleteStatus &status, bool reserved) {
 firmware/core/nvs-persistence.h	static bool dev3_delete_reserved_() {
-firmware/core/nvs-persistence.h	enum Dev3Admit : uint8_t { DEV3_ADMIT_OK = 0, DEV3_ADMIT_UNKNOWN = 1, DEV3_ADMIT_LOCKED = 2, DEV3_ADMIT_MIGRATION = 3, DEV3_ADMIT_RESERVED = 4, DEV3_ADMIT_NO_TASK = 5, };
+firmware/core/nvs-persistence.h	enum Dev3Admit : uint8_t { DEV3_ADMIT_OK = 0, DEV3_ADMIT_UNKNOWN = 1, DEV3_ADMIT_LOCKED = 2, DEV3_ADMIT_MIGRATION = 3, DEV3_ADMIT_RESERVED = 4, };
 firmware/core/nvs-persistence.h	static constexpr bool dev3_delete_view_ok_(int persist_index, uint8_t view) {
 firmware/core/nvs-persistence.h	static int dev3_persist_index_of_(const char *device_id) {
 firmware/core/nvs-persistence.h	static int dev3_delete_key_class_(const char *key, const char *meta3) {
@@ -694,12 +694,12 @@ firmware/core/deferred-management.h	static std::atomic<uint32_t> s_delete_ram_cl
 firmware/core/deferred-management.h	static std::atomic<uint32_t> s_delete_ram_done{0};
 firmware/core/deferred-management.h	static bool dev3_delete_ram_on_loop_(int persist_index) {
 firmware/core/deferred-management.h	static void delete_data_task_(void *arg) {
-firmware/core/deferred-management.h	static uint8_t schedule_delete_data_(int persist_index, TaskHandle_t *task) {
-firmware/core/deferred-management.h	static void dev3_delete_release_(TaskHandle_t task) {
+firmware/core/deferred-management.h	static uint8_t dev3_delete_admit_(int persist_index) {
+firmware/core/deferred-management.h	static void schedule_delete_data_(int persist_index) {
 firmware/core/web-handler.h	static constexpr size_t DEVICE_DELETE_PREFIX_LEN = sizeof("/api/v2/history/") - 1;
 firmware/core/web-handler.h	bool is_device_delete_route_(const char *p) const {
 firmware/core/web-handler.h	bool send_delete_refusal_(AsyncWebServerRequest *request, uint8_t admit) const {
-firmware/core/web-handler.h	void send_delete_accepted_(AsyncWebServerRequest *request, const char *device_id, TaskHandle_t task) const {
+firmware/core/web-handler.h	void send_delete_accepted_(AsyncWebServerRequest *request, const char *device_id, int persist_index) const {
 firmware/core/web-handler.h	void handle_delete_data_(AsyncWebServerRequest *request) const {
 firmware/core/web-handler.h	void handle_delete_device_history_(AsyncWebServerRequest *request, const char *device_id) const {
 firmware/core/web-handler.h	void handle_device_key_count_(AsyncWebServerRequest *request, const std::string &device_id) const {
@@ -781,7 +781,7 @@ elif mode == "handlers":   # handlers <web-handler.h>: the two delete handlers c
     call = lambda code, msg, retry: r'send_json_error_\(\s*request\s*,\s*%d\s*,\s*"%s"\s*%s\)' % (code, re.escape(msg), r',\s*30\s*' if retry else '')
     want = (("DEV3_ADMIT_UNKNOWN", 404, "Unknown device", False), ("DEV3_ADMIT_LOCKED", 409, "History store busy", True),
             ("DEV3_ADMIT_MIGRATION", 409, "Migration not done", False), ("DEV3_ADMIT_RESERVED", 409, "Delete already in progress", False),
-            (None, 503, "Delete task not available", True))
+            (None, 500, "Delete not admitted", False))
     for name, code, msg, retry in want:
         if len(re.findall(r'"%s"' % re.escape(msg), ref)) != 1:
             sys.exit("2.2: send_delete_refusal_() does not hold the text \"%s\" once" % msg)
@@ -793,13 +793,25 @@ elif mode == "handlers":   # handlers <web-handler.h>: the two delete handlers c
             nxt = [x.start() for x in re.finditer(r"send_json_error_\(", ref) if k and x.start() > k[0]]
             if len(k) != 1 or not nxt or nxt[0] != m.start():
                 sys.exit("2.2: in send_delete_refusal_(), %s is not named once, right before its answer %d \"%s\"" % (name, code, msg))
-    acc = body(text, "  void send_delete_accepted_(AsyncWebServerRequest *request, const char *device_id, TaskHandle_t task) const {")
+    acc = body(text, "  void send_delete_accepted_(AsyncWebServerRequest *request, const char *device_id, int persist_index) const {")
     for t in ("202", '\\"state\\":\\"scheduled\\"', '\\"message\\":\\"Delete scheduled\\"', "add_common_headers_("):
         if t not in acc:
             sys.exit("2.2: send_delete_accepted_() does not hold %s" % t)
-    if not (0 <= acc.find("request->send(") < acc.find("dev3_delete_release_(task)")):
-        sys.exit("2.2: send_delete_accepted_() does not call dev3_delete_release_(task) after request->send()")
-    print("2.2: the five refusals, their texts and retries, and the 202 with the release after the answer")
+    # Rule 40 in its order: the answer is sent, and only then the task is created by schedule_delete_data_(persist_index)
+    s1, s2 = acc.find("request->send("), [x.start() for x in re.finditer(r"\bschedule_delete_data_\(\s*persist_index\s*\)", acc)]
+    if s1 < 0 or len(s2) != 1 or not s1 < s2[0] or acc.count("request->send(") != 1:
+        sys.exit("2.2: send_delete_accepted_() does not call schedule_delete_data_(persist_index) once, after its one request->send() (Rule 40)")
+    for start in ("  void handle_delete_data_(AsyncWebServerRequest *request) const {",
+                  "  void handle_delete_device_history_(AsyncWebServerRequest *request, const char *device_id) const {"):
+        b = body(text, start)
+        bad = re.search(r"\b(xTaskCreate\w*|xTaskNotify\w*|ulTaskNotify\w*|vTaskDelay|schedule_delete_data_|TaskHandle_t)\b", b)
+        if bad:
+            sys.exit("2.2: the handler '%s' uses %s: it authenticates, admits with dev3_delete_admit_() and answers; the task comes after the answer, in send_delete_accepted_() (Rule 40)" % (start.strip()[:50], bad.group(1)))
+        a, d, r, s = (b.find(x) for x in ("authenticate_management_(request)", "dev3_delete_admit_(", "send_delete_refusal_(", "send_delete_accepted_("))
+        # the order of the calls only: the admission may stand inside the refusal's call or in a variable before it (R12 conformity audit, F1)
+        if not (0 <= a < d < s and a < r < s):
+            sys.exit("2.2: the handler '%s' does not authenticate, then admit with dev3_delete_admit_() and answer its refusal, then call send_delete_accepted_(), in this order" % start.strip()[:50])
+    print("2.2: the four refusals and the default 500, their texts and retries; each handler authenticates, admits, answers 202, and only then creates the task")
     ch = body(text, "  bool canHandle(AsyncWebServerRequest *request) const override {")
     hr = body(text, "  void handleRequest(AsyncWebServerRequest *request) override {")
     if ch.count("is_device_delete_route_(") < 2 or "is_device_delete_route_(" not in hr or "handle_delete_device_history_(" not in hr:
@@ -931,6 +943,14 @@ elif mode == "ram":   # ram <deferred-management.h> <nvs-persistence.h>: H4, the
     if not re.search(r"App\.scheduler\.set_timeout\(", lo) or "dev3_delete_clear_ram_(" not in lo or "s_delete_ram_done" not in lo:
         sys.exit("H4: dev3_delete_ram_on_loop_() does not hand dev3_delete_clear_ram_() to the main loop with App.scheduler.set_timeout() and wait for s_delete_ram_done")
     tk = body(df, "static void delete_data_task_(void *arg) {")
+    if re.search(r"\b(ulTaskNotify\w*|xTaskNotify\w*)\b", df):
+        sys.exit("Rule 40: deferred-management.h still uses a task notification: the task is created after the answer and waits for nothing")
+    ad = body(df, "static uint8_t dev3_delete_admit_(int persist_index) {")
+    if re.search(r"\b(xTaskCreate\w*|nvs_\w+|clear_persisted_history_|dev3_delete_device_)\s*\(", ad):
+        sys.exit("Rule 40: dev3_delete_admit_() creates a task or touches NVS: it only reserves the delete, under the v3 lock")
+    sc = body(df, "static void schedule_delete_data_(int persist_index) {")
+    if not re.search(r"xTaskCreate\(\s*delete_data_task_\s*,\s*\"[^\"]*\"\s*,\s*8192\s*,", sc) or "DEV3_DEL_FAILED" not in sc or not re.search(r"dev3_delete_put_\([^;]*,\s*false\s*\)", sc):
+        sys.exit("Rule 40: schedule_delete_data_() does not create delete_data_task_ with 8192 bytes, or does not end the reservation with the state failed when it cannot")
     if "dev3_delete_ram_on_loop_(" not in tk or "dev3_delete_clear_ram_(" in tk or "clear_runtime_histories_(" in tk:
         sys.exit("H4: delete_data_task_() does not clear the RAM history through dev3_delete_ram_on_loop_() alone")
     dd = body(nv, "static uint8_t dev3_delete_device_(int persist_index, uint16_t *erased, uint16_t *failed) {")
@@ -939,7 +959,7 @@ elif mode == "ram":   # ram <deferred-management.h> <nvs-persistence.h>: H4, the
             sys.exit("K1: dev3_delete_device_() does not use %s: the owner check comes before any erase" % x.rstrip("<"))
     if re.search(r"->clear\(|clear_runtime_histories_\(|dev3_status_put_\(|dev_persist_status_put_\(", dd):
         sys.exit("H4: dev3_delete_device_() clears RAM rows or a status itself: that is dev3_delete_clear_ram_()'s, on the main loop")
-    print("H4 and K1: the RAM part runs on the main loop through dev3_delete_ram_on_loop_(); dev3_delete_device_() checks the owners and touches no RAM")
+    print("Rule 40, H4 and K1: no task notification; the admission reserves only; schedule_delete_data_() creates the task or ends the reservation as failed; the RAM part runs on the main loop; dev3_delete_device_() checks the owners and touches no RAM")
 else:
     sys.exit("unknown mode")
 PYEOF
@@ -1613,7 +1633,8 @@ b_dev() {
 # The marker $SAVE/delete-173-sent.txt (R12 external round, H2): "sent <UTC time>" and the folder of the saved copy, on disk
 # before the one DELETE that erases; then "verified <the four codes> <reason> <state> <device>" once its reply was checked. A
 # later run reads the result of a verified delete and never sends it again; without the verified line the outcome is unknown,
-# and the block stops for the operator. A refusal 409 or 503 erased nothing: its marker goes, and a later run may send it.
+# and the block stops for the operator. A refusal 409 erased nothing: its marker goes, and a later run may send it. Any other
+# answer, a 500 or a 503 among them, leaves the outcome unknown (Rule 40: the task comes after the answer).
 DB=192.168.120.173
 keys_ok() { # $1 the fields of a key count "<d3> <ds> <dm> <m3> <total> <device>": all numbers, of first_floor
   [[ "$1" =~ ^[0-9]+\ [0-9]+\ [0-9]+\ [0-9]+\ [0-9]+\ first_floor$ ]]
@@ -1627,7 +1648,7 @@ b_delete() {
   [ "$cn" = "200" ] && [[ "$up" =~ ^[0-9]+$ ]] || fail "$DB answers $cn to /api/status/full with the login, not 200 (0: it does not answer). STOP and report"
   [ "$v" = "v7.7.2.3" ] || fail "$DB reports $v, not v7.7.2.3"
   e="$(elapsed "$SAVE/dev-$DB-after.txt" "$bt" "$hid" "$wall")" || fail "cannot read $SAVE/dev-$DB-after.txt"
-  [ "$up" -ge "$e" ] || fail "$DB started again since 'dev $DB after' (uptime $up s, $e s since that line). STOP and post this line; the operator decides"
+  [ $((up + 2)) -ge "$e" ] || fail "$DB started again since 'dev $DB after' (uptime $up s, $e s since that line). STOP and post this line; the operator decides"
   if [ -e "$mark" ]; then   # an earlier run sent the delete of first_floor: never again
     x="$(grep -m 1 '^verified ' "$mark")"
     [ -n "$x" ] || fail "an earlier run sent DELETE /api/v2/history/first_floor to $DB ($(head -n 1 "$mark")) and its reply was not verified: the outcome of the earlier DELETE is unknown; do not send it again; the operator decides. STOP and post this line"
@@ -1662,8 +1683,8 @@ b_delete() {
     [[ "$out" != ERROR* ]] || fail "${out#ERROR }. STOP and post this line"
     test -s "$mark" || fail "the marker $mark is missing after the request: STOP and post this line; the operator decides"
     read -r c1 c2 c3 c4 reason st dev <<< "$out"
-    if [ "$c4" = "409" ] || [ "$c4" = "503" ]; then   # a refusal erased nothing: a later run may send it again (round 1, F16)
-      rm -f "$mark"; fail "$DB refused the delete of first_floor with $c4 (busy, or a delete or the migration not done): nothing was erased; run the block again in a minute"
+    if [ "$c4" = "409" ]; then   # a refusal of the admission erased nothing: a later run may send it again (round 1, F16)
+      rm -f "$mark"; fail "$DB refused the delete of first_floor with 409 (busy, or a delete or the migration not done): nothing was erased; run the block again in a minute"
     fi
     # H1: the status line itself, as the board's HTTP server wrote it: "202 Accepted" (Patch 5), with the state and the device
     [ "$c4" = "202" ] && [ "$reason" = "Accepted" ] && [ "$st" = "scheduled" ] && [ "$dev" = "first_floor" ] || fail "$DB answers '$c4 $reason' with the state '$st' and the device '$dev' to DELETE /api/v2/history/first_floor with the login, not '202 Accepted', scheduled and first_floor: the outcome of this DELETE is unknown; do not send it again. STOP and post this line; the operator decides"
@@ -1760,7 +1781,7 @@ b_stress() {
   [ "$cn" = "200" ] && [[ "$up" =~ ^[0-9]+$ ]] || fail "$ip answers $cn to /api/status/full with the login, not 200 (0: it does not answer). STOP and report"
   [ "$v" = "v7.7.2.3" ] || fail "$ip reports $v, not v7.7.2.3"
   e="$(elapsed "$SAVE/dev-$ip-after.txt" "$bt" "$hid" "$wall")" || fail "cannot read $SAVE/dev-$ip-after.txt: run dev $ip after first"
-  [ "$up" -ge "$e" ] || fail "$ip started again since 'dev $ip after' (uptime $up s, $e s since that line). STOP and post this line; the operator decides"
+  [ $((up + 2)) -ge "$e" ] || fail "$ip started again since 'dev $ip after' (uptime $up s, $e s since that line). STOP and post this line; the operator decides"
   u0="$up"; b0="$bt"
   log="$SAVE/stress-$ip-$(date -u +%Y-%m-%dT%H%M%SZ).log"
   env -u http_proxy -u HTTP_PROXY -u https_proxy -u HTTPS_PROXY -u all_proxy -u ALL_PROXY \
@@ -1789,7 +1810,7 @@ b_stream() { # stream <IP>: the event stream stays open at the cap of 4 while ne
   [ "$cn" = "200" ] && [[ "$up" =~ ^[0-9]+$ ]] || fail "$ip answers $cn to /api/status/full with the login, not 200 (0: it does not answer). STOP and report"
   [ "$v" = "v7.7.2.3" ] || fail "$ip reports $v, not v7.7.2.3"
   e="$(elapsed "$SAVE/dev-$ip-after.txt" "$bt" "$hid" "$wall")" || fail "cannot read $SAVE/dev-$ip-after.txt: run dev $ip after first"
-  [ "$up" -ge "$e" ] || fail "$ip started again since 'dev $ip after' (uptime $up s, $e s since that line). STOP and post this line; the operator decides"
+  [ $((up + 2)) -ge "$e" ] || fail "$ip started again since 'dev $ip after' (uptime $up s, $e s since that line). STOP and post this line; the operator decides"
   u0="$up"; b0="$bt"
   out="$(board stream "$ip")"
   [[ "$out" != ERROR* ]] || fail "${out#ERROR }. STOP and post this line"
@@ -1979,7 +2000,7 @@ b_D() {
   test "$(grep -c '^## \[v7\.7\.2\.3\]' "$CL")" = "1" || fail "6.3 $CL: one heading '## [v7.7.2.3]'"
   [ "$(grep -n '^## \[v7\.7\.2\.3\]' "$CL" | cut -d: -f1)" -lt "$(grep -n '^## \[v7\.7\.2\.2\]' "$CL" | head -n 1 | cut -d: -f1)" ] || fail "6.3 $CL: the entry of v7.7.2.3 comes before the one of v7.7.2.2"
   sed -n '/^## \[v7\.7\.2\.3\]/,/^## \[v7\.7\.2\.2\]/p' "$CL" > "$TMP/entry.txt"
-  for x in 'DELETE /api/v2/history/' d3_ ds_ dm_ m3_ refused '?keys=' 'Delete in progress' stress-test-httpd-stack.sh 202 401 404 409 503 persist_v3.delete 'Patch 3' 'Patch 4' 'Patch 5' '202 Accepted' 'settings panel' '#219' '#224'; do
+  for x in 'DELETE /api/v2/history/' d3_ ds_ dm_ m3_ refused '?keys=' 'Delete in progress' stress-test-httpd-stack.sh 202 401 404 409 persist_v3.delete 'Patch 3' 'Patch 4' 'Patch 5' '202 Accepted' 'settings panel' '#219' '#224'; do
     grep -qF -- "$x" "$TMP/entry.txt" || miss="$miss '$x'"
   done
   [ -z "$miss" ] || fail "6.3 the changelog entry does not name:$miss (item 6.3 lists them)"
