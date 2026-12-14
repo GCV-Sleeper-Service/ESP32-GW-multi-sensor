@@ -2,6 +2,15 @@
 
 All notable changes to the ESP32-C3 Multi-Sensor BLE Gateway.
 
+## [v7.7.2.2] - 2026-12-13 - Phase 7 v3 history store and migration
+
+- The v3 store writes one six-hour blob per device under `d3_` keys and keeps device metadata under `m3_` keys. The one-time migration converts the old engine's segments, verifies the new blobs, and erases the converted keys. Its state appears in `persist_v3` in `/api/storage-stats`. Both old writers stop, and the v2 rings stay on flash.
+- Both history routes use the same read-only streaming reader. When an old segment and a ring contain different values at the same epoch, `/api/v2/history` serves the old engine's value. The reader uses ring points for epochs missing from v3. This covers both items of #254.
+- History routes return HTTP 503 while migration is running. Delete returns HTTP 409 while migration is waiting or running. The authenticated CSV import returns HTTP 409 until R14.
+- The v3 changes address #248 B6, B11 and the v3 parts of B7 and B9. A1, the remainder of B1, B2–B5, C1 and the ring parts of B7 and B9 are tracked in #258.
+- OTA images measured 1,557,936 B (88.0%) for C6 .184, 1,329,392 B (75.1%) for S3 .173, 1,457,248 B (82.4%) for C3 .189 and 956,208 B (30.4%) for the aggregator build. The deployed aggregator served the proxy check on v7.7.2.1.
+- Applied the supplied review, operator, handoff and audit documents, the decision log, `AGENTS.md` and the Gemini style guide.
+
 ## [v7.7.2.1] - 2026-12-11 - Phase 7: Engine Switchover
 
 - Each device's ring fills RAM at boot, with the old engine as fallback. Boot validation compares points in write order and finds the newest epoch anywhere in a buffer (#248 B1, B12, B14).

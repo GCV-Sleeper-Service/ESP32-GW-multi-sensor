@@ -28,7 +28,7 @@ Any HTTP handler that writes, erases, initializes or commits NVS MUST:
 2. Send the HTTP response immediately
 3. Spawn a FreeRTOS task via `xTaskCreate` with 8192-byte stack for the heavy work
 
-NVS writes, erases, initialization and commits must NEVER run on the httpd task. Existing examples: `schedule_reboot_()`, `schedule_reset_satellites_()`, `schedule_delete_data_()`. A read-only, streamed read may run in the handler when it opens its own read-only handle (`nvs_open_from_partition()` with `NVS_READONLY`), sends its output in chunks (BUG-082) and calls `maybe_yield_nvs_scan_()` between reads (BUG-043) (PLAN-075). `handle_history_()` does not meet this yet (R14): it opens through `open_history_nvs_()`, which can initialize or erase the partition. `handle_storage_stats_()` meets it since v7.7.2.1 (#248 B10).
+NVS writes, erases, initialization and commits must NEVER run on the httpd task. Existing examples: `schedule_reboot_()`, `schedule_reset_satellites_()`, `schedule_delete_data_()`. A read-only, streamed read may run in the handler when it opens its own read-only handle (`nvs_open_from_partition()` with `NVS_READONLY`), sends its output in chunks (BUG-082) and calls `maybe_yield_nvs_scan_()` between reads (BUG-043) (PLAN-075). `handle_storage_stats_()` meets it since v7.7.2.1 (#248 B10). Both history routes meet it since v7.7.2.2: `handle_history_()` and `handle_api_v2_history_()` read through `dev_stream_history_()` (PLAN-087). The import handlers still open through `open_history_nvs_()`, which can initialize the partition (from v7.7.2.2 a failed start no longer erases it): `POST /api/import/begin` answers 409 until R14 changes them.
 
 ### POST Content-Type
 
