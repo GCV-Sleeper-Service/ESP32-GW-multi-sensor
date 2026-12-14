@@ -811,17 +811,14 @@
         <div class="storage-grid-wide">
           <div class="storage-item"><span class="storage-item-label">Layout</span><span class="storage-item-value" id="st-layout">loading...</span></div>
           <div class="storage-item"><span class="storage-item-label">History partition</span><span class="storage-item-value" id="st-history-size">loading...</span></div>
-          <div class="storage-item"><span class="storage-item-label">Retention target</span><span class="storage-item-value" id="st-target">loading...</span></div>
-          <div class="storage-item"><span class="storage-item-label">Persist cadence</span><span class="storage-item-value" id="st-cadence">loading...</span></div>
-          <div class="storage-item"><span class="storage-item-label">Hourly segments</span><span class="storage-item-value" id="st-segments">loading...</span></div>
-          <div class="storage-item"><span class="storage-item-label">Segment size</span><span class="storage-item-value" id="st-segment-size">loading...</span></div>
-          <div class="storage-item"><span class="storage-item-label">Retained payload est</span><span class="storage-item-value" id="st-retained">loading...</span></div>
-          <div class="storage-item"><span class="storage-item-label">Payload free est</span><span class="storage-item-value" id="st-free">loading...</span></div>
+          <div class="storage-item"><span class="storage-item-label">Store</span><span class="storage-item-value" id="st-store">loading...</span></div>
+          <div class="storage-item"><span class="storage-item-label">Migration</span><span class="storage-item-value" id="st-migration">loading...</span></div>
           <div class="storage-item"><span class="storage-item-label">NVS entry usage</span><span class="storage-item-value" id="st-nvs-usage">loading...</span></div>
           <div class="storage-item"><span class="storage-item-label">NVS free entries</span><span class="storage-item-value" id="st-nvs-free">loading...</span></div>
           <div class="storage-item"><span class="storage-item-label">Namespaces</span><span class="storage-item-value" id="st-nvs-ns">loading...</span></div>
-          <div class="storage-item"><span class="storage-item-label">Last persist</span><span class="storage-item-value" id="st-last-persist">loading...</span></div>
         </div>
+        <div class="storage-devices" id="st-devices"></div>
+        <div class="mini-status" id="st-delete-status"></div>
         <div class="mini-status" id="storage-status">Reading partition and retained-history statistics from the ESP...</div>
       </div>
     </div>
@@ -2231,6 +2228,12 @@ function bindEvents() {
       return;
     }
 
+    var deleteDeviceBtn = event.target.closest('[data-delete-device]');
+    if (deleteDeviceBtn) {
+      deleteDeviceHistory(deleteDeviceBtn.getAttribute('data-delete-device'));
+      return;
+    }
+
     var exportAllBtn = event.target.closest('[data-export-all]');
     if (exportAllBtn) {
       exportAllCSV();
@@ -2805,22 +2808,92 @@ function applyStorageStats(data) {
   set('st-nvs-usage', nvsUsage);
   set('st-nvs-free', nvsFree);
   set('st-nvs-ns', nvsNs);
-  set('st-segments', String(h.valid_segments) + ' / ' + String(h.capacity_segments));
-  set('st-segment-size', formatBytes(h.segment_size_bytes));
-  set('st-retained', formatBytes(h.estimated_payload_bytes));
-  set('st-free', formatBytes(h.estimated_free_payload_bytes));
-  set('st-target', String(h.retention_days) + ' days (' + String(h.segment_hours) + 'h snapshots, from firmware)');
-  set('st-cadence', 'Every ' + String(h.segment_hours) + ' hour(s)');
-  set('st-last-persist', formatEpochLocal(h.last_persist_epoch));
+  var v3 = data.persist_v3;
+  set('st-store', v3
+    ? 'v3: ' + v3.window_hours + ' h windows, ' + v3.points_per_window + ' points per metric'
+    : 'unavailable');
+  set('st-migration', (v3 && v3.migration && v3.migration.state) || 'unavailable');
+  renderStorageDevices(data.persist_v3);
   if (statusEl) {
-    if (!ns.available) {
-      statusEl.textContent = 'Live NVS entry statistics are unavailable on this build. Partition size and retained payload values are still shown.';
-    } else if (h.namespace_initialized) {
-      statusEl.textContent = 'Last persist: ' + formatEpochLocal(h.last_persist_epoch);
-    } else {
-      statusEl.textContent = 'Awaiting first hourly persist cycle.';
-    }
+    statusEl.textContent = ns.available ? '' : 'Live NVS entry statistics are unavailable on this build.';
   }
+}
+
+function renderStorageDevices(v3) {
+  var el = document.getElementById('st-devices');
+  if (!el) return;
+  if (!v3 || !Array.isArray(v3.devices) || !v3.devices.length) {
+    el.textContent = '';
+    return;
+  }
+  var rows = v3.devices.map(function(device) {
+    var range = device.oldest && device.newest
+      ? formatEpochLocal(device.oldest) + ' – ' + formatEpochLocal(device.newest)
+      : 'no stored windows';
+    var cells = [device.id, range, device.result, device.evicted].map(function(value) {
+      return '<td>' + escHtml(String(value)) + '</td>';
+    });
+    return '<tr>' + cells.join('') + '<td><button type="button" data-delete-device="' +
+      escAttr(device.id) + '">Delete</button></td></tr>';
+  });
+  el.innerHTML = '<table><thead><tr><th>Device</th><th>Stored range</th><th>Result</th>' +
+    '<th>Evicted</th><th>Action</th></tr></thead><tbody>' + rows.join('') + '</tbody></table>';
+}
+
+function deleteDeviceHistory(deviceId) {
+  if (!confirm('Delete stored history for ' + deviceId + '?')) return;
+  var auth = isAuthenticated() ? Promise.resolve(true) : requestAuth('history deletion');
+  return auth.then(function(granted) {
+    if (!granted || !isAuthenticated()) {
+      document.getElementById('st-delete-status').textContent = 'Delete cancelled';
+      return;
+    }
+    return authFetch(ESP_HOST + '/api/v2/history/' + encodeURIComponent(deviceId), {
+      method: 'DELETE',
+      cache: 'no-store'
+    }).then(function(response) {
+      if (response.status === 202) return pollDeleteResult(deviceId, 0);
+      return response.json().catch(function() { return {}; }).then(function(data) {
+        throw new Error(data.message || ('HTTP ' + response.status));
+      });
+    });
+  }).catch(function(err) {
+    document.getElementById('st-delete-status').textContent = 'Delete failed: ' + err.message;
+  });
+}
+
+function pollDeleteResult(deviceId, attempt) {
+  if (attempt >= 180) {
+    document.getElementById('st-delete-status').textContent =
+      'Delete of ' + deviceId + ': no result after 3 minutes. Refresh the storage statistics.';
+    return;
+  }
+  return new Promise(function(resolve) {
+    setTimeout(resolve, 1000);
+  }).then(function() {
+    return loadStorageStats(0).catch(function() { return null; });
+  }).then(function(data) {
+    var result = data && data.persist_v3 && data.persist_v3.delete;
+    if (result && result.device === deviceId) {
+      var statusEl = document.getElementById('st-delete-status');
+      if (result.state === 'done') {
+        statusEl.textContent = 'Deleted the history of ' + deviceId + ' (' + result.erased + ' keys).';
+        resetHistoryVisuals();
+        return;
+      }
+      if (result.state === 'failed') {
+        statusEl.textContent = 'Delete of ' + deviceId + ' failed after ' + result.erased +
+          ' keys; ' + result.failed + ' could not be erased.';
+        return;
+      }
+      if (result.state === 'refused') {
+        statusEl.textContent = 'Delete of ' + deviceId +
+          ' refused: a stored meta names another device or cannot be read. Nothing was erased.';
+        return;
+      }
+    }
+    return pollDeleteResult(deviceId, attempt + 1);
+  });
 }
 
 // BUG-037: in-flight guard prevents concurrent /api/storage-stats requests;
