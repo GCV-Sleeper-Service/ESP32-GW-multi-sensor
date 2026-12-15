@@ -71,16 +71,16 @@ trap 'rm -rf "$TMP"' EXIT
 fail() { echo "⛔ CHECKPOINT FAILED - ${LABEL}: $1"; exit 1; }
 sha() { sha256sum < "$1" | cut -d' ' -f1; }
 share() { local pm=$(( ($1 * 1000 + $2 / 2) / $2 )); echo "$((pm / 10)).$((pm % 10))"; }   # $1 of $2 in percent, rounded to one decimal
-COPY="8f18562495c4747fc090ecf707bf2f60557682e93eae5d4b70f5ceaa26939c72 prompts/phase7/v7.7.2.3-review.md
-5287d4f2b3132775e124628740c6254cee7bb3a32c6f786d176325ccf71ed08a Docs/operator/R12-per-device-delete.md
+COPY="a798ef435ccaa064e5b023c06eaea0d9aa929d25e0c658d07c606586cc4fac63 prompts/phase7/v7.7.2.3-review.md
+20bfcc207722326e8157f1b3526c88d30e411d35a943ae3e71accb438215b6ed Docs/operator/R12-per-device-delete.md
 ba483cd7e8ec724696f0e0ce705e35c27e974bb5867dbe577b3c5550985657a6 prompts/handoff/phase7/session-handoff-v7.7.2.3.md
-d48ee67317540ced2f3bf52fae164d386eef68efa1006c343320155442e453b9 prompts/phase7/v7.7.2.3-audit.md
+f2c28ad0cfc518dd68af4068d89447194781c3316bec9291f376510326e9cbc0 prompts/phase7/v7.7.2.3-audit.md
 e7b5aace620d4f4fc0ec678d97555875d017fad8ec76fcecc35076cb45e42452 tests/browser/storage-delete.spec.js
-fbe6e640eec6b99d5118e9dcdff902f4df58a40ef3844c528bb5ac2b8f2d85ca Docs/decisions/decision-log.md
+6a1358957ad4db7768c33336241ca19c75b6fa1656bcdfac2c38f7d95bd87e98 Docs/decisions/decision-log.md
 d3a8cf5376ccf378f5ea5c97998ed48924ede63096964670bf89b96c06d0d511 firmware/local_components/web_server_idf/PATCH_INFO.md
 c97c9df829cb6cb3c79c17751034762e58224c750c3738a188100fd6af05a0d7 scripts/patch-esphome-httpd-stack.sh
 fde7b07bf38c84d85334ec24433a11f5e345414ddc7e6354a18877bca36c2da4 firmware/local_components/web_server_idf/web_server_idf.cpp
-1a40deb2b8863b2fdc51762f45a47df9388ef57026c64b971d37f1c67ca6ad32 scripts/stress-test-httpd-stack.sh"   # the files of Task Group 0: <SHA-256> <path>, one per line
+bdcdb40767c1fdd3bb2f5396787c39d60573db18b99684fb635a15bed3b302b7 scripts/stress-test-httpd-stack.sh"   # the files of Task Group 0: <SHA-256> <path>, one per line
 NCOPY=10
 NEWFILES="prompts/phase7/v7.7.2.3-review.md Docs/operator/R12-per-device-delete.md prompts/handoff/phase7/session-handoff-v7.7.2.3.md prompts/phase7/v7.7.2.3-audit.md tests/browser/storage-delete.spec.js"
 CODEFILES="$NV $DF $WH $WS $TPL $PIX $UIH"   # the seven files that Task Groups 1 to 3 change by hand
@@ -318,9 +318,36 @@ EOF
   echo "scope list written: 44 paths"
 }
 
-b_copy() { # copy [verify]: Task Group 0 copies the supplied files; verify (PRE-PR) checks them again
+COPYPREV="8f18562495c4747fc090ecf707bf2f60557682e93eae5d4b70f5ceaa26939c72 prompts/phase7/v7.7.2.3-review.md
+5287d4f2b3132775e124628740c6254cee7bb3a32c6f786d176325ccf71ed08a Docs/operator/R12-per-device-delete.md
+d48ee67317540ced2f3bf52fae164d386eef68efa1006c343320155442e453b9 prompts/phase7/v7.7.2.3-audit.md
+fbe6e640eec6b99d5118e9dcdff902f4df58a40ef3844c528bb5ac2b8f2d85ca Docs/decisions/decision-log.md
+1a40deb2b8863b2fdc51762f45a47df9388ef57026c64b971d37f1c67ca6ad32 scripts/stress-test-httpd-stack.sh"   # amendment 1: the supplied files that it changes, as the dispatched bundle gave them: <SHA-256> <path>
+b_copy_amend() { # copy amend: each supplied file that amendment 1 changes replaces its first copy, only if the file is that copy;
+  # every file is checked before the first one is written
+  local want f prev k=0 todo=""
+  while read -r want f; do
+    [ -n "$f" ] || continue
+    test "$(sha "$SAVE/files/$f")" = "$want" || fail "the supplied file $SAVE/files/$f differs from the amended bundle: unpack the amendment's tar again (its step 0)"
+    k=$((k + 1))
+    if [ -f "$f" ] && [ "$(sha "$f")" = "$want" ]; then continue; fi
+    prev="$(sed -n "s#^\([0-9a-f]\{64\}\) $f\$#\1#p" <<< "$COPYPREV")"
+    [ -n "$prev" ] || fail "$f is not its supplied text, and amendment 1 does not change it: a file that the block copy wrote was edited"
+    [ -f "$f" ] && [ "$(sha "$f")" = "$prev" ] || fail "$f is neither its first supplied text nor the amended one: STOP and post this line"
+    todo="$todo $f"
+  done <<< "$COPY"
+  test "$k" = "$NCOPY" || fail "the list of the block copy holds $k files, not $NCOPY"
+  for f in $todo; do
+    cp "$SAVE/files/$f" "$f" || fail "cannot write $f"
+    test "$(sha "$f")" = "$(sed -n "s#^\([0-9a-f]\{64\}\) $f\$#\1#p" <<< "$COPY")" || fail "$f does not equal its amended text after the copy"
+    echo "amendment 1: $f replaced by its amended text"
+  done
+  echo "copy amend PASS: $(wc -w <<< "$todo") files replaced, $NCOPY files as supplied"
+}
+b_copy() { # copy [verify | amend]: Task Group 0 copies the supplied files; verify (PRE-PR) checks them again; amend: amendment 1
   local mode="${1:-}" want f n=0
-  [ -z "$mode" ] || [ "$mode" = "verify" ] || fail "usage: copy [verify]"
+  [ "$mode" != "amend" ] || { b_copy_amend; return; }
+  [ -z "$mode" ] || [ "$mode" = "verify" ] || fail "usage: copy [verify | amend]"
   while read -r want f; do
     [ -n "$f" ] || continue
     if [ "$mode" != "verify" ]; then
@@ -464,6 +491,7 @@ CS_ROWS = {3: "| BUG-084 |", 4: "| Operator decision 2026-12-12 (PLAN-087) |", 5
            6: "| PR #261 inline Copilot |", 7: "| PR #261 inline Codex |", 8: "| PR #261 reviews A M1 and C 1, 3 |",
            9: "| PR #261 review A M2 and L2, review C Q2 |", 10: "| PR #261 review A L1 and L3 |", 11: "| PR #261 review B NF-4 |",
            12: "| R18a review C Q1 |"}
+CS_PREV = {8: "| PR #261 reviews A M1 and C 1, 3 | A delete can be acknowledged before migration admission or task creation is settled. After a successful erase with failed reinitialization, old RAM history and v3 status stay visible. Repersistence would require history NVS to become available again during that boot. | **Implemented in v7.7.2.3** \u2014 the answer comes after the admission and the task's creation, and the task waits for it; after an erase whose restart failed, every device's RAM, v2 and v3 status are cleared (#219) |"}   # amendment 1: line 8 of supplied text CS as the dispatched prompt gave it; the block state replaces it
 CS_LAST_REC = 11   # the line of CS that replaces the last row of "Unimplemented Recommendations": the agent's new rows follow it
 FLEET = ("| sat-c6-4m-184 |", "| sat-s3-4m-173 |", "| esp32-c3-multi |")   # .191 (agg-s3-16m-1) stays on v7.7.2.1: its row does not change
 def cs_want(prod, path, csf):
@@ -543,6 +571,13 @@ def cs(mode, prod, path, pr, csf):
     if mode == "anchors":
         return
     new_t = read(path)
+    if mode == "write" and new_t != old_t:   # amendment 1: a line that the first prompt's block state wrote gets its amended text
+        for n, prev in CS_PREV.items():
+            lines = new_t.split("\n")
+            if lines.count(prev) == 1 and L[n - 1] not in lines:
+                new_t = "\n".join(L[n - 1] if x == prev else x for x in lines)
+                open(path, "w", encoding="utf-8").write(new_t)
+                print("amendment 1: line %d of supplied text CS replaced its first text" % n)
     if mode == "write":
         if new_t == old_t:
             open(path, "w", encoding="utf-8").write(want)
@@ -650,6 +685,7 @@ b_state() { # state <PR#>: writes the fixed lines of item 6.1 into CURRENT-STATE
   local pr="${1:-}"
   [[ "$pr" =~ ^[0-9]+$ ]] || fail "usage: state <PR#>"
   cs_run write "$pr" > "$TMP/docs.log" 2>&1 || fail "6.1 $(tail -n 1 "$TMP/docs.log")"
+  grep '^amendment 1: ' "$TMP/docs.log"
   echo "state PASS: $CS holds the lines of item 6.1 for PR #$pr"
 }
 b_plan() { # plan <PR#>: writes item 6.2 into the plan of record, from the file of main and the supplied texts PR and PL
@@ -860,6 +896,45 @@ elif mode == "handlers":   # handlers <web-handler.h>: the two delete handlers c
     if '"keys"' not in ss or k < 0 or (ss_calls and ss_calls[0] < k):
         sys.exit("H5: handle_storage_stats_() does not hand ?keys= to handle_device_key_count_() before its own reads")
     print("H5: GET /api/storage-stats?keys= asks for the login, opens the partition read-only, yields and answers in chunks")
+    # amendment 1 (PR #262, reviews A Q1 and C Q3; blind audit H1): the shape that 2.2b prescribes. After the 404 answer and
+    # before any nvs_ call, the branch `if (!dev3_lock_(0)) { send_json_error_(request, 409, "History store busy", 30); return; }`
+    # as written; then exactly one `dev3_unlock_();` at the function's own level (not in a branch or a loop), after the last
+    # nvs_ call and before the first answer; no return between the branch and that unlock
+    def depth_at(text, pos):   # the brace depth at pos, braces in string and character literals aside (1 = the function's own level)
+        d, k = 0, 0
+        while k < pos:
+            c = text[k]
+            if c in "\"'":
+                j = k + 1
+                while j < len(text) and text[j] != c and text[j] != "\n":
+                    j += 2 if text[j] == "\\" else 1
+                k = j + 1; continue
+            d += {"{": 1, "}": -1}.get(c, 0); k += 1
+        return d
+    locks = [x for x in re.finditer(r"\bdev3_lock_\s*\(", kc)]
+    branch = list(re.finditer(r"if\s*\(\s*!\s*dev3_lock_\(\s*0\s*\)\s*\)\s*\{\s*" + call(409, "History store busy", True) + r"\s*;\s*return\s*;\s*\}", kc))
+    if len(locks) != 1 or len(branch) != 1:
+        sys.exit("amendment 1: handle_device_key_count_() does not hold, once, the branch 'if (!dev3_lock_(0)) { send_json_error_(request, 409, \"History store busy\", 30); return; }' of 2.2b, and no other dev3_lock_() call")
+    b0, b1 = branch[0].start(), branch[0].end()
+    unknown = kc.find('"Unknown device"')
+    first_nvs = min([x.start() for x in re.finditer(r"\bnvs_\w+\s*\(", kc)] or [len(kc)])
+    if not (0 <= unknown < b0 and b1 <= first_nvs) or depth_at(kc, b0) != 1:
+        sys.exit("amendment 1: in handle_device_key_count_(), the lock's branch does not stand at the function's own level after the 404 answer and before nvs_open_from_partition() and the iterator")
+    unl = [x.start() for x in re.finditer(r"\bdev3_unlock_\s*\(\s*\)\s*;", kc)]
+    if len(unl) != 1 or kc.count("dev3_unlock_") != 1:
+        sys.exit("amendment 1: handle_device_key_count_() does not call dev3_unlock_(); exactly once (%d calls)" % kc.count("dev3_unlock_"))
+    u = unl[0]
+    if depth_at(kc, u) != 1:
+        sys.exit("amendment 1: in handle_device_key_count_(), dev3_unlock_(); stands inside a branch or a loop, not at the function's own level: a path can keep the lock")
+    last_nvs = max([x.end() for x in re.finditer(r"\bnvs_\w+\s*\(", kc)] or [0])
+    if u < last_nvs:
+        sys.exit("amendment 1: handle_device_key_count_() gives the v3 lock back before its last nvs_ call (nvs_release_iterator(), nvs_close())")
+    answers = [x.start() for x in re.finditer(r"\bsend_json_error_\s*\(|\bhttpd_resp_\w+\s*\(|\bflush_chunk_buffer_\s*\(|\bfinalize_chunked_response_\s*\(|request->send\s*\(", kc) if x.start() >= b1]
+    if answers and answers[0] < u:
+        sys.exit("amendment 1: in handle_device_key_count_(), an answer comes before dev3_unlock_(): the lock is given back before any answer")
+    if re.search(r"\breturn\b", kc[b1:u]):
+        sys.exit("amendment 1: in handle_device_key_count_(), a return stands between the lock's branch and dev3_unlock_(): that path keeps the lock")
+    print("amendment 1: the key count's lock as 2.2b gives it: the 409 branch after the 404 answer, one dev3_unlock_() at the function's level after its last nvs_ call and before any answer")
 elif mode == "patch":   # patch <main's web_server_idf.cpp> <the file> <2.5> <2.6 a> <2.6 b> <Patch 5>: main's file with Patches 3, 4 and 5 and nothing else
     old, new, five, p4a, p4b, p5 = (open(p, encoding="utf-8").read() for p in sys.argv[2:8])
     a3, a4, a5 = "  config.lru_purge_enable = true;\n", "bool AsyncEventSource::loop() {\n", "    case 200:\n      status = HTTPD_200;\n      break;\n"
@@ -1220,6 +1295,7 @@ b_C() { # C [noimage]: after bump-version.sh 7.7.2.3 (4.1, 4.2)
 # The boards (Task Group 5): one python3 program, written when a block runs, reads them directly, never through a proxy.
 # It reads the login variables inside its own process and puts no value in a command argument or an output line.
 WAITBOOT=1200      # dev after: a board that does not answer, or whose migration view is not done yet, may print WAIT for 20 minutes
+KEYWAIT=30 # delete: a key count that answers 409 (a persist cycle holds the v3 lock) is asked once more after 30 s (blind audit L1)
 DELPOLL=2; DELWAIT=300   # delete: a reading of /api/storage-stats every 2 s, 5 minutes at most (round 1, F7: about a minute expected)
 GONE_MAX=8         # dev after: the newest points of a series that only RAM held may be gone with the upload's restart (an hour holds 4)
 board_py() {
@@ -1406,7 +1482,7 @@ elif cmd == "busy":   # busy <IP> <path>: "<code> <message>" of a GET without th
     except (ValueError, AttributeError):
         msg = "-"
     print("%d %s" % (code, word(msg)))
-elif cmd == "delete":   # delete <IP> <version> <marker> <folder>: the requests of the delete test, only to a board that reports <version> in this same process
+elif cmd == "delete":   # delete <IP> <version> <marker> <folder> <firmware>: the requests of the delete test, only to a board that reports <version> in this same process
     def same():
         code, s, _, _ = status(ip)
         return code == 200 and s is not None and s[0] == sys.argv[3]
@@ -1423,7 +1499,7 @@ elif cmd == "delete":   # delete <IP> <version> <marker> <folder>: the requests 
         print("ERROR %s no longer reports %s: the delete of first_floor was not sent" % (ip, sys.argv[3])); sys.exit()
     # H2: the durable marker, on disk before the one request that erases: its time and the folder of the saved copy
     with open(sys.argv[4], "x") as m:
-        m.write("sent %s\n%s\n" % (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), sys.argv[5]))
+        m.write("sent %s\n%s\nfirmware %s\n" % (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), sys.argv[5], sys.argv[6]))
         m.flush(); os.fsync(m.fileno())
     c4, body, reason = ask(ip, "/api/v2/history/first_floor", True, 15, "DELETE")
     try:
@@ -1537,10 +1613,25 @@ save_series() { # $1 IP, $2 folder: saves /api/storage-stats and every series of
     S_N=$((S_N + 1)); S_PTS=$((S_PTS + x))
   done < "$dir/series.txt"
 }
+kept_id() { # $1 a kept line's file: prints the firmware identity at its end, or nothing
+  sed -n 's/.*, firmware \([0-9a-f]\{12\}\)$/\1/p' "$1" 2> /dev/null | head -n 1
+}
+keep_round1() { # $1 the firmware identity of the first round, then names of files in $SAVE: amendment 1 moves them into
+  # $SAVE/round1-<identity>/, where they stay as the evidence of the first round; it never deletes or overwrites one
+  local id="$1" f d="$SAVE/round1-$1"; shift
+  [[ "$id" =~ ^[0-9a-f]{12}$ ]] || fail "the firmware identity of the first round, '$id', is not 12 hex digits"
+  mkdir -p "$d" || fail "cannot create $d"
+  for f in "$@"; do
+    [ -e "$SAVE/$f" ] || continue
+    [ ! -e "$d/$f" ] || fail "$d/$f exists already: STOP and post this line; the operator decides"
+    mv "$SAVE/$f" "$d/$f" || fail "cannot move $SAVE/$f into $d"
+  done
+}
 prod_gate() { # $1 the production board .189: the test boards passed with the firmware of the head (5.1, 5.2); .191 stays on v7.7.2.1
   local ip="$1" f id
   id="$(fw_head_id)"
   git cat-file -e "HEAD:$HDR" 2> /dev/null && git cat-file -e "HEAD:$RS" 2> /dev/null && [[ "$id" =~ ^[0-9a-f]{12}$ ]] || fail "the head holds no $HDR or no $RS"
+  [ "$(fw_id)" = "$id" ] || fail "$ip is a production board, and a firmware input of the working tree differs from the head's: commit it, and run the blocks of .184 and .173 with that firmware, before .189. Do not upload to $ip"
   for f in dev-192.168.120.184 stream-192.168.120.184 stress-192.168.120.184 dev-192.168.120.173 delete; do
     test -s "$SAVE/ev-$f.txt" || fail "$ip is a production board, and the block of $SAVE/ev-$f.txt has not passed: 5.1 and 5.2 pass first, the delete included. Do not upload to $ip. STOP and post this line"
     grep -q ", firmware $id\$" "$SAVE/ev-$f.txt" || fail "$ip is a production board, and the line of $SAVE/ev-$f.txt does not name the firmware of the head ($id): that board ran another firmware. Do not upload to $ip. STOP and post this line; the operator decides"
@@ -1548,7 +1639,7 @@ prod_gate() { # $1 the production board .189: the test boards passed with the fi
 }
 
 b_dev() {
-  local ip="${1:-}" want="${2:-}" cn v up fh mh wm bt hid wall line dir out code d t n=0 e x ms ds ddev er fl fin ub ua first
+  local ip="${1:-}" want="${2:-}" cn v up fh mh wm bt hid wall line dir out code d t n=0 e x ms ds ddev er fl fin ub ua first old="" olddir="" round="" again="" f
   board_ok "$ip" || fail "usage: dev <192.168.120.184 | 192.168.120.173 | 192.168.120.189> <before | after>: this step flashes no other board; .191 stays on v7.7.2.1"
   [[ "$want" =~ ^(before|after)$ ]] || fail "usage: dev <IP> <before | after>"
   read -r cn v up fh mh wm bt hid wall <<< "$(board status "$ip")"
@@ -1558,19 +1649,44 @@ b_dev() {
     [[ "$up" =~ ^[0-9]+$ ]] && [[ "$fh" =~ ^[0-9]+$ ]] && [[ "$mh" =~ ^[0-9]+$ ]] || fail "unexpected answer of $ip"
     case "$v" in
       v7.7.2.2) ;;
-      v7.7.2.3) fail "$ip already runs v7.7.2.3: this block saves the history of a board on v7.7.2.2, before its upload. STOP and post this line; the operator decides" ;;
+      v7.7.2.3)   # amendment 1: the second round, with the head's image, of a board whose first round ran another firmware
+        old="$(kept_id "$SAVE/ev-dev-$ip.txt")"
+        if [ -z "$old" ] && [ ! -e "$SAVE/ev-dev-$ip.txt" ]; then   # this block again before the upload (blind audit M2): the first
+          # run of the second round has moved the first round's line into round1-<firmware>/
+          for f in "$SAVE"/round1-*/"ev-dev-$ip.txt"; do
+            x="$(kept_id "$f")"
+            [ -n "$x" ] && [ "$x" != "$(fw_id)" ] && [ "$f" = "$SAVE/round1-$x/ev-dev-$ip.txt" ] && old="$x" && again=1
+          done
+        fi
+        if [ -n "$again" ]; then f="$SAVE/round1-$old/dev-$ip-before.txt"; else f="$SAVE/dev-$ip-before.txt"; fi
+        [ -n "$old" ] && test -s "$f" || fail "$ip already runs v7.7.2.3, and $SAVE holds no kept line of its 'dev $ip after' and no reading of its 'dev $ip before' of a first round: this block saves the history of a board on v7.7.2.2, or of a board of the first round. STOP and post this line; the operator decides"
+        [ "$old" != "$(fw_id)" ] || fail "$ip already runs v7.7.2.3, and its kept line names the firmware of this head ($old): its round with this firmware is done; do not test it again. STOP and post this line"
+        olddir="$(cut -d' ' -f7- "$f")"
+        test -s "$olddir/series.txt" || fail "$olddir/series.txt, the backup of the first round of $ip, is missing: STOP and post this line; the operator decides"
+        round=", the second round (amendment 1; its first round ran the firmware $old, kept in $SAVE/round1-$old)" ;;
       *) fail "$ip reports $v, not v7.7.2.2" ;;
     esac
     case "$ip" in 192.168.120.189) prod_gate "$ip" ;; esac
     dir="$(dated_dir "dev-$ip")" || fail "cannot create the folder of the backup under $SAVE"
-    rm -f "$SAVE/ev-dev-$ip.txt" "$SAVE/ev-stress-$ip.txt" "$SAVE/ev-stream-$ip.txt" "$SAVE/dev-$ip-after.txt" "$SAVE/dev-$ip-wait.txt"
-    [ "$ip" != "192.168.120.189" ] || rm -f "$SAVE/ev-proxy.txt"
+    if [ -z "$old" ]; then
+      rm -f "$SAVE/ev-dev-$ip.txt" "$SAVE/ev-stress-$ip.txt" "$SAVE/ev-stream-$ip.txt" "$SAVE/dev-$ip-after.txt" "$SAVE/dev-$ip-wait.txt"
+      [ "$ip" != "192.168.120.189" ] || rm -f "$SAVE/ev-proxy.txt"
+    fi
     save_series "$ip" "$dir"; n="$S_N"; x="$S_PTS"
     read -r code ms ds ddev er fl fin ub <<< "$(board st "$ip" "$TMP/st.json")"
     [ "$code" = "200" ] || fail "$ip answers no 200 to /api/storage-stats"
     [ "$ms" = "done" ] || fail "persist_v3.migration.state of $ip is '$ms', not done: R11's migration must be done before this step's upload. Do not upload to $ip: STOP and post this line"
+    if [ -n "$old" ]; then   # the board serves the series of its first round, and no delete runs; the first round's lines stay in $SAVE
+      cmp -s "$dir/series.txt" "$olddir/series.txt" || fail "$ip serves other series than in its first round ($olddir/series.txt): STOP and post this line; the operator decides"
+      [[ ! "$ds" =~ ^(scheduled|running)$ ]] || fail "persist_v3.delete.state of $ip is '$ds': a delete runs. Run this block again when it has ended"
+      if [ -z "$again" ]; then   # the first run of the second round: the first round's lines and readings of this board move
+        keep_round1 "$old" "ev-dev-$ip.txt" "ev-stress-$ip.txt" "ev-stream-$ip.txt" "ev-devbefore-$ip.txt" "dev-$ip-before.txt" "dev-$ip-after.txt"
+        [ "$ip" != "192.168.120.189" ] || keep_round1 "$old" ev-proxy.txt
+      fi
+      rm -f "$SAVE/dev-$ip-wait.txt"
+    fi
     printf '%s %s %s %s %s %s %s\n' "$v" "$up" "$fh" "$bt" "$hid" "$wall" "$dir" > "$SAVE/dev-$ip-before.txt" || fail "cannot write $SAVE/dev-$ip-before.txt"
-    line="dev $ip before: version $v, uptime $up s, free_heap $fh B, min_free_heap $mh B; migration done; $n series of the persistent devices with $x points and /api/storage-stats saved in $dir; used_entries $ub, at $(now_utc)"
+    line="dev $ip before: version $v, uptime $up s, free_heap $fh B, min_free_heap $mh B; migration done; $n series of the persistent devices with $x points and /api/storage-stats saved in $dir; used_entries $ub$round, at $(now_utc)"
     echo "$line"; keep "devbefore-$ip" "$line"
     echo "dev PASS: $ip before"
     return
@@ -1630,12 +1746,19 @@ b_dev() {
 }
 
 # The delete test, once, on .173 (5.2; operator, Q3): first_floor's history is erased and nothing else.
-# The marker $SAVE/delete-173-sent.txt (R12 external round, H2): "sent <UTC time>" and the folder of the saved copy, on disk
+# The marker $SAVE/delete-173-sent.txt (R12 external round, H2): "sent <UTC time>", the folder of the saved copy and
+# "firmware <identity of the head>" (amendment 1), on disk
 # before the one DELETE that erases; then "verified <the four codes> <reason> <state> <device>" once its reply was checked. A
 # later run reads the result of a verified delete and never sends it again; without the verified line the outcome is unknown,
 # and the block stops for the operator. A refusal 409 erased nothing: its marker goes, and a later run may send it. Any other
 # answer, a 500 or a 503 among them, leaves the outcome unknown (Rule 40: the task comes after the answer).
 DB=192.168.120.173
+board_keys() { # $1 the device, $2 the file: board keys on .173, once more after $KEYWAIT s when it answers 409 "History store busy"
+  local out
+  out="$(board keys "$DB" "$1" "$2")"
+  if [ "${out%% *}" = "409" ]; then echo "delete: the key count of $1 answered 409 (the v3 lock is held); once more in $KEYWAIT s" >&2; sleep "$KEYWAIT"; out="$(board keys "$DB" "$1" "$2")"; fi
+  echo "$out"
+}
 keys_ok() { # $1 the fields of a key count "<d3> <ds> <dm> <m3> <total> <device>": all numbers, of first_floor
   [[ "$1" =~ ^[0-9]+\ [0-9]+\ [0-9]+\ [0-9]+\ [0-9]+\ first_floor$ ]]
 }
@@ -1649,7 +1772,18 @@ b_delete() {
   [ "$v" = "v7.7.2.3" ] || fail "$DB reports $v, not v7.7.2.3"
   e="$(elapsed "$SAVE/dev-$DB-after.txt" "$bt" "$hid" "$wall")" || fail "cannot read $SAVE/dev-$DB-after.txt"
   [ $((up + 2)) -ge "$e" ] || fail "$DB started again since 'dev $DB after' (uptime $up s, $e s since that line). STOP and post this line; the operator decides"
-  if [ -e "$mark" ]; then   # an earlier run sent the delete of first_floor: never again
+  local mid kid
+  if [ -e "$mark" ]; then   # amendment 1: a marker of the first round (another firmware than the head's) is kept, never sent again
+    mid="$(sed -n 's/^firmware \([0-9a-f]\{12\}\)$/\1/p' "$mark" | head -n 1)"; kid="$(kept_id "$SAVE/ev-delete.txt")"
+    [ -n "$mid" ] || mid="$kid"
+    if [ -n "$mid" ] && [ "$mid" != "$(fw_id)" ]; then
+      grep -q '^verified ' "$mark" && [ "$kid" = "$mid" ] || fail "the marker $mark belongs to the firmware $mid, not to this head, and that round's delete did not pass (no verified reply in it, or no kept line of it with that firmware): STOP and post this line; the operator decides"
+      ! ls "$SAVE"/round1-*/delete-173-sent.txt > /dev/null 2>&1 || fail "the marker $mark names the firmware $mid, and $SAVE already keeps the delete of a first round: amendment 1 allows one second delete, not a third. STOP and post this line; the operator decides"
+      keep_round1 "$mid" delete-173-sent.txt ev-delete.txt
+      echo "delete: the marker and the kept line of the first round (firmware $mid) stay in $SAVE/round1-$mid; this round sends its own delete, once"
+    fi
+  fi
+  if [ -e "$mark" ]; then   # an earlier run of this round sent the delete of first_floor: never again
     x="$(grep -m 1 '^verified ' "$mark")"
     [ -n "$x" ] || fail "an earlier run sent DELETE /api/v2/history/first_floor to $DB ($(head -n 1 "$mark")) and its reply was not verified: the outcome of the earlier DELETE is unknown; do not send it again; the operator decides. STOP and post this line"
     read -r _ c1 c2 c3 c4 reason st dev <<< "$x"
@@ -1666,9 +1800,9 @@ b_delete() {
     # H5: the key count of first_floor before the delete (2.2b): with the login only, 404 for an unknown device
     code="$(board public "$DB" '/api/storage-stats?keys=first_floor')"
     [ "$code" = "401" ] || fail "$DB answers $code to /api/storage-stats?keys=first_floor without the login, not 401 (2.2b). STOP and post this line"
-    read -r code _ <<< "$(board keys "$DB" nope "$TMP/k.json")"
+    read -r code _ <<< "$(board_keys nope "$TMP/k.json")"
     [ "$code" = "404" ] || fail "$DB answers $code to /api/storage-stats?keys=nope with the login, not 404 (2.2b). STOP and post this line"
-    read -r code kb <<< "$(board keys "$DB" first_floor "$dir/keys-before.json")"
+    read -r code kb <<< "$(board_keys first_floor "$dir/keys-before.json")"
     [ "$code" = "200" ] && keys_ok "$kb" || fail "$DB answers $code to /api/storage-stats?keys=first_floor with the login, not 200 with the four counts of first_floor (2.2b). STOP and post this line"
     save_series "$DB" "$dir"; k="$S_N"; m="$S_PTS"
     grep -q '^first_floor ' "$dir/series.txt" || fail "the manifest of $DB names no series of first_floor: STOP and post this line"
@@ -1679,7 +1813,7 @@ b_delete() {
     [ "$t" -gt 0 ] || fail "first_floor holds no point on $DB: the delete would show nothing. STOP and post this line; the operator decides"
     echo "delete: $k series with $m points saved in $dir, $t of them of first_floor; keys of first_floor: d3 $b3, ds $bs, dm $bm, m3 $bm3"
     rm -f "$SAVE/ev-delete.txt"
-    out="$(board delete "$DB" v7.7.2.3 "$mark" "$dir")"
+    out="$(board delete "$DB" v7.7.2.3 "$mark" "$dir" "$(fw_id)")"
     [[ "$out" != ERROR* ]] || fail "${out#ERROR }. STOP and post this line"
     test -s "$mark" || fail "the marker $mark is missing after the request: STOP and post this line; the operator decides"
     read -r c1 c2 c3 c4 reason st dev <<< "$out"
@@ -1725,7 +1859,7 @@ b_delete() {
   echo "delete: done after $((now - t0)) s: erased $er, failed $fl, finished $fin; $busy"
   # H5: the keys of first_floor after the delete: no ring segment and no ring meta; at most one window and the v3 meta, which
   # a persist cycle after the delete writes for the new points; and the erased count covers what the counts show gone
-  read -r code ka <<< "$(board keys "$DB" first_floor "$dir/keys-after.json")"
+  read -r code ka <<< "$(board_keys first_floor "$dir/keys-after.json")"
   [ "$code" = "200" ] && keys_ok "$ka" || fail "$DB answers $code to /api/storage-stats?keys=first_floor after the delete, not 200 with the four counts of first_floor. STOP and post this line"
   read -r a3 as am am3 atot _ <<< "$ka"
   [ "$as" = "0" ] && [ "$am" = "0" ] && [ "$a3" -le 1 ] && [ "$am3" -le 1 ] || fail "keys of first_floor are left on $DB after the delete: d3 $a3, ds $as, dm $am, m3 $am3 (before: d3 $b3, ds $bs, dm $bm, m3 $bm3); ds and dm must be 0, d3 and m3 at most 1. STOP and post this line; the operator decides"
@@ -2014,9 +2148,14 @@ line = open(sys.argv[1], encoding="utf-8").readline().rstrip("\n")
 sys.exit(0 if line in [x.strip().strip("`").strip() for x in open(sys.argv[2], encoding="utf-8").read().split("\n")] else 1)
 PYEOF
   done
-  python3 -I - "$log" <<'PYEOF' || fail "6.4 $log has no line 'live view .189: ok, <date and time>' of the operator (5.4)"
+  # 5.4: the operator's line, after the kept line of 'dev 192.168.120.189 after' in the session log: the look at the live view
+  # of the image that .189 runs now (amendment 1, blind audit L2: the first round's line does not count)
+  python3 -I - "$log" "$SAVE/ev-dev-192.168.120.189.txt" <<'PYEOF' || fail "6.4 $log has no line 'live view .189: ok, <date and time>' of the operator (5.4) after the kept line of dev 192.168.120.189 after"
 import re, sys
-sys.exit(0 if any(re.match(r"^live view \.189: ok, \S", x.strip().strip("`").strip()) for x in open(sys.argv[1], encoding="utf-8").read().split("\n")) else 1)
+L = [x.strip().strip("`").strip() for x in open(sys.argv[1], encoding="utf-8").read().split("\n")]
+k = open(sys.argv[2], encoding="utf-8").readline().rstrip("\n")
+at = [i for i, x in enumerate(L) if x == k]
+sys.exit(0 if at and any(re.match(r"^live view \.189: ok, \S", x) for x in L[at[-1] + 1:]) else 1)
 PYEOF
   ! grep -nF '<MEASURED>' "$log" > /dev/null || fail "6.4 a <MEASURED> is left in $log"
   test -f "$rec" || fail "6.5 $rec is missing"
@@ -2042,6 +2181,17 @@ PYEOF
     [ "$t" -le "$t189" ] || fail "the line of dev 192.168.120.189 after is older than the line of $SAVE/ev-$x.txt: a production board was flashed before 5.1 and 5.2 passed. STOP and post this line; the operator decides"
   done
   x="$(fw_id)"   # the board evidence was taken with the firmware of this head
+  # amendment 1: the first round's evidence stays in $SAVE/round1-<its firmware>/: the delete's verified marker and kept line,
+  # and the kept lines of 'dev <IP> after' of the three satellites
+  t=""
+  for d in "$SAVE"/round1-*/; do
+    ip="${d%/}"; ip="${ip##*/round1-}"
+    [[ "$ip" =~ ^[0-9a-f]{12}$ ]] && [ "$ip" != "$x" ] && grep -q ", firmware $ip\$" "$d/ev-delete.txt" 2> /dev/null && grep -q '^verified ' "$d/delete-173-sent.txt" 2> /dev/null && t="$ip"
+  done
+  [ -n "$t" ] || fail "amendment 1: $SAVE/round1-<firmware>/ with the first round's ev-delete.txt and its verified delete-173-sent.txt is missing: the evidence of the first delete stays in $SAVE; never delete it"
+  for ip in 192.168.120.184 192.168.120.173 192.168.120.189; do
+    ls "$SAVE"/round1-*/"ev-dev-$ip.txt" > /dev/null 2>&1 || fail "amendment 1: no $SAVE/round1-<firmware>/ev-dev-$ip.txt: the kept line of the first round of $ip stays in $SAVE"
+  done
   for ip in dev-192.168.120.184 dev-192.168.120.173 dev-192.168.120.189 delete stream-192.168.120.184 stream-192.168.120.189 stress-192.168.120.184 stress-192.168.120.189; do
     grep -q ", firmware $x\$" "$SAVE/ev-$ip.txt" 2>/dev/null || fail "the line of $SAVE/ev-$ip.txt was not taken with the firmware of this head ($x): a change of the firmware inputs needs the upload and the board blocks again, with the operator's word"
   done

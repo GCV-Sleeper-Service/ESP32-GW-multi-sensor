@@ -35,7 +35,7 @@ Today a board can only erase all of its history at once (`POST /api/delete-data`
 
 The step is MEDIUM: the prompt gives the names and the tests, and the agent writes the code. The planning session wrote the same code once itself, compiled it for the four boards and ran the host test with broken variants before dispatch. The PR gets the inline round (Copilot and Gemini; Codex's automatic review may post too), reviews A and C, then review B, then one Codex review, which the agent asks for through its check file (PLAN-078). Review A runs in Claude Code on your second Claude account (PLAN-093), review B in the `agy` CLI on the planner LXC, review C in Muse. The step closes issues #219 and #224; you tag `v7.7.2.3` and `v1.0-rc1`.
 
-Your decisions (2026-12-14; the PR writes them into the decision log, PLAN-092 to PLAN-096):
+Your decisions (2026-12-14; the PR writes them into the decision log, PLAN-092 to PLAN-097):
 - R12 erases only on request: a named device. The keys that nothing erases go to R17 with the rings (#258).
 - The cap is 4 on boards without PSRAM; boards with PSRAM keep 7.
 - The delete's test on a board: `.173`, the device `first_floor`, after a backup. From then on `first_floor` on `.173` records new points; R14's import of its backup must add the old points without overwriting the new ones.
@@ -178,6 +178,16 @@ gh pr comment <PR#> --repo GCV-Sleeper-Service/ESP32-GW-multi-sensor --body-file
 9. After the Codex round the agent runs `body <PR#> final` and posts its last line. Do the checks of "Before you merge", then merge. Note your plan usage again.
 
 Steps 2 to 9 need the build host, the boards, the planner LXC, the PR or your logins: the planning session could not run them. It checked the `gh` lines against the GitHub CLI manual and the check file, the board lines against `AGENTS.md`, "Device Testing", and ran the transport script against stand-ins for `ssh` and `gh` in R11.
+
+## Amendment 1 (2026-12-15, PLAN-097)
+
+Reviews A and C of PR #262 found that the key count (`/api/storage-stats?keys=<device>`) read the store without its lock, so a whole delete at the same moment could crash the board. The fix is one handler; its image is new, so the agent tests the three satellites again.
+
+1. On the build host: pull the planning repository, check the SHA-256 of `/root/Planning-Workflow/steps/R12/r12-amend1-setup.txt` against the amendment's record, and give the agent the amendment's paragraph from that record.
+2. The agent copies the amended prompt, check file and five supplied files onto PR #262, fixes the handler, builds the four images, and runs Task Group 5 again: `.184`, then `.173` with a second delete of `first_floor` (it holds only the points recorded since the first delete; the agent's block backs them up first), then `.189`. Stay near the build host for about an hour, as in step 3.
+3. Look at `.189`'s live view again for 2 minutes and give the agent your line `live view .189: ok`, as in step 4.
+4. The first round's backups and lines stay in `/root/v7723`; nothing of them is deleted.
+5. Then review B, as in step 7.
 
 ## The review line
 

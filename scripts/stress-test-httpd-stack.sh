@@ -54,6 +54,11 @@ if [[ -z "${ESP_USER:-}" || -z "${ESP_PASS:-}" ]]; then
     echo "ERROR: ESP_USER and ESP_PASS must be set in your shell (SEC-003). This script holds no login." >&2
     exit 2
 fi
+case "${ESP_USER}${ESP_PASS}" in
+    *$'\n'*|*$'\r'*)
+        echo "ERROR: ESP_USER or ESP_PASS holds a line break; curl's config cannot carry it. Set the login again." >&2
+        exit 2 ;;
+esac
 # curl gets the login as a config on its stdin (curl -K -), never in its arguments, which the process list shows (R12, H8).
 # printf is a bash builtin: it starts no process. A backslash or a double quote in the login is escaped for curl's config.
 curl_auth() {
