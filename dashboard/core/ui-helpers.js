@@ -222,6 +222,12 @@ function bindEvents() {
       return;
     }
 
+    var deleteDeviceBtn = event.target.closest('[data-delete-device]');
+    if (deleteDeviceBtn) {
+      deleteDeviceHistory(deleteDeviceBtn.getAttribute('data-delete-device'));
+      return;
+    }
+
     var exportAllBtn = event.target.closest('[data-export-all]');
     if (exportAllBtn) {
       exportAllCSV();

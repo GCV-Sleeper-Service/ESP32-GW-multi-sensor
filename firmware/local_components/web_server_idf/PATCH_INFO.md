@@ -1,13 +1,24 @@
 # web_server_idf local component override
 
 ## What
-Two patches to `web_server_idf.cpp`, method `AsyncWebServer::begin()`:
+Five patches to `web_server_idf.cpp`: Patches 1 to 3 in `AsyncWebServer::begin()`, Patch 4 at
+`AsyncEventSource::loop()`, Patch 5 in the status switch of `AsyncWebServerRequest::send()`:
 
 **Patch 1 — Stack size (BUG-076):** `config.stack_size = 16384` after `HTTPD_DEFAULT_CONFIG()`
 
 **Patch 2 — DELETE handler (BUG-079):** Register an `HTTP_DELETE` URI handler so
 ESP-IDF httpd routes DELETE requests to the AsyncWebServer handler chain instead
 of returning a plain-text 405 "Specified method is invalid for this resource".
+
+**Patch 3 — Socket cap (BUG-084, #224):** `config.max_open_sockets = 4` after
+`config.lru_purge_enable = true`, only when `CONFIG_SPIRAM` is not defined (boards without
+PSRAM: C3, C6). Boards with PSRAM keep ESP-IDF's default of 7.
+
+**Patch 4 — Event stream LRU (BUG-084, #224):** every 250 ms, `AsyncEventSource::loop()` queues one work
+item with `httpd_queue_work()`, on every board; in the httpd task it calls `httpd_sess_update_lru_counter()` for each
+open event stream whose socket still belongs to its session (`httpd_sess_get_ctx()`). At most one item is queued.
+
+**Patch 5 — 202 Accepted (v7.7.2.3):** `case 202` maps to `"202 Accepted"`; without it the switch's default sends 500.
 
 ## Why
 
@@ -27,12 +38,27 @@ before calling any `canHandle()` or `handleRequest()` on our handler objects.
 Adding an explicit DELETE handler registration routes DELETE requests through the
 same `request_handler` path as GET (no body to read).
 
+### Patch 3 — Socket cap
+BUG-084: a board without PSRAM crashed under 8 concurrent HTTP connections; 4 held.
+ESP-IDF's default is 7 open sockets. With LRU purge on, a new connection beyond the
+cap closes the least recently used one instead of opening an eighth.
+
+### Patch 4 — Event stream LRU
+ESP-IDF counts a socket as used only when a request on it ends. The dashboard's event stream
+(`/events`) gets no request after its GET, so at the cap of Patch 3 it became the least recently
+used socket and a new connection (the aggregator polls with a new connection each time) closed it;
+the browser then waits the stream's retry of 30 s. With Patch 4 the purge closes an idle socket.
+A burst of requests that ends on every other socket within 250 ms of a refresh, followed by a new connection, can
+still close the stream; the browser then reconnects after 30 s.
+
 ## Reference
 - BUG-075, BUG-076 (stack size)
 - LESSON-OPS-100, LESSON-OPS-101 (stack size)
 - Critical Rules 40, 41 (stack size)
 - BUG-079 (DELETE handler)
 - LESSON-OPS-108, LESSON-OPS-109 (DELETE handler)
+- BUG-084, issue #224 (socket cap, event stream LRU)
+- R12 external round, H1 (202 Accepted), H3 (one work item, session check)
 
 ## Upstream source
 - ESPHome version: Version: 2026.4.1

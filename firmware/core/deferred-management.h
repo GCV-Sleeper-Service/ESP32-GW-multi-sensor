@@ -9,33 +9,92 @@ static void schedule_reboot_() {
   xTaskCreate(reboot_task_, "hist_reboot", 2048, nullptr, 1, nullptr);
 }
 
-// ── Deferred management task: delete-data ─────────────────────────────────
-// Runs NVS erase on its own stack so the httpd task (hardcoded 4 KB by
-// ESPHome/ESP-IDF) is never exposed to NVS frames.
-// Pattern mirrors the existing schedule_reboot_() / reboot_task_ pair.
+// ── Deferred management tasks: the deletes (v7.7.2.3, #219) ──────────────
+static std::atomic<uint32_t> s_delete_ram_claim{0};
+static std::atomic<uint32_t> s_delete_ram_done{0};
 
-static volatile bool s_delete_data_in_progress = false;
+static bool dev3_delete_ram_on_loop_(int persist_index) {
+  static uint32_t sequence = 0;
+  if (++sequence == 0) ++sequence;
+  const uint32_t number = sequence;
+  s_delete_ram_done.store(0);
+  s_delete_ram_claim.store(number);
+  App.scheduler.set_timeout(nullptr, "hist_delete_ram", 0, [persist_index, number]() {
+    uint32_t claim = number;
+    if (!s_delete_ram_claim.compare_exchange_strong(claim, 0)) return;
+    dev3_delete_clear_ram_(persist_index);
+    s_delete_ram_done.store(number);
+  });
+  for (int i = 0; i < 300 && s_delete_ram_done.load() != number; ++i) {
+    vTaskDelay(pdMS_TO_TICKS(100));
+  }
+  if (s_delete_ram_done.load() == number) return true;
+  uint32_t claim = number;
+  if (s_delete_ram_claim.compare_exchange_strong(claim, 0)) return false;
+  while (s_delete_ram_done.load() != number) vTaskDelay(pdMS_TO_TICKS(10));
+  return true;
+}
 
-static void delete_data_task_(void *) {
-  if (!dev3_delete_begin_()) {   // v7.7.2.2: under the v3 lock, never while a migration waits or runs
-    s_delete_data_in_progress = false;
+static void delete_data_task_(void *arg) {
+  const int persist_index = (int) (intptr_t) arg;
+  Dev3DeleteStatus status;
+  status.persist_index = persist_index;
+  if (!dev3_lock_(portMAX_DELAY)) {
+    status.state = DEV3_DEL_FAILED;
+    status.finished_epoch = dev3_clock_();
+    dev3_delete_put_(status, false);
     vTaskDelete(nullptr);
     return;
   }
-  bool ok = clear_persisted_history_();
-  dev3_delete_end_(ok);
-  if (!ok) {
-    ESP_LOGE(TAG, "delete_data task: clear_persisted_history_() failed");
+  status.state = DEV3_DEL_RUNNING;
+  dev3_delete_put_(status, true);
+  dev3_store_changed_();
+  bool clear_ram = false;
+  if (persist_index == DEV3_DELETE_ALL) {
+    status.state = clear_persisted_history_(&clear_ram) ? DEV3_DEL_DONE : DEV3_DEL_FAILED;
+  } else {
+    status.state = dev3_delete_device_(persist_index, &status.erased, &status.failed);
+    clear_ram = status.state == DEV3_DEL_DONE;
   }
-  s_delete_data_in_progress = false;
+  if (clear_ram && !dev3_delete_ram_on_loop_(persist_index)) status.state = DEV3_DEL_FAILED;
+  dev3_store_changed_();
+  status.finished_epoch = dev3_clock_();
+  dev3_delete_put_(status, false);
+  dev3_unlock_();
   vTaskDelete(nullptr);
 }
 
-static void schedule_delete_data_() {
-  BaseType_t ret = xTaskCreate(delete_data_task_, "hist_delete", 8192, nullptr, 1, nullptr);
+static uint8_t dev3_delete_admit_(int persist_index) {
+  if (persist_index != DEV3_DELETE_ALL && (persist_index < 0 || persist_index >= PERSIST_DEVICE_COUNT)) {
+    return DEV3_ADMIT_UNKNOWN;
+  }
+  if (!dev3_lock_(0)) return DEV3_ADMIT_LOCKED;
+  uint8_t view = DEV3_VIEW_NONE;
+  dev3_mig_get_(&view);
+  uint8_t result = DEV3_ADMIT_OK;
+  if (!g_dev3_mig_known || !dev3_delete_view_ok_(persist_index, view)) {
+    result = DEV3_ADMIT_MIGRATION;
+  } else if (dev3_delete_reserved_()) {
+    result = DEV3_ADMIT_RESERVED;
+  } else {
+    Dev3DeleteStatus status;
+    status.persist_index = persist_index;
+    status.state = DEV3_DEL_SCHEDULED;
+    dev3_delete_put_(status, true);
+  }
+  dev3_unlock_();
+  return result;
+}
+
+static void schedule_delete_data_(int persist_index) {
+  BaseType_t ret = xTaskCreate(delete_data_task_, "hist_delete", 8192, (void *) (intptr_t) persist_index, 1, nullptr);
   if (ret != pdPASS) {
     ESP_LOGE(TAG, "schedule_delete_data_: xTaskCreate failed (ret=%d)", (int)ret);
-    s_delete_data_in_progress = false;
+    Dev3DeleteStatus status;
+    status.persist_index = persist_index;
+    status.state = DEV3_DEL_FAILED;
+    status.finished_epoch = dev3_clock_();
+    dev3_delete_put_(status, false);
   }
 }
 
@@ -60,6 +119,10 @@ static void dev3_migration_task_(void *) {
 // hour later. One probe of the store decides (Astra M2, Gemini F-12): an NVS error shows "failed", never "none".
 static void schedule_history_migration_(bool retry) {
   if (!dev3_lock_(retry ? 0 : portMAX_DELAY)) return;
+  if (dev3_delete_reserved_()) {
+    dev3_unlock_();
+    return;
+  }
   uint8_t view = DEV3_VIEW_NONE;
   dev3_mig_get_(&view);
   if (retry && view != DEV3_VIEW_FAILED) {
@@ -93,6 +156,7 @@ static void schedule_history_migration_(bool retry) {
       dev3_mig_publish_(saved, DEV3_VIEW_FAILED);
     }
   }
+  g_dev3_mig_known = true;
   dev3_unlock_();
 }
 

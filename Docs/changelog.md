@@ -2,6 +2,16 @@
 
 All notable changes to the ESP32-C3 Multi-Sensor BLE Gateway.
 
+## [v7.7.2.3] - 2026-12-14 - Phase 7 per-device delete and socket cap
+
+- `DELETE /api/v2/history/<device_id>` erases the device's v3 windows (`d3_`), v2 ring segments (`ds_`), v2 metadata (`dm_`) and v3 metadata (`m3_`). The stored metadata must identify the requested owner. An owner mismatch or unreadable metadata yields `refused`. The authenticated `/api/storage-stats?keys=<id>` counts keys by family.
+- Both deletes share one admission. The handler returns 202 when it reserves a delete, 401 when authentication is required, 404 for an unknown device, or 409 when the request conflicts with store activity. The handler sends 202 before creating the task under Rule 40. If task creation fails, `persist_v3.delete` in `/api/storage-stats` records `failed`. Both history routes return 409 `Delete in progress` while a delete is reserved or running. A successful partition erase clears RAM and persistence status even if partition reinitialization fails (#219).
+- The HTTP server caps boards without PSRAM at four sockets (Patch 3). A periodic activity refresh protects the event stream during idle connection eviction (Patch 4). The response status mapping sends `202 Accepted` (Patch 5). The eight-connection stress checks passed on .184 and .189 without a restart (#224). `scripts/stress-test-httpd-stack.sh` passes the login to curl on its standard input.
+- The settings panel shows v3 storage, migration state, and per-device stored range, result and evictions. It offers a Delete action and displays the outcome.
+- Amendment 1 holds the v3 lock across the full read-only key-count scan, from before NVS open through handle close. If the lock is busy, the endpoint returns 409 with a 30-second retry interval. The amended stress script rejects line breaks in credentials before writing curl config (PLAN-097).
+- Amended OTA images measured 1,563,056 B (88.3%) for C6 .184, 1,333,664 B (75.4%) for S3 .173, 1,462,368 B (82.6%) for C3 .189 and 960,496 B (30.5%) for the aggregator build.
+- Applied the supplied review, operator, handoff and audit documents, decision-log rows, HTTP server override and patch note, patch and stress scripts, and storage-delete browser tests.
+
 ## [v7.7.2.2] - 2026-12-13 - Phase 7 v3 history store and migration
 
 - The v3 store writes one six-hour blob per device under `d3_` keys and keeps device metadata under `m3_` keys. The one-time migration converts the old engine's segments, verifies the new blobs, and erases the converted keys. Its state appears in `persist_v3` in `/api/storage-stats`. Both old writers stop, and the v2 rings stay on flash.

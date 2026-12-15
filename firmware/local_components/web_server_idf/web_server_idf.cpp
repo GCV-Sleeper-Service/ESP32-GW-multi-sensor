@@ -131,6 +131,11 @@ void AsyncWebServer::begin() {
   // This prevents "httpd_accept_conn: error in accept (23)" errors.
   // See: https://github.com/esphome/esphome/issues/12464
   config.lru_purge_enable = true;
+  // PATCH3-BEGIN: BUG-084 socket cap (#224)
+#if !defined(CONFIG_SPIRAM)
+  config.max_open_sockets = 4;  // PATCHED: BUG-084 — a board without PSRAM crashed under 8 connections; 4 held
+#endif
+  // PATCH3-END: BUG-084 socket cap
   // Use custom close function that shuts down before closing to prevent lwIP race conditions
   config.close_fn = AsyncWebServer::safe_close_with_shutdown;
   if (httpd_start(&this->server_, &config) == ESP_OK) {
@@ -288,6 +293,11 @@ void AsyncWebServerRequest::init_response_(AsyncWebServerResponse *rsp, int code
     case 200:
       status = HTTPD_200;
       break;
+    // PATCH5-BEGIN: 202 Accepted (v7.7.2.3)
+    case 202:
+      status = "202 Accepted";  // PATCHED: v7.7.2.3 — both deletes answer 202; the default below maps it to 500
+      break;
+    // PATCH5-END: 202 Accepted
     case 204:
       status = "204 No Content";
       break;
@@ -540,7 +550,50 @@ void AsyncEventSource::handleRequest(AsyncWebServerRequest *request) {
   this->web_server_->enable_loop_soon_any_context();
 }
 
+// PATCH4-BEGIN: BUG-084 an open event stream counts as used (#224)
+// PATCHED: BUG-084 — httpd counts a socket as used only when a request on it ends, and an event stream gets no request
+// after its GET, so the LRU purge of a full server closes the stream first and the browser waits its retry of 30 s.
+// Every 250 ms the main loop notes each open stream (its socket and its session) and queues ONE work item with
+// httpd_queue_work(); in the httpd task the item counts a socket as used only while it still belongs to that session
+// (httpd_sess_get_ctx), so a closed or reused socket is never promoted. One item at most is queued: the next only after it
+// ran, or 250 ms after the queue refused it; never on age alone. A lost item stops the refresh, and the purge then works as
+// without this patch. One event source per server: WebServer::events_.
+static constexpr int STREAM_LRU_MAX = 8;
+static httpd_handle_t s_stream_lru_hd = nullptr;
+static int s_stream_lru_fd[STREAM_LRU_MAX] = {};
+static void *s_stream_lru_ctx[STREAM_LRU_MAX] = {};
+static int s_stream_lru_n = 0;
+static std::atomic<bool> s_stream_lru_pending{false};
+static void stream_lru_refresh(void * /*unused*/) {
+  for (int i = 0; i < s_stream_lru_n; i++) {
+    if (httpd_sess_get_ctx(s_stream_lru_hd, s_stream_lru_fd[i]) == s_stream_lru_ctx[i]) {
+      httpd_sess_update_lru_counter(s_stream_lru_hd, s_stream_lru_fd[i]);
+    }
+  }
+  s_stream_lru_pending.store(false);
+}
+// PATCH4-END: BUG-084 an open event stream counts as used
 bool AsyncEventSource::loop() {
+  // PATCH4-BEGIN: BUG-084 an open event stream counts as used (#224)
+  static uint32_t stream_lru_ms = 0;  // PATCHED: BUG-084 — see stream_lru_refresh()
+  if (millis() - stream_lru_ms >= 250 && !s_stream_lru_pending.load()) {
+    stream_lru_ms = millis();
+    int n = 0;
+    for (auto *ses : this->sessions_) {
+      const int fd = ses->fd_.load();
+      if (fd == 0 || n >= STREAM_LRU_MAX) continue;
+      s_stream_lru_hd = ses->hd_;
+      s_stream_lru_fd[n] = fd;
+      s_stream_lru_ctx[n] = ses;
+      n++;
+    }
+    if (n > 0) {
+      s_stream_lru_n = n;
+      s_stream_lru_pending.store(true);
+      if (httpd_queue_work(s_stream_lru_hd, stream_lru_refresh, nullptr) != ESP_OK) s_stream_lru_pending.store(false);
+    }
+  }
+  // PATCH4-END: BUG-084 an open event stream counts as used
   // Clean up dead sessions safely
   // This follows the ESP-IDF pattern where free_ctx marks resources as dead
   // and the main loop handles the actual cleanup to avoid race conditions
