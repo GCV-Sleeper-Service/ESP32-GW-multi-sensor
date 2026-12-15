@@ -7417,6 +7417,7 @@ class HistoryWebHandler : public AsyncWebHandler {
       send_json_error_(request, 404, "Unknown device");
       return;
     }
+    if (!dev3_lock_(0)) { send_json_error_(request, 409, "History store busy", 30); return; }
     const char *id = PERSIST_DEVICE_IDS[persist_index];
     const NvsKey meta3 = device3_meta_key_(id);
     unsigned counts[5] = {};
@@ -7437,6 +7438,7 @@ class HistoryWebHandler : public AsyncWebHandler {
       nvs_release_iterator(iterator);
       nvs_close(handle);
     }
+    dev3_unlock_();
     if (err != ESP_ERR_NVS_NOT_FOUND && err != ESP_OK) {
       send_json_error_(request, 500, "NVS read failed");
       return;
