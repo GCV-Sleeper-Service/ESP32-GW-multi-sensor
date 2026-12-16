@@ -1,5 +1,3 @@
-static volatile bool s_import_ready = false;
-
 #if AGGREGATOR_ENABLED
 static constexpr int MAX_PROBE_COOLDOWN = MAX_SATELLITES;
 static uint32_t s_last_probe_fail_epoch[MAX_PROBE_COOLDOWN] = {};
@@ -26,11 +24,9 @@ class HistoryWebHandler : public AsyncWebHandler {
 
   bool is_post_or_options_route_(const char *p) const {
     if (is_management_post_route_(p)) return true;
-    if (strcmp(p, "/api/import/begin") == 0) return true;
-    if (strncmp(p, "/api/import/begin/single/", sizeof("/api/import/begin/single/") - 1) == 0) return true;
+    if (strncmp(p, "/api/import/begin/", 18) == 0) return strncmp(p + 18, "single/", 7) != 0;
     if (strncmp(p, "/api/import/d/", sizeof("/api/import/d/") - 1) == 0) return true;
-    if (strncmp(p, "/api/import/w/", sizeof("/api/import/w/") - 1) == 0) return true;
-    if (strcmp(p, "/api/import/finish") == 0) return true;
+    if (strncmp(p, "/api/import/finish/", sizeof("/api/import/finish/") - 1) == 0) return true;
 #if AGGREGATOR_ENABLED
     // DELETE routes also need OPTIONS for CORS preflight
     if (strncmp(p, "/api/aggregator/satellite/", sizeof("/api/aggregator/satellite/") - 1) == 0) return true;
@@ -123,30 +119,16 @@ class HistoryWebHandler : public AsyncWebHandler {
         handle_delete_data_(request);
         return;
       }
-      if (strcmp(p, "/api/import/begin") == 0) {
-        handle_import_begin_(request, false, -1);
-        return;
-      }
-      if (strncmp(p, "/api/import/begin/single/", 25) == 0) {
-        const char *sid = p + 25;
-        int idx = resolve_import_sensor_index_(sid);
-        if (idx < 0) {
-          send_json_error_(request, 400, "Unknown sensor ID in import path");
-          return;
-        }
-        handle_import_begin_(request, true, idx);
+      if (strncmp(p, "/api/import/begin/", 18) == 0) {
+        handle_import_begin_(request, p + 18);
         return;
       }
       if (strncmp(p, "/api/import/d/", 14) == 0) {
-        handle_import_data_(request, p + 14, false);
+        handle_import_data_(request, p + 14);
         return;
       }
-      if (strncmp(p, "/api/import/w/", 14) == 0) {
-        handle_import_data_(request, p + 14, true);
-        return;
-      }
-      if (strcmp(p, "/api/import/finish") == 0) {
-        handle_import_finish_(request);
+      if (strncmp(p, "/api/import/finish/", 19) == 0) {
+        handle_import_finish_(request, p + 19);
         return;
       }
 #if AGGREGATOR_ENABLED
@@ -230,11 +212,7 @@ class HistoryWebHandler : public AsyncWebHandler {
       return;
     }
     if (strcmp(p, "/api/import/status") == 0) {
-      const bool ready = import_active_ && s_import_ready && !import_prepare_active_;
-      std::string body = ready ? "{\"ready\":true}" : "{\"ready\":false}";
-      auto *resp = request->beginResponse(200, "application/json", body);
-      add_common_headers_(resp);
-      request->send(resp);
+      handle_import_status_(request);
       return;
     }
     if (strcmp(p, "/api/manifest") == 0) {
@@ -281,20 +259,6 @@ class HistoryWebHandler : public AsyncWebHandler {
   std::string firmware_version_;
   mutable uint8_t failed_auth_count_{0};
   mutable int64_t lockout_until_ms_{0};
-
-  // ── Import state ──────────────────────────────────────────────
-  mutable bool import_active_{false};
-  mutable uint16_t import_segments_written_{0};
-  mutable HistoryMeta import_meta_;
-  mutable SegmentSnapshot *import_snapshot_{nullptr};
-  mutable volatile bool import_prepare_active_{false};
-
-  // ── Single-sensor import state ────────────────────────────────
-  mutable bool import_single_mode_{false};
-  mutable int import_target_sensor_{-1};
-  struct EpochSlotEntry { uint32_t hour_epoch; uint16_t slot; };
-  mutable EpochSlotEntry *import_epoch_map_{nullptr};
-  mutable uint16_t import_epoch_map_size_{0};
 
   static int64_t now_ms_() {
     return esp_timer_get_time() / 1000;
@@ -831,6 +795,7 @@ class HistoryWebHandler : public AsyncWebHandler {
       case DEV3_ADMIT_LOCKED: send_json_error_(request, 409, "History store busy", 30); break;
       case DEV3_ADMIT_MIGRATION: send_json_error_(request, 409, "Migration not done"); break;
       case DEV3_ADMIT_RESERVED: send_json_error_(request, 409, "Delete already in progress"); break;
+      case DEV3_ADMIT_IMPORTING: send_json_error_(request, 409, "Import in progress"); break;
       default: send_json_error_(request, 500, "Delete not admitted"); break;
     }
     return true;
@@ -864,602 +829,135 @@ class HistoryWebHandler : public AsyncWebHandler {
   }
 
 
-  // ── Import v1/v2 handlers ──────────────────────────────────────
-  //
-  //   POST /api/import/begin                  — multi: clear history, allocate buffer
-  //   POST /api/import/begin/single/<sensor>  — single: build epoch map, allocate buffer (no erase)
-  //   POST /api/import/d/<data>               — add data points (no NVS write)
-  //   POST /api/import/w/<data>               — add data points AND write segment to NVS
-  //   POST /api/import/finish                 — finalize metadata, restore RAM, free buffers
-  //
-  //   Data is encoded in the URL path as semicolon-delimited lines:
-  //     sensor_id,series,epoch,value  (series is "temp" or "hum")
-  //   The URL path is always preserved by all proxies including Cloudflare.
-  //   /d/ adds data to the in-memory snapshot without writing.
-  //   /w/ adds data then commits the snapshot to NVS (use for last batch of each segment).
-  //
-  //   Multi-sensor mode: erases all history, writes new segments sequentially.
-  //   Single-sensor mode: preserves other sensors' data, merges into existing
-  //   segments where they share the same hour epoch, creates new segments otherwise.
-
-  int resolve_import_sensor_index_(const char *sensor_id) const {
-    if (sensor_id == nullptr || sensor_id[0] == '\0') return -1;
-    for (int i = 0; i < NUM_DEVICES; i++) {
-      if (strcmp(devices[i].id, sensor_id) == 0) return i;
-    }
-    return -1;
-  }
-
-  int find_epoch_slot_(uint32_t hour_epoch) const {
-    for (int i = 0; i < import_epoch_map_size_; i++) {
-      if (import_epoch_map_[i].hour_epoch == hour_epoch) return (int) import_epoch_map_[i].slot;
-    }
-    return -1;
-  }
-
-  uint32_t get_snapshot_hour_epoch_(int sensor_idx) const {
-    if (import_snapshot_ == nullptr || sensor_idx < 0) return 0;
-    uint32_t min_epoch = UINT32_MAX;
-    for (int n = 0; n < import_snapshot_->temp_counts[sensor_idx]; n++) {
-      uint32_t e = import_snapshot_->temp[sensor_idx][n].epoch;
-      if (e > 0 && e < min_epoch) min_epoch = e;
-    }
-    for (int n = 0; n < import_snapshot_->hum_counts[sensor_idx]; n++) {
-      uint32_t e = import_snapshot_->hum[sensor_idx][n].epoch;
-      if (e > 0 && e < min_epoch) min_epoch = e;
-    }
-    return (min_epoch == UINT32_MAX) ? 0 : (min_epoch - (min_epoch % 3600));
-  }
-
-  // Recalculate snapshot header first/last epoch from all sensor data.
-  void recalculate_snapshot_epochs_(SegmentSnapshot *snap) const {
-    uint32_t first = UINT32_MAX, last = 0;
-    for (int i = 0; i < NUM_SENSORS; i++) {
-      for (int n = 0; n < snap->temp_counts[i]; n++) {
-        uint32_t e = snap->temp[i][n].epoch;
-        if (e > 0 && e < first) first = e;
-        if (e > last) last = e;
-      }
-      for (int n = 0; n < snap->hum_counts[i]; n++) {
-        uint32_t e = snap->hum[i][n].epoch;
-        if (e > 0 && e < first) first = e;
-        if (e > last) last = e;
-      }
-    }
-    snap->header.first_epoch = (first == UINT32_MAX) ? 0 : first;
-    snap->header.last_epoch = last;
-  }
-
-  bool build_import_epoch_map_() {
-    import_epoch_map_ = new (std::nothrow) EpochSlotEntry[PERSIST_SLOTS];
-    if (import_epoch_map_ == nullptr) {
-      ESP_LOGE(TAG, "Failed to allocate epoch-to-slot map (%u bytes)",
-               (unsigned)(PERSIST_SLOTS * sizeof(EpochSlotEntry)));
-      return false;
-    }
-    import_epoch_map_size_ = 0;
-
-    nvs_handle_t handle;
-    if (!open_history_nvs_(&handle, NVS_READONLY)) {
-      delete[] import_epoch_map_;
-      import_epoch_map_ = nullptr;
-      return false;
-    }
-
-    HistoryMeta meta;
-    if (!load_history_meta_(handle, &meta) || meta.valid_segments == 0) {
-      nvs_close(handle);
-      import_meta_ = meta;  // Use existing (possibly empty) meta as starting point.
-      return true;
-    }
-
-    import_meta_ = meta;
-
-    SegmentSnapshot *temp = allocate_snapshot_();
-    if (temp == nullptr) {
-      nvs_close(handle);
-      return false;
-    }
-
-    int oldest_slot = (meta.next_slot + PERSIST_SLOTS - meta.valid_segments) % PERSIST_SLOTS;
-    for (int i = 0; i < meta.valid_segments; i++) {
-      maybe_yield_nvs_scan_(i);  // BUG-043: yield every 4 blobs to avoid HTTP task starvation
-      int slot = (oldest_slot + i) % PERSIST_SLOTS;
-      if (load_snapshot_from_handle_(handle, slot, temp)) {
-        uint32_t hour_epoch = 0;
-        if (temp->header.first_epoch > 0) {
-          hour_epoch = temp->header.first_epoch - (temp->header.first_epoch % 3600);
-        }
-        if (hour_epoch > 0 && import_epoch_map_size_ < PERSIST_SLOTS) {
-          import_epoch_map_[import_epoch_map_size_].hour_epoch = hour_epoch;
-          import_epoch_map_[import_epoch_map_size_].slot = (uint16_t) slot;
-          import_epoch_map_size_++;
-        }
-      }
-    }
-
-    delete temp;
-    nvs_close(handle);
-    ESP_LOGI(TAG, "Built epoch map: %u entries from %u valid segments",
-             (unsigned) import_epoch_map_size_, (unsigned) meta.valid_segments);
-    return true;
-  }
-
-  void cleanup_import_state_() {
-    import_active_ = false;
-    import_single_mode_ = false;
-    import_target_sensor_ = -1;
-    import_prepare_active_ = false;
-    s_import_ready = false;
-    if (import_snapshot_ != nullptr) {
-      delete import_snapshot_;
-      import_snapshot_ = nullptr;
-    }
-    if (import_epoch_map_ != nullptr) {
-      delete[] import_epoch_map_;
-      import_epoch_map_ = nullptr;
-    }
-    import_epoch_map_size_ = 0;
-  }
-
-  void finalize_import_snapshot_header_(uint32_t now_epoch) {
-    if (import_snapshot_ == nullptr) return;
-    recalculate_snapshot_epochs_(import_snapshot_);
-    import_snapshot_->header.magic = HISTORY_META_MAGIC;
-    import_snapshot_->header.version = HISTORY_META_VERSION;
-    import_snapshot_->header.num_sensors = NUM_SENSORS;
-    import_snapshot_->header.points_per_series = HISTORY_POINTS_PER_SERIES;
-    import_snapshot_->header.points_per_segment = PERSIST_POINTS_PER_SEGMENT;
-    import_snapshot_->header.saved_at_epoch = now_epoch > 0 ? now_epoch
-        : import_snapshot_->header.last_epoch;
-  }
-
-  static void import_epoch_map_task_(void *arg) {
-    auto *handler = static_cast<HistoryWebHandler*>(arg);
-    if (handler == nullptr) {
-      s_import_ready = false;
-      vTaskDelete(nullptr);
-      return;
-    }
-
-    if (!handler->build_import_epoch_map_()) {
-      handler->cleanup_import_state_();
-      handler->import_prepare_active_ = false;
-      s_import_ready = false;
-      ESP_LOGE(TAG, "Failed to build segment index for merge");
-      vTaskDelete(nullptr);
-      return;
-    }
-
-    handler->import_prepare_active_ = false;
-    s_import_ready = true;
-    ESP_LOGI(TAG, "Import epoch map ready");
-    vTaskDelete(nullptr);
-  }
-
-  // import_snapshot_ (~6,710 B = sizeof(SegmentSnapshot)) is allocated on first call
-  // to handle_import_begin_() and held until cleanup_import_state_() is called. If the
-  // import session is abandoned (browser closed), this allocation is held until the
-  // next /api/import/begin call or a reboot. This is accepted behaviour — the
-  // allocation is bounded and a single session at a time is the expected pattern.
-  // See Docs/decisions/SEC-ADR-001-residual-vulnerabilities.md RV-05 for rationale.
-  void handle_import_begin_(AsyncWebServerRequest *request,
-                            bool single_mode, int target_sensor) {
+  void handle_import_begin_(AsyncWebServerRequest *request, const char *path) const {
     if (!authenticate_management_(request)) return;
-
-    if (!HISTORY_IMPORT_AVAILABLE) {
-      send_json_error_(request, 409, "Import is not available in this firmware version");
-      return;
-    }
-
-    if (import_prepare_active_) {
-      send_json_error_(request, 409, "Import preparation already in progress");
-      return;
-    }
-
-    // Clean up any leftover import state.
-    cleanup_import_state_();
-    s_import_ready = false;
-
-    import_single_mode_ = single_mode;
-    import_target_sensor_ = target_sensor;
-
-    if (!single_mode) {
-      // Multi-sensor mode: erase all history (original behavior).
-      bool ok = clear_persisted_history_();
-      if (!ok) {
-        send_json_error_(request, 500, "Failed to clear history partition");
-        return;
-      }
-      import_meta_ = default_history_meta_();
-    }
-
-    import_snapshot_ = allocate_snapshot_();
-    if (import_snapshot_ == nullptr) {
-      cleanup_import_state_();
-      send_json_error_(request, 500, "Failed to allocate import buffer");
-      return;
-    }
-    std::memset(import_snapshot_, 0, sizeof(SegmentSnapshot));
-
-    import_active_ = true;
-    import_segments_written_ = 0;
-
-    if (single_mode) {
-      import_prepare_active_ = true;
-      BaseType_t created = xTaskCreate(import_epoch_map_task_, "imp_epoch",
-                                       8192, (void*)this, 5, nullptr);
-      if (created != pdPASS) {
-        import_prepare_active_ = false;
-        cleanup_import_state_();
-        std::string err = "{\"ok\":false,\"message\":\"Failed to create import task\"}";
-        auto *resp = request->beginResponse(500, "application/json", err.c_str());
-        add_common_headers_(resp);
-        request->send(resp);
-        return;
-      }
-      ESP_LOGI(TAG, "Import begun (single-sensor: %s) - epoch map queued",
-               devices[target_sensor].id);
-    } else {
-      s_import_ready = true;
-      ESP_LOGI(TAG, "Import begun (multi) - history partition cleared");
-    }
-
-    std::string body = "{\"ok\":true,\"status\":\"queued\"}";
-    auto *resp = request->beginResponse(200, "application/json", body.c_str());
-    add_common_headers_(resp);
-    request->send(resp);
-  }
-
-  void handle_import_data_(AsyncWebServerRequest *request,
-                           const char *path_data, bool do_write) {
-    if (!authenticate_management_(request)) return;
-
-    if (!s_import_ready) {
-      send_json_error_(request, 409, "Import not ready - poll /api/import/status");
-      return;
-    }
-
-    if (!import_active_ || import_snapshot_ == nullptr) {
-      send_json_error_(request, 409, "No import in progress. Call /api/import/begin first.");
-      return;
-    }
-
-    if (path_data == nullptr || path_data[0] == '\0') {
-      send_json_error_(request, 400, "No data in URL path");
-      return;
-    }
-
-    const char *d_param = path_data;
-
-    // Get current epoch for validation.
-    uint32_t now_epoch = 0;
-    {
-      time_t t = ::time(nullptr);
-      if (t > 1700000000) now_epoch = (uint32_t) t;
-    }
-
-    int accepted = 0;
-    int rejected = 0;
-
-    // Parse semicolon-delimited data lines from header.
-    // Each line: sensor_id,series,epoch,value
-    const char *pos = d_param;
-    while (pos != nullptr && *pos != '\0') {
-      // Extract one line (until ; or end).
-      char line[80] = {};
-      const char *sep = pos;
-      while (*sep != '\0' && *sep != ';') sep++;
-      size_t line_len = sep - pos;
-      if (line_len >= sizeof(line)) line_len = sizeof(line) - 1;
-      std::memcpy(line, pos, line_len);
-      line[line_len] = '\0';
-
-      // Advance past separator.
-      if (*sep == ';') pos = sep + 1;
-      else pos = sep;  // Stop at end.
-
-      // Skip empty lines.
-      if (line[0] == '\0') continue;
-
-      // Parse: sensor_id,series,epoch,value
-      char sid[32] = {};
-      char ser[8] = {};
-      unsigned int epoch = 0;
-      float value = 0.0f;
-      int parsed = sscanf(line, "%31[^,],%7[^,],%u,%f", sid, ser, &epoch, &value);
-
-      if (parsed < 3) { rejected++; continue; }
-
-      // Resolve sensor index.
-      int sensor_idx = -1;
-      for (int i = 0; i < NUM_DEVICES; i++) {
-        if (strcmp(devices[i].id, sid) == 0) { sensor_idx = i; break; }
-      }
-      if (sensor_idx < 0) { rejected++; continue; }
-
-      // Validate epoch.
-      if (epoch == 0 || (now_epoch > 0 && epoch > now_epoch + 86400)) {
-        rejected++; continue;
-      }
-
-      // Determine series.
-      bool is_temp = (strcmp(ser, "temp") == 0);
-      bool is_hum = (strcmp(ser, "hum") == 0);
-      if (!is_temp && !is_hum) { rejected++; continue; }
-
-      // Validate value ranges.
-      if (parsed >= 4) {
-        if (is_temp && (value < -50.0f || value > 80.0f)) { rejected++; continue; }
-        if (is_hum && (value < 0.0f || value > 100.0f)) { rejected++; continue; }
-      }
-
-      // Place into snapshot.
-      float store_value = (parsed >= 4) ? value : NAN;
-      if (is_temp) {
-        int idx = import_snapshot_->temp_counts[sensor_idx];
-        if (idx < PERSIST_POINTS_PER_SEGMENT) {
-          import_snapshot_->temp[sensor_idx][idx] = {epoch, store_value};
-          import_snapshot_->temp_counts[sensor_idx]++;
-          accepted++;
-        } else { rejected++; }
-      } else {
-        int idx = import_snapshot_->hum_counts[sensor_idx];
-        if (idx < PERSIST_POINTS_PER_SEGMENT) {
-          import_snapshot_->hum[sensor_idx][idx] = {epoch, store_value};
-          import_snapshot_->hum_counts[sensor_idx]++;
-          accepted++;
-        } else { rejected++; }
-      }
-    }
-
-    // If write flag is set, commit this snapshot to NVS.
-    int slot_written = -1;
-    if (do_write && accepted > 0) {
-
-      if (import_single_mode_ && import_target_sensor_ >= 0) {
-        // ── Single-sensor merge write ──
-        uint32_t hour_epoch = get_snapshot_hour_epoch_(import_target_sensor_);
-        int existing_slot = (hour_epoch > 0) ? find_epoch_slot_(hour_epoch) : -1;
-
-        nvs_handle_t handle;
-        if (open_history_nvs_(&handle, NVS_READWRITE)) {
-          if (existing_slot >= 0) {
-            // Merge into existing segment: read, overlay target sensor, write back.
-            SegmentSnapshot *existing = allocate_snapshot_();
-            if (existing != nullptr) {
-              if (load_snapshot_from_handle_(handle, existing_slot, existing)) {
-                int si = import_target_sensor_;
-                existing->temp_counts[si] = import_snapshot_->temp_counts[si];
-                existing->hum_counts[si] = import_snapshot_->hum_counts[si];
-                std::memcpy(existing->temp[si], import_snapshot_->temp[si],
-                            sizeof(existing->temp[si]));
-                std::memcpy(existing->hum[si], import_snapshot_->hum[si],
-                            sizeof(existing->hum[si]));
-                recalculate_snapshot_epochs_(existing);
-                existing->header.saved_at_epoch = now_epoch > 0 ? now_epoch
-                    : existing->header.last_epoch;
-
-                char key[12];
-                make_segment_key_(existing_slot, key, sizeof(key));
-                esp_err_t err = nvs_set_blob(handle, key, existing, sizeof(*existing));
-                if (err == ESP_OK) {
-                  nvs_commit(handle);
-                  import_segments_written_++;
-                  slot_written = existing_slot;
-                  if (existing->header.last_epoch > import_meta_.last_persist_epoch) {
-                    import_meta_.last_persist_epoch = existing->header.last_epoch;
-                  }
-                }
-              }
-              delete existing;
-            }
-          } else {
-            // New segment — no existing data at this hour. Write to next_slot.
-            finalize_import_snapshot_header_(now_epoch);
-            int slot = import_meta_.next_slot % PERSIST_SLOTS;
-            char key[12];
-            make_segment_key_(slot, key, sizeof(key));
-            esp_err_t err = nvs_set_blob(handle, key, import_snapshot_,
-                                          sizeof(*import_snapshot_));
-            if (err == ESP_OK) {
-              nvs_commit(handle);
-              import_meta_.last_written_slot = slot;
-              import_meta_.next_slot = (slot + 1) % PERSIST_SLOTS;
-              if (import_meta_.valid_segments < PERSIST_SLOTS) import_meta_.valid_segments++;
-              import_meta_.last_persist_epoch = import_snapshot_->header.last_epoch;
-              import_segments_written_++;
-              slot_written = slot;
-              // Add to epoch map so subsequent segments at this hour can merge.
-              if (hour_epoch > 0 && import_epoch_map_ != nullptr
-                  && import_epoch_map_size_ < PERSIST_SLOTS) {
-                import_epoch_map_[import_epoch_map_size_].hour_epoch = hour_epoch;
-                import_epoch_map_[import_epoch_map_size_].slot = (uint16_t) slot;
-                import_epoch_map_size_++;
-              }
-            }
-          }
-          nvs_close(handle);
-        }
-
-      } else {
-        // ── Multi-sensor write (original behavior) ──
-        finalize_import_snapshot_header_(now_epoch);
-
-        nvs_handle_t handle;
-        if (open_history_nvs_(&handle, NVS_READWRITE)) {
-          int slot = import_meta_.next_slot % PERSIST_SLOTS;
-          char key[12];
-          make_segment_key_(slot, key, sizeof(key));
-
-          esp_err_t err = nvs_set_blob(handle, key, import_snapshot_,
-                                        sizeof(*import_snapshot_));
-          if (err == ESP_OK) {
-            nvs_commit(handle);
-            import_meta_.last_written_slot = slot;
-            import_meta_.next_slot = (slot + 1) % PERSIST_SLOTS;
-            if (import_meta_.valid_segments < PERSIST_SLOTS) import_meta_.valid_segments++;
-            import_meta_.last_persist_epoch = import_snapshot_->header.last_epoch;
-            import_segments_written_++;
-            slot_written = slot;
-          }
-          nvs_close(handle);
-        }
-      }
-
-      // Clear snapshot for next segment.
-      std::memset(import_snapshot_, 0, sizeof(SegmentSnapshot));
-    }
-
-    // Send response.
-    auto *resp = request->beginResponseStream("application/json");
-    add_common_headers_(resp);
-    char num[64];
-    resp->print("{\"ok\":true,");
-    snprintf(num, sizeof(num), "\"accepted\":%d,\"rejected\":%d", accepted, rejected);
-    resp->print(num);
-    if (slot_written >= 0) {
-      snprintf(num, sizeof(num), ",\"slot\":%d", slot_written);
-      resp->print(num);
-    }
-    resp->print("}");
-    request->send(resp);
-  }
-
-  void handle_import_finish_(AsyncWebServerRequest *request) {
-    if (!authenticate_management_(request)) return;
-
-    if (import_prepare_active_) {
-      send_json_error_(request, 409, "Import preparation in progress - poll /api/import/status");
-      return;
-    }
-
-    if (!import_active_) {
-      send_json_error_(request, 409, "No import in progress");
-      return;
-    }
-
-    uint16_t segs = import_segments_written_;
-    bool was_single = import_single_mode_;
-
-    // Free working buffers (snapshot, epoch map).
-    if (import_snapshot_ != nullptr) {
-      delete import_snapshot_;
-      import_snapshot_ = nullptr;
-    }
-    if (import_epoch_map_ != nullptr) {
-      delete[] import_epoch_map_;
-      import_epoch_map_ = nullptr;
-    }
-    import_epoch_map_size_ = 0;
-
-    if (segs == 0) {
-      import_active_ = false;
-      import_single_mode_ = false;
-      import_target_sensor_ = -1;
-      import_prepare_active_ = false;
-      s_import_ready = false;
-      auto *resp = request->beginResponseStream("application/json");
-      add_common_headers_(resp);
-      resp->print("{\"ok\":true,\"segments_written\":0,\"message\":\"Import finished with no segments\"}");
-      request->send(resp);
-      return;
-    }
-
-    // Save the accumulated metadata to NVS.
-    nvs_handle_t handle;
-    if (!open_history_nvs_(&handle, NVS_READWRITE)) {
-      import_active_ = false;
-      import_single_mode_ = false;
-      import_target_sensor_ = -1;
-      import_prepare_active_ = false;
-      s_import_ready = false;
-      send_json_error_(request, 500, "Failed to open NVS to finalize metadata");
-      return;
-    }
-    bool meta_ok = save_history_meta_(handle, import_meta_);
-    nvs_close(handle);
-
-    if (!meta_ok) {
-      import_active_ = false;
-      import_single_mode_ = false;
-      import_target_sensor_ = -1;
-      import_prepare_active_ = false;
-      s_import_ready = false;
-      send_json_error_(request, 500, "Failed to write import metadata");
-      return;
-    }
-
-    // Restore newest segments into RAM so charts work immediately.
-    restore_from_nvs();
-
-    import_active_ = false;
-    import_single_mode_ = false;
-    import_target_sensor_ = -1;
-    import_prepare_active_ = false;
-    s_import_ready = false;
-
-    auto *resp = request->beginResponseStream("application/json");
-    add_common_headers_(resp);
-    char num[64];
-    resp->print("{\"ok\":true,");
-    snprintf(num, sizeof(num), "\"segments_written\":%u,", (unsigned) segs);
-    resp->print(num);
-    if (was_single) {
-      resp->print("\"mode\":\"single\",");
-    }
-    resp->print("\"message\":\"Import complete, history restored to RAM\"}");
-    request->send(resp);
-    ESP_LOGI(TAG, "Import finished (%s) — %u segments written, RAM restored",
-             was_single ? "single-sensor merge" : "multi-sensor replace",
-             (unsigned) segs);
-  }
-
-
-  void handle_device_key_count_(AsyncWebServerRequest *request, const std::string &device_id) const {
-    if (!authenticate_management_(request)) return;
-    const int persist_index = dev3_persist_index_of_(device_id.c_str());
-    if (persist_index < 0) {
+    const char *slash = strchr(path, '/');
+    const size_t size = slash != nullptr ? (size_t) (slash - path) : strlen(path);
+    if (size > DEVICE_ID_MAX_LEN) {
       send_json_error_(request, 404, "Unknown device");
       return;
     }
-    if (!dev3_lock_(0)) { send_json_error_(request, 409, "History store busy", 30); return; }
-    const char *id = PERSIST_DEVICE_IDS[persist_index];
-    const NvsKey meta3 = device3_meta_key_(id);
-    unsigned counts[5] = {};
-    nvs_handle_t handle;
-    esp_err_t err = nvs_open_from_partition(HISTORY_PARTITION_LABEL, HISTORY_NAMESPACE, NVS_READONLY, &handle);
-    if (err == ESP_OK) {
-      size_t reads = 0;
-      nvs_iterator_t iterator = nullptr;
-      err = nvs_entry_find_in_handle(handle, NVS_TYPE_ANY, &iterator);
-      while (err == ESP_OK) {
-        nvs_entry_info_t info;
-        err = nvs_entry_info(iterator, &info);
-        maybe_yield_nvs_scan_(++reads);
-        if (err != ESP_OK) break;
-        ++counts[dev3_delete_key_class_(info.key, meta3.s)];
-        err = nvs_entry_next(&iterator);
-      }
-      nvs_release_iterator(iterator);
-      nvs_close(handle);
-    }
-    dev3_unlock_();
-    if (err != ESP_ERR_NVS_NOT_FOUND && err != ESP_OK) {
-      send_json_error_(request, 500, "NVS read failed");
+    char id[DEVICE_ID_MAX_LEN + 1];
+    memcpy(id, path, size);
+    id[size] = '\0';
+    const int p = dev3_persist_index_of_(id);
+    if (p < 0) {
+      send_json_error_(request, 404, "Unknown device");
       return;
     }
+    const int device_index = find_device_index_(PERSIST_DEVICE_IDS[p]);
+    const char *key = slash != nullptr ? slash + 1 : "";
+    int metric_index = -1;
+    if (device_index >= 0) {
+      for (int m = 0; m < devices[device_index].metric_count; m++) {
+        if (strcmp(key, devices[device_index].metric_defs[m].key) == 0) {
+          metric_index = m;
+          break;
+        }
+      }
+    }
+    const int row = dev3_row_of_metric_(device_index, metric_index);
+    if (row < 0 || row >= PERSIST_METRIC_COUNTS[p]) {
+      send_json_error_(request, 404, "Unknown metric");
+      return;
+    }
+    switch (dev3_import_admit_(p, metric_index, row)) {
+      case DEV3_ADMIT_OK: break;
+      case DEV3_ADMIT_CLOCK: send_json_error_(request, 409, "Clock not set"); return;
+      case DEV3_ADMIT_RESERVED: send_json_error_(request, 409, "Delete in progress"); return;
+      case DEV3_ADMIT_IMPORTING: send_json_error_(request, 409, "Import in progress"); return;
+      case DEV3_ADMIT_LOCKED: send_json_error_(request, 409, "History store busy", 30); return;
+      case DEV3_ADMIT_MIGRATION: send_json_error_(request, 409, "Migration not done"); return;
+      default: send_json_error_(request, 404, "Unknown device"); return;
+    }
+    const Dev3ImportStatus status = dev3_import_get_(nullptr, nullptr);
+    char body[160];
+    snprintf(body, sizeof(body), "{\"ok\":true,\"device_id\":\"%s\",\"metric\":\"%s\",\"state\":\"open\",\"session\":%u}",
+             id, key, (unsigned) status.session);
+    auto *resp = request->beginResponse(202, "application/json", std::string(body));
+    add_common_headers_(resp);
+    request->send(resp);
+    schedule_import_();
+  }
 
-    httpd_req_t *raw_req = static_cast<httpd_req_t *>(*request);
-    httpd_resp_set_type(raw_req, "application/json");
-    httpd_resp_set_hdr(raw_req, "Cache-Control", "no-store");
-    char chunk[160];
-    int chunk_pos = snprintf(chunk, sizeof(chunk),
-                             "{\"ok\":true,\"device\":\"%s\",\"d3\":%u,\"ds\":%u,\"dm\":%u,\"m3\":%u,\"total\":%u}",
-                             id, counts[1], counts[2], counts[3], counts[4],
-                             counts[1] + counts[2] + counts[3] + counts[4]);
-    err = flush_chunk_buffer_(raw_req, chunk, &chunk_pos);
-    finalize_chunked_response_(raw_req, "Device key count", err);
+  void handle_import_data_(AsyncWebServerRequest *request, const char *path) const {
+    if (!authenticate_management_(request)) return;
+    const char *data = nullptr;
+    const uint32_t session = dev3_import_session_of_(path, &data);
+    if (data == nullptr) {
+      // A malformed session number still has a data component to validate.
+      const char *slash = strchr(path, '/');
+      data = slash != nullptr ? slash + 1 : "";
+    }
+    int queued = 0;
+    switch (dev3_import_push_(session, data, (uint32_t) now_ms_(), &queued)) {
+      case DEV3_PUSH_BAD: send_json_error_(request, 400, "Bad data"); return;
+      case DEV3_PUSH_NONE: send_json_error_(request, 409, "No import"); return;
+      case DEV3_PUSH_FULL: send_json_error_(request, 409, "Import queue full", 1); return;
+      default: break;
+    }
+    char body[64];
+    snprintf(body, sizeof(body), "{\"ok\":true,\"queued\":%d}", queued);
+    auto *resp = request->beginResponse(200, "application/json", std::string(body));
+    add_common_headers_(resp);
+    request->send(resp);
+  }
+
+  void handle_import_finish_(AsyncWebServerRequest *request, const char *path) const {
+    if (!authenticate_management_(request)) return;
+    const char *rest = nullptr;
+    const uint32_t session = dev3_import_session_of_(path, &rest);
+    if (rest != nullptr || !dev3_import_finish_(session)) {
+      send_json_error_(request, 409, "No import");
+      return;
+    }
+    auto *resp = request->beginResponse(202, "application/json", "{\"ok\":true,\"state\":\"finishing\"}");
+    add_common_headers_(resp);
+    request->send(resp);
+  }
+
+  void handle_import_status_(AsyncWebServerRequest *request) const {
+    uint32_t queued;
+    const Dev3ImportStatus status = dev3_import_get_(nullptr, &queued);
+    const char *id = "";
+    const char *key = "";
+    if (status.persist_index >= 0 && status.persist_index < PERSIST_DEVICE_COUNT) {
+      id = PERSIST_DEVICE_IDS[status.persist_index];
+      const int device_index = find_device_index_(id);
+      if (device_index >= 0 && status.metric_index >= 0 && status.metric_index < devices[device_index].metric_count) {
+        key = devices[device_index].metric_defs[status.metric_index].key;
+      }
+    }
+    char body[384];
+    snprintf(body, sizeof(body), "{\"state\":\"%s\",\"device\":\"%s\",\"metric\":\"%s\",\"session\":%u,\"queued\":%u,"
+             "\"written\":%u,\"kept\":%u,\"invalid\":%u,\"span\":%u,\"full\":%u,\"room\":%u,\"stack_free\":%u}",
+             dev3_import_state_name_(status.state), id, key, (unsigned) status.session, (unsigned) queued,
+             (unsigned) status.written, (unsigned) status.kept, (unsigned) status.invalid, (unsigned) status.span,
+             (unsigned) status.full, (unsigned) status.room, (unsigned) status.stack_free);
+    auto *resp = request->beginResponse(200, "application/json", std::string(body));
+    resp->addHeader("Cache-Control", "no-store");
+    add_common_headers_(resp);
+    request->send(resp);
+  }
+
+  void handle_device_key_count_(AsyncWebServerRequest *request, const std::string &device_id) const {
+    if (!authenticate_management_(request)) return;
+    const int p = dev3_persist_index_of_(device_id.c_str());
+    if (p < 0) {
+      send_json_error_(request, 404, "Unknown device");
+      return;
+    }
+    switch (dev3_count_admit_(p)) {
+      case DEV3_COUNT_LOCKED: send_json_error_(request, 409, "History store busy", 30); return;
+      case DEV3_COUNT_BUSY: send_json_error_(request, 409, "Count in progress"); return;
+      default: break;
+    }
+    char body[128];
+    snprintf(body, sizeof(body), "{\"ok\":true,\"device_id\":\"%s\",\"state\":\"scheduled\"}", PERSIST_DEVICE_IDS[p]);
+    auto *resp = request->beginResponse(202, "application/json", std::string(body));
+    add_common_headers_(resp);
+    request->send(resp);
+    schedule_key_count_(p);
   }
 
   void handle_storage_stats_(AsyncWebServerRequest *request) const {
@@ -1635,17 +1133,27 @@ class HistoryWebHandler : public AsyncWebHandler {
              dev3_view_name_(mig_view), (unsigned) mig.old_segments, (unsigned) mig.old_unreadable, (unsigned) mig.no_room);
     append(num);
     snprintf(num, sizeof(num),
-             "\"points\":%u,\"dropped\":%u,\"invalid\":%u,\"occupied\":%u,",
-             (unsigned) mig.points, (unsigned) mig.dropped, (unsigned) mig.invalid, (unsigned) mig.occupied);
+             "\"points\":%u,\"dropped\":%u,\"invalid\":%u,\"occupied\":%u,\"span\":%u,",
+             (unsigned) mig.points, (unsigned) mig.dropped, (unsigned) mig.invalid, (unsigned) mig.occupied, (unsigned) mig.span);
     append(num);
     snprintf(num, sizeof(num), "\"started\":%u,\"finished\":%u},",
              (unsigned) mig.started_epoch, (unsigned) mig.finished_epoch);
     append(num);
     const Dev3DeleteStatus deletion = dev3_delete_get_(nullptr);
     const int p = deletion.persist_index;
-    snprintf(num, sizeof(num), "\"delete\":{\"state\":\"%s\",\"device\":\"%s\",\"erased\":%u,\"failed\":%u,\"finished\":%u},\"devices\":[",
+    snprintf(num, sizeof(num), "\"delete\":{\"state\":\"%s\",\"device\":\"%s\",\"erased\":%u,\"failed\":%u,\"finished\":%u,\"stack_free\":%u},",
              dev3_delete_state_name_(deletion.state), p >= 0 && p < PERSIST_DEVICE_COUNT ? PERSIST_DEVICE_IDS[p] : "*",
-             (unsigned) deletion.erased, (unsigned) deletion.failed, (unsigned) deletion.finished_epoch);
+             (unsigned) deletion.erased, (unsigned) deletion.failed, (unsigned) deletion.finished_epoch,
+             (unsigned) deletion.stack_free);
+    append(num);
+    const Dev3KeyCount keys = dev3_keys_get_();
+    const int counted = keys.persist_index;
+    snprintf(num, sizeof(num), "\"keys\":{\"state\":\"%s\",\"device\":\"%s\",\"d3\":%u,\"ds\":%u,\"dm\":%u,\"m3\":%u,",
+             dev3_count_state_name_(keys.state), counted >= 0 && counted < PERSIST_DEVICE_COUNT ? PERSIST_DEVICE_IDS[counted] : "",
+             (unsigned) keys.d3, (unsigned) keys.ds, (unsigned) keys.dm, (unsigned) keys.m3);
+    append(num);
+    snprintf(num, sizeof(num), "\"total\":%u,\"finished\":%u,\"stack_free\":%u},\"devices\":[",
+             (unsigned) (keys.d3 + keys.ds + keys.dm + keys.m3), (unsigned) keys.finished_epoch, (unsigned) keys.stack_free);
     append(num);
     for (int i = 0; i < PERSIST_DEVICE_COUNT; i++) {
       const Dev3Status st = dev3_status_get_(i);
@@ -1661,9 +1169,9 @@ class HistoryWebHandler : public AsyncWebHandler {
                (unsigned) (st.has_meta ? st.newest_window * DEV3_WINDOW_SECONDS : 0), (unsigned) st.restored);
       append(num);
       snprintf(num, sizeof(num),
-               "\"writes_ok\":%u,\"writes_skipped\":%u,\"writes_failed\":%u,\"rejected\":%u,\"last_ms\":%u}",
+               "\"writes_ok\":%u,\"writes_skipped\":%u,\"writes_failed\":%u,\"rejected\":%u,\"span\":%u,\"last_ms\":%u}",
                (unsigned) st.writes_ok, (unsigned) st.writes_skipped, (unsigned) st.writes_failed,
-               (unsigned) st.rejected, (unsigned) st.last_ms);
+               (unsigned) st.rejected, (unsigned) st.span, (unsigned) st.last_ms);
       append(num);
     }
     append("]}}");

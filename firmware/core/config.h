@@ -3,12 +3,7 @@
 // config-v7.7.2.3.h - hourly persistence with dedicated history NVS partition
 // Source fragment: firmware/core/config.h. Assembled output: dashboard/sensor_history_multi.h.
 //
-// v7.4.0.2: single-sensor import merges into existing segments without erasing
-//   other sensors' data. Multi-sensor import still replaces all history.
-// v7.4.0: adds CSV import via POST /api/import/{begin,d/,w/,finish}.
-// Data is passed in the URL path for proxy compatibility (Cloudflare).
-// Multi-sensor import is replacement-first: existing history is cleared before import.
-// Single-sensor import is merge-first: existing segments are preserved and overlaid.
+// CSV import merges one device and metric into v3, using a session number in each data and finish path.
 //
 // PURPOSE:
 //   Keeps 24 hours of 15-minute averages in RAM ring buffers for fast
@@ -22,7 +17,7 @@
 //   - 24h RAM retention (96 points per series)
 //   - Hourly persistence to the dedicated history NVS partition
 //   - Worst-case power-loss exposure of about one hour
-//   - Dashboard endpoints: reboot + delete history (Basic-auth protected with lockout); dashboard UI keeps centralized bindEvents() wiring and App.State write chokepoints; v7.4.0 adds CSV import; v7.4.0.2 adds single-sensor merge import
+//   - Dashboard endpoints: reboot + delete history (Basic-auth protected with lockout); dashboard UI keeps centralized bindEvents() wiring and App.State write chokepoints
 //
 // RETENTION MODEL:
 //   RAM: 24h rolling window, written every 15 minutes
@@ -37,11 +32,10 @@
 //   GET  /dashboard-download  -> embedded dashboard as attachment
 //   POST /api/reboot          -> reboot the ESP (requires Basic auth)
 //   POST /api/delete-data     -> erase persisted history and clear RAM (requires Basic auth)
-//   POST /api/import/begin    -> clear history and prepare for multi-sensor CSV import (requires Basic auth)
-//   POST /api/import/begin/single/<sensor_id> -> prepare for single-sensor merge import (requires Basic auth)
-//   POST /api/import/d/<data> -> add data points to current segment (requires Basic auth)
-//   POST /api/import/w/<data> -> add data points and write segment to NVS (requires Basic auth)
-//   POST /api/import/finish   -> finalize import metadata and restore RAM (requires Basic auth)
+//   POST /api/import/begin/<device_id>/<metric_key> -> open a v3 import session (requires Basic auth)
+//   POST /api/import/d/<n>/<data> -> queue points for the session (requires Basic auth)
+//   POST /api/import/finish/<n> -> finish the session after its queue drains (requires Basic auth)
+//   GET  /api/import/status -> status and point counts for the last session
 //   GET  /api/storage-stats   -> partition sizes + live NVS usage + retained-history estimates (including retention_days from PERSIST_DAYS)
 //   GET  /api/status          -> version, uptime, sensor status, heap (no auth)
 //

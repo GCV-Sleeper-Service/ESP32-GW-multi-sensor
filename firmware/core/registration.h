@@ -39,7 +39,7 @@ static void register_history_handler(
              i, devices[i].name, devices[i].id);
   }
   ESP_LOGI(TAG, "  management -> POST /api/reboot, POST /api/delete-data (Basic auth)");
-  ESP_LOGI(TAG, "  import     -> POST /api/import/{begin,segment,finish} (Basic auth)");
+  ESP_LOGI(TAG, "  import     -> POST /api/import/{begin/<id>/<metric>,d/<n>/<data>,finish/<n>} (Basic auth); GET /api/import/status");
   ESP_LOGI(TAG, "  storage    -> GET /api/storage-stats");
   ESP_LOGI(TAG, "  status     -> GET /api/status");
   ESP_LOGI(TAG, "  manifest -> GET /api/manifest (v2)");
