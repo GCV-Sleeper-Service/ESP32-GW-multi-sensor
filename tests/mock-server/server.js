@@ -175,6 +175,28 @@ function notFound(res, msg) {
   res.end(msg || 'Not found');
 }
 
+// v7.7.3.1 (spec 2.3, 2.4): the import session and the key count of the mock.
+let mockKeyCount = null;
+let mockImportNumber = 0;   // the session number of the last begin (PLAN-105): 1 first, never 0 after a begin
+function newImportStatus(state, device, metric, session) {
+  return { state: state, device: device, metric: metric, session: session, queued: 0, written: 0, kept: 0, invalid: 0,
+    span: 0, full: 0, room: 0, stack_free: 5200 };
+}
+let mockImport = newImportStatus('none', '', '', 0);
+
+// What the board stores: each history metric of a device of category environmental or network.
+function storedSeries() {
+  const manifest = loadFixtureJson('manifest.json', { metrics: [], sensors: [] });
+  const history = {};
+  (manifest.metrics || []).forEach(m => { if (m.history === true) history[m.key] = true; });
+  const out = [];
+  (manifest.sensors || []).forEach(s => {
+    if (s.category !== 'environmental' && s.category !== 'network') return;
+    (s.measurements || []).forEach(m => { if (history[m.key]) out.push(s.id + '/' + m.key); });
+  });
+  return out;
+}
+
 const server = http.createServer(function(req, res) {
   const parsed = url.parse(req.url, true);
   const pathname = decodeURIComponent(parsed.pathname);
@@ -245,7 +267,19 @@ const server = http.createServer(function(req, res) {
   }
 
   if (pathname === '/api/storage-stats') {
-    return json(res, loadFixtureJson('storage-stats.json', { ok: false }));
+    // v7.7.3.1 (#265): ?keys=<id> answers 202 and the count appears in persist_v3.keys.
+    if (parsed.query.keys !== undefined) {
+      const deviceId = String(parsed.query.keys);
+      if (!storedSeries().some(k => k.split('/')[0] === deviceId)) {
+        return json(res, { ok: false, message: 'Unknown device', status: 404 }, 404);
+      }
+      mockKeyCount = { state: 'done', device: deviceId, d3: 4, ds: 0, dm: 0, m3: 1, total: 5,
+        finished: Math.floor(Date.now() / 1000), stack_free: 5200 };
+      return json(res, { ok: true, device_id: deviceId, state: 'scheduled' }, 202);
+    }
+    const stats = loadFixtureJson('storage-stats.json', { ok: false });
+    if (mockKeyCount) stats.persist_v3 = Object.assign({}, stats.persist_v3 || {}, { keys: mockKeyCount });
+    return json(res, stats);
   }
 
   if (pathname === '/api/status') {
@@ -314,8 +348,36 @@ const server = http.createServer(function(req, res) {
     return json(res, { id: key.replace(/\s+/g, '_'), value: 0 });
   }
 
-  if (pathname.startsWith('/api/import/')) {
-    return json(res, { ok: true, stub: true, accepted: 0, rejected: 0, segments_written: 0 });
+  // v7.7.3.1 import (spec 2.3): one session per device and metric; the mock writes each queued point at once.
+  const importBegin = pathname.match(/^\/api\/import\/begin\/([^/]+)\/([^/]+)$/);
+  if (importBegin && req.method === 'POST') {
+    const series = storedSeries();
+    if (!series.some(k => k.split('/')[0] === importBegin[1])) return json(res, { ok: false, message: 'Unknown device', status: 404 }, 404);
+    if (series.indexOf(importBegin[1] + '/' + importBegin[2]) < 0) return json(res, { ok: false, message: 'Unknown metric', status: 404 }, 404);
+    if (mockImport.state === 'open') return json(res, { ok: false, message: 'Import in progress', status: 409 }, 409);
+    mockImportNumber = mockImportNumber >= 4294967295 ? 1 : mockImportNumber + 1;
+    mockImport = newImportStatus('open', importBegin[1], importBegin[2], mockImportNumber);
+    return json(res, { ok: true, device_id: importBegin[1], metric: importBegin[2], state: 'open', session: mockImportNumber }, 202);
+  }
+  // A data request or a finish names the session number of its begin; another number, or none open: 409 No import.
+  const importOpen = (n) => mockImport.state === 'open' && n === String(mockImport.session);
+  const importData = pathname.match(/^\/api\/import\/d\/([^/]*)\/(.*)$/);
+  if (importData && req.method === 'POST') {
+    const items = importData[2].split(';');
+    if (!items.every(item => /^\d+,(-?\d+(\.\d+)?)?$/.test(item))) return json(res, { ok: false, message: 'Bad data', status: 400 }, 400);
+    if (!importOpen(importData[1])) return json(res, { ok: false, message: 'No import', status: 409 }, 409);
+    mockImport.queued += items.length;
+    mockImport.written += items.length;
+    return json(res, { ok: true, queued: items.length });
+  }
+  const importFinish = pathname.match(/^\/api\/import\/finish\/([^/]*)$/);
+  if (importFinish && req.method === 'POST') {
+    if (!importOpen(importFinish[1])) return json(res, { ok: false, message: 'No import', status: 409 }, 409);
+    mockImport.state = 'done';
+    return json(res, { ok: true, state: 'finishing' }, 202);
+  }
+  if (pathname === '/api/import/status') {
+    return json(res, mockImport);
   }
 
   const ingestMatch = pathname.match(/^\/api\/ingest\/([^/]+)\/([^/]+)$/);

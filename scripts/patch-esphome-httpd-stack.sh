@@ -89,7 +89,8 @@ if [[ "${1:-}" == "--check" ]]; then
         echo "FAIL: Socket cap patch (BUG-084) is missing."
         FAIL=1
     fi
-    if grep -q 'httpd_queue_work(s_stream_lru_hd, stream_lru_refresh, nullptr)' "$TARGET_DIR/web_server_idf.cpp"; then
+    if grep -q 'stream_lru_refresh, (void \*) (uintptr_t) stream_lru_seq)' "$TARGET_DIR/web_server_idf.cpp" &&
+       grep -q '^#include <atomic>  // PATCHED: #265' "$TARGET_DIR/web_server_idf.cpp"; then
         echo "OK: event stream LRU patch is applied"
     else
         echo "FAIL: Event stream LRU patch (BUG-084) is missing."
@@ -99,6 +100,13 @@ if [[ "${1:-}" == "--check" ]]; then
         echo "OK: 202 Accepted patch is applied"
     else
         echo "FAIL: 202 Accepted patch (v7.7.2.3) is missing."
+        FAIL=1
+    fi
+    if grep -q 'PATCH6-BEGIN' "$TARGET_DIR/web_server_idf.cpp" &&
+       grep -q 'status = "503 Service Unavailable";' "$TARGET_DIR/web_server_idf.cpp"; then
+        echo "OK: status lines patch is applied"
+    else
+        echo "FAIL: Status lines patch (v7.7.3.1) is missing."
         FAIL=1
     fi
     if [[ "$FAIL" -eq 0 ]]; then
@@ -113,7 +121,8 @@ if [[ "${1:-}" == "--check" ]]; then
                   -e '/PATCH2-BEGIN/,/PATCH2-END/d' \
                   -e '/PATCH3-BEGIN/,/PATCH3-END/d' \
                   -e '/PATCH4-BEGIN/,/PATCH4-END/d' \
-                  -e '/PATCH5-BEGIN/,/PATCH5-END/d' "$LOCAL") \
+                  -e '/PATCH5-BEGIN/,/PATCH5-END/d' \
+                  -e '/PATCH6-BEGIN/,/PATCH6-END/d' "$LOCAL") \
             "$UPSTREAM" | grep -c '^[<>]' || true)
         if [[ "$DIFF_COUNT" -gt 0 ]]; then
             echo "WARNING: Upstream web_server_idf.cpp has diverged ($DIFF_COUNT line differences)."
@@ -161,8 +170,21 @@ fi
 if grep -q 'config\.stack_size = 16384;' "$CPP_FILE"; then
     echo "Patch 1 (stack size) already present — skipping."
 else
-    sed -i '/httpd_config_t config = HTTPD_DEFAULT_CONFIG();/a\  config.stack_size = 16384;  // PATCHED: BUG-076 — ESPHome default 4KB overflows with any non-trivial handler' \
-        "$CPP_FILE"
+    # The line goes after HTTPD_DEFAULT_CONFIG() and after upstream's own stack_size lines that follow it (ESPHome 2026.4.1
+    # adds 256 there), so 16384 is the value that httpd_start() gets.
+    python3 - "$CPP_FILE" << 'PYEOF'
+import re, sys
+
+path = sys.argv[1]
+with open(path, 'r') as f:
+    lines = f.read().split('\n')
+i = [k for k, l in enumerate(lines) if 'httpd_config_t config = HTTPD_DEFAULT_CONFIG();' in l][0] + 1
+while i < len(lines) and re.match(r'\s*config\.stack_size\s*=', lines[i]):
+    i += 1
+lines.insert(i, '  config.stack_size = 16384;  // PATCHED: BUG-076 — ESPHome default 4KB overflows with any non-trivial handler')
+with open(path, 'w') as f:
+    f.write('\n'.join(lines))
+PYEOF
 
     if grep -q 'config\.stack_size = 16384;' "$CPP_FILE"; then
         echo "Patch 1 (stack size) applied successfully."
@@ -236,8 +258,8 @@ else
     fi
 fi
 
-# ── Patch 4: an open event stream counts as used (BUG-084, #224) ─────────────
-if grep -q 'httpd_queue_work(s_stream_lru_hd, stream_lru_refresh, nullptr)' "$CPP_FILE"; then
+# ── Patch 4: an open event stream counts as used (BUG-084, #224; #265) ───────
+if grep -q 'stream_lru_refresh, (void \*) (uintptr_t) stream_lru_seq)' "$CPP_FILE"; then
     echo "Patch 4 (event stream LRU) already present — skipping."
 else
     python3 - "$CPP_FILE" << 'PYEOF'
@@ -247,6 +269,11 @@ path = sys.argv[1]
 with open(path, 'r') as f:
     content = f.read()
 
+include_anchor = '#include <cinttypes>\n'
+include = """// PATCH4-BEGIN: <atomic> for Patch 4 (#265 item 4)
+#include <atomic>  // PATCHED: #265 — Patch 4 uses std::atomic directly
+// PATCH4-END: <atomic> for Patch 4
+"""
 anchor = 'bool AsyncEventSource::loop() {\n'
 before = """// PATCH4-BEGIN: BUG-084 an open event stream counts as used (#224)
 // PATCHED: BUG-084 — httpd counts a socket as used only when a request on it ends, and an event stream gets no request
@@ -254,50 +281,67 @@ before = """// PATCH4-BEGIN: BUG-084 an open event stream counts as used (#224)
 // Every 250 ms the main loop notes each open stream (its socket and its session) and queues ONE work item with
 // httpd_queue_work(); in the httpd task the item counts a socket as used only while it still belongs to that session
 // (httpd_sess_get_ctx), so a closed or reused socket is never promoted. One item at most is queued: the next only after it
-// ran, or 250 ms after the queue refused it; never on age alone. A lost item stops the refresh, and the purge then works as
-// without this patch. One event source per server: WebServer::events_.
+// ran, or 250 ms after the queue refused it. One event source per server: WebServer::events_.
+// PATCHED: #265 item 3 — httpd can lose an item that it accepted (its control datagram). An item that has not run
+// STREAM_LRU_LOST_MS after it was queued counts as lost: the tick queues it again, with the same streams. Each item carries
+// its number, and only the newest one clears the mark, so an item that was only late never clears a newer item's mark.
+// When the queue refuses such a retry, the mark of the item still queued is restored (H3, v7.7.3.1): the lists above are
+// rewritten only while no accepted item can still read them, and the next retry comes STREAM_LRU_LOST_MS later.
 static constexpr int STREAM_LRU_MAX = 8;
+static constexpr uint32_t STREAM_LRU_LOST_MS = 1000;
 static httpd_handle_t s_stream_lru_hd = nullptr;
 static int s_stream_lru_fd[STREAM_LRU_MAX] = {};
 static void *s_stream_lru_ctx[STREAM_LRU_MAX] = {};
 static int s_stream_lru_n = 0;
-static std::atomic<bool> s_stream_lru_pending{false};
-static void stream_lru_refresh(void * /*unused*/) {
+static std::atomic<uint32_t> s_stream_lru_pending{0};  // the number of the queued item, 0 for none
+static void stream_lru_refresh(void *arg) {
   for (int i = 0; i < s_stream_lru_n; i++) {
     if (httpd_sess_get_ctx(s_stream_lru_hd, s_stream_lru_fd[i]) == s_stream_lru_ctx[i]) {
       httpd_sess_update_lru_counter(s_stream_lru_hd, s_stream_lru_fd[i]);
     }
   }
-  s_stream_lru_pending.store(false);
+  uint32_t mine = (uint32_t) (uintptr_t) arg;
+  s_stream_lru_pending.compare_exchange_strong(mine, 0);
 }
 // PATCH4-END: BUG-084 an open event stream counts as used
 """
 after = """  // PATCH4-BEGIN: BUG-084 an open event stream counts as used (#224)
   static uint32_t stream_lru_ms = 0;  // PATCHED: BUG-084 — see stream_lru_refresh()
-  if (millis() - stream_lru_ms >= 250 && !s_stream_lru_pending.load()) {
+  static uint32_t stream_lru_queued_ms = 0;
+  static uint32_t stream_lru_seq = 0;
+  if (millis() - stream_lru_ms >= 250) {
     stream_lru_ms = millis();
+    const uint32_t queued = s_stream_lru_pending.load();
     int n = 0;
     for (auto *ses : this->sessions_) {
       const int fd = ses->fd_.load();
-      if (fd == 0 || n >= STREAM_LRU_MAX) continue;
+      if (queued != 0 || fd == 0 || n >= STREAM_LRU_MAX) continue;
       s_stream_lru_hd = ses->hd_;
       s_stream_lru_fd[n] = fd;
       s_stream_lru_ctx[n] = ses;
       n++;
     }
-    if (n > 0) {
-      s_stream_lru_n = n;
-      s_stream_lru_pending.store(true);
-      if (httpd_queue_work(s_stream_lru_hd, stream_lru_refresh, nullptr) != ESP_OK) s_stream_lru_pending.store(false);
+    if (n > 0) s_stream_lru_n = n;
+    if (n > 0 || (queued != 0 && millis() - stream_lru_queued_ms >= STREAM_LRU_LOST_MS)) {
+      if (++stream_lru_seq == 0) ++stream_lru_seq;
+      s_stream_lru_pending.store(stream_lru_seq);
+      stream_lru_queued_ms = millis();
+      if (httpd_queue_work(s_stream_lru_hd, stream_lru_refresh, (void *) (uintptr_t) stream_lru_seq) != ESP_OK) {
+        s_stream_lru_pending.store(queued);
+      }
     }
   }
   // PATCH4-END: BUG-084 an open event stream counts as used
 """
 
+if content.count(include_anchor) != 1:
+    print("ERROR: anchor '#include <cinttypes>' not found once", file=sys.stderr)
+    sys.exit(1)
 if content.count(anchor) != 1:
     print("ERROR: anchor 'bool AsyncEventSource::loop() {' not found once", file=sys.stderr)
     sys.exit(1)
 
+content = content.replace(include_anchor, include_anchor + include, 1)
 content = content.replace(anchor, before + anchor + after, 1)
 with open(path, 'w') as f:
     f.write(content)
@@ -338,16 +382,55 @@ print("Patch 5 (202 Accepted) applied successfully.")
 PYEOF
 fi
 
+# ── Patch 6: the status lines that firmware/core sends (v7.7.3.1) ────────────
+# Upstream's switch knows only 200, 404 and 409; its default sends 500 for every other code.
+if grep -q 'PATCH6-BEGIN' "$CPP_FILE"; then
+    echo "Patch 6 (status lines) already present — skipping."
+else
+    python3 - "$CPP_FILE" << 'PYEOF'
+import re, sys
+
+path = sys.argv[1]
+with open(path, 'r') as f:
+    content = f.read()
+
+anchor = "    // PATCH5-END: 202 Accepted\n"
+codes = [(204, '"204 No Content"'), (301, '"301 Moved Permanently"'), (302, '"302 Found"'), (400, 'HTTPD_400'),
+         (401, '"401 Unauthorized"'), (403, '"403 Forbidden"'), (405, '"405 Method Not Allowed"'),
+         (408, '"408 Request Timeout"'), (414, '"414 URI Too Long"'), (429, '"429 Too Many Requests"'),
+         (500, 'HTTPD_500'), (501, '"501 Not Implemented"'), (502, '"502 Bad Gateway"'),
+         (503, '"503 Service Unavailable"')]
+patch = "    // PATCH6-BEGIN: the status lines that firmware/core sends (v7.7.3.1)\n"
+patch += "    // PATCHED: v7.7.3.1 — upstream's switch knows only 200, 404 and 409, and its default sends 500 for any other code\n"
+patch += "".join("    case %d:\n      status = %s;\n      break;\n" % c for c in codes)
+patch += "    // PATCH6-END: the status lines that firmware/core sends\n"
+
+if content.count(anchor) != 1:
+    print("ERROR: the end of Patch 5 not found once", file=sys.stderr)
+    sys.exit(1)
+have = [c for c, _ in codes if re.search(r"\bcase\s+%d\s*:" % c, content)]
+if have:
+    print("ERROR: upstream's switch already has case %s: inspect it and change Patch 6" % ", ".join(map(str, have)), file=sys.stderr)
+    sys.exit(1)
+
+content = content.replace(anchor, anchor + patch, 1)
+with open(path, 'w') as f:
+    f.write(content)
+print("Patch 6 (status lines) applied successfully.")
+PYEOF
+fi
+
 # ── Record metadata ───────────────────────────────────────────────────────────
 ESPHOME_VERSION=$(esphome version 2>/dev/null || echo "unknown")
 cat > "$TARGET_DIR/PATCH_INFO.md" << EOF
 # web_server_idf local component override
 
 ## What
-Five patches to \`web_server_idf.cpp\`: Patches 1 to 3 in \`AsyncWebServer::begin()\`, Patch 4 at
-\`AsyncEventSource::loop()\`, Patch 5 in the status switch of \`AsyncWebServerRequest::send()\`:
+Six patches to \`web_server_idf.cpp\`: Patches 1 to 3 in \`AsyncWebServer::begin()\`, Patch 4 at
+\`AsyncEventSource::loop()\`, Patches 5 and 6 in the status switch of \`AsyncWebServerRequest::init_response_()\`:
 
-**Patch 1 — Stack size (BUG-076):** \`config.stack_size = 16384\` after \`HTTPD_DEFAULT_CONFIG()\`
+**Patch 1 — Stack size (BUG-076):** \`config.stack_size = 16384\` after \`HTTPD_DEFAULT_CONFIG()\` and after upstream's own
+\`stack_size\` lines that follow it (ESPHome 2026.4.1 adds 256 there), so 16384 is the value that \`httpd_start()\` gets
 
 **Patch 2 — DELETE handler (BUG-079):** Register an \`HTTP_DELETE\` URI handler so
 ESP-IDF httpd routes DELETE requests to the AsyncWebServer handler chain instead
@@ -357,11 +440,17 @@ of returning a plain-text 405 "Specified method is invalid for this resource".
 \`config.lru_purge_enable = true\`, only when \`CONFIG_SPIRAM\` is not defined (boards without
 PSRAM: C3, C6). Boards with PSRAM keep ESP-IDF's default of 7.
 
-**Patch 4 — Event stream LRU (BUG-084, #224):** every 250 ms, \`AsyncEventSource::loop()\` queues one work
+**Patch 4 — Event stream LRU (BUG-084, #224; #265):** every 250 ms, \`AsyncEventSource::loop()\` queues one work
 item with \`httpd_queue_work()\`, on every board; in the httpd task it calls \`httpd_sess_update_lru_counter()\` for each
-open event stream whose socket still belongs to its session (\`httpd_sess_get_ctx()\`). At most one item is queued.
+open event stream whose socket still belongs to its session (\`httpd_sess_get_ctx()\`). At most one item is queued; an
+item that has not run 1 s after it was queued counts as lost and is queued again (#265 item 3). The file includes
+\`<atomic>\` directly (#265 item 4).
 
 **Patch 5 — 202 Accepted (v7.7.2.3):** \`case 202\` maps to \`"202 Accepted"\`; without it the switch's default sends 500.
+
+**Patch 6 — Status lines (v7.7.3.1):** the cases 204, 301, 302, 400, 401, 403, 405, 408, 414, 429, 500, 501, 502 and
+503, after Patch 5. Upstream's switch knows only 200, 404 and 409, and its default sends 500 for every other code that
+\`firmware/core\` sends.
 
 ## Why
 
@@ -392,7 +481,11 @@ ESP-IDF counts a socket as used only when a request on it ends. The dashboard's 
 used socket and a new connection (the aggregator polls with a new connection each time) closed it;
 the browser then waits the stream's retry of 30 s. With Patch 4 the purge closes an idle socket.
 A burst of requests that ends on every other socket within 250 ms of a refresh, followed by a new connection, can
-still close the stream; the browser then reconnects after 30 s.
+still close the stream; the browser then reconnects after 30 s. httpd can lose a work item that it accepted (its
+control datagram); without a recovery the refresh would stop until the next boot, so an item that has not run 1 s
+after it was queued is queued again, and each item carries its number so that a late one never clears a newer item's
+mark. When the queue refuses such a retry, the mark of the item still queued is restored: the list of streams is never
+rewritten while an accepted item can still read it (v7.7.3.1).
 
 ## Reference
 - BUG-075, BUG-076 (stack size)
@@ -402,6 +495,8 @@ still close the stream; the browser then reconnects after 30 s.
 - LESSON-OPS-108, LESSON-OPS-109 (DELETE handler)
 - BUG-084, issue #224 (socket cap, event stream LRU)
 - R12 external round, H1 (202 Accepted), H3 (one work item, session check)
+- Issue #265 items 3 and 4 (a lost work item, \`<atomic>\`; v7.7.3.1)
+- R14 audit, H3 (a refused retry) and M4 (the status lines; v7.7.3.1)
 
 ## Upstream source
 - ESPHome version: ${ESPHOME_VERSION}
@@ -423,4 +518,4 @@ echo "        type: local"
 echo "        path: local_components"
 echo "      components: [web_server_idf]"
 echo ""
-echo "Then: esphome clean <yaml> && esphome run <yaml>"
+echo "Then: esphome clean <yaml> && esphome compile <yaml>, then timeout 300 esphome upload <yaml> --device=<board IP>"

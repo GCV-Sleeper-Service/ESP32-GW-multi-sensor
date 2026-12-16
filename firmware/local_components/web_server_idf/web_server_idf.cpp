@@ -5,6 +5,9 @@
 #include <cstring>
 #include <cctype>
 #include <cinttypes>
+// PATCH4-BEGIN: <atomic> for Patch 4 (#265 item 4)
+#include <atomic>  // PATCHED: #265 — Patch 4 uses std::atomic directly
+// PATCH4-END: <atomic> for Patch 4
 
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
@@ -298,6 +301,8 @@ void AsyncWebServerRequest::init_response_(AsyncWebServerResponse *rsp, int code
       status = "202 Accepted";  // PATCHED: v7.7.2.3 — both deletes answer 202; the default below maps it to 500
       break;
     // PATCH5-END: 202 Accepted
+    // PATCH6-BEGIN: the status lines that firmware/core sends (v7.7.3.1)
+    // PATCHED: v7.7.3.1 — upstream's switch knows only 200, 404 and 409, and its default sends 500 for any other code
     case 204:
       status = "204 No Content";
       break;
@@ -316,17 +321,11 @@ void AsyncWebServerRequest::init_response_(AsyncWebServerResponse *rsp, int code
     case 403:
       status = "403 Forbidden";
       break;
-    case 404:
-      status = HTTPD_404;
-      break;
     case 405:
       status = "405 Method Not Allowed";
       break;
     case 408:
       status = "408 Request Timeout";
-      break;
-    case 409:
-      status = HTTPD_409;
       break;
     case 414:
       status = "414 URI Too Long";
@@ -340,8 +339,18 @@ void AsyncWebServerRequest::init_response_(AsyncWebServerResponse *rsp, int code
     case 501:
       status = "501 Not Implemented";
       break;
+    case 502:
+      status = "502 Bad Gateway";
+      break;
     case 503:
       status = "503 Service Unavailable";
+      break;
+    // PATCH6-END: the status lines that firmware/core sends
+    case 404:
+      status = HTTPD_404;
+      break;
+    case 409:
+      status = HTTPD_409;
       break;
     default:
       status = HTTPD_500;
@@ -556,41 +565,54 @@ void AsyncEventSource::handleRequest(AsyncWebServerRequest *request) {
 // Every 250 ms the main loop notes each open stream (its socket and its session) and queues ONE work item with
 // httpd_queue_work(); in the httpd task the item counts a socket as used only while it still belongs to that session
 // (httpd_sess_get_ctx), so a closed or reused socket is never promoted. One item at most is queued: the next only after it
-// ran, or 250 ms after the queue refused it; never on age alone. A lost item stops the refresh, and the purge then works as
-// without this patch. One event source per server: WebServer::events_.
+// ran, or 250 ms after the queue refused it. One event source per server: WebServer::events_.
+// PATCHED: #265 item 3 — httpd can lose an item that it accepted (its control datagram). An item that has not run
+// STREAM_LRU_LOST_MS after it was queued counts as lost: the tick queues it again, with the same streams. Each item carries
+// its number, and only the newest one clears the mark, so an item that was only late never clears a newer item's mark.
+// When the queue refuses such a retry, the mark of the item still queued is restored (H3, v7.7.3.1): the lists above are
+// rewritten only while no accepted item can still read them, and the next retry comes STREAM_LRU_LOST_MS later.
 static constexpr int STREAM_LRU_MAX = 8;
+static constexpr uint32_t STREAM_LRU_LOST_MS = 1000;
 static httpd_handle_t s_stream_lru_hd = nullptr;
 static int s_stream_lru_fd[STREAM_LRU_MAX] = {};
 static void *s_stream_lru_ctx[STREAM_LRU_MAX] = {};
 static int s_stream_lru_n = 0;
-static std::atomic<bool> s_stream_lru_pending{false};
-static void stream_lru_refresh(void * /*unused*/) {
+static std::atomic<uint32_t> s_stream_lru_pending{0};  // the number of the queued item, 0 for none
+static void stream_lru_refresh(void *arg) {
   for (int i = 0; i < s_stream_lru_n; i++) {
     if (httpd_sess_get_ctx(s_stream_lru_hd, s_stream_lru_fd[i]) == s_stream_lru_ctx[i]) {
       httpd_sess_update_lru_counter(s_stream_lru_hd, s_stream_lru_fd[i]);
     }
   }
-  s_stream_lru_pending.store(false);
+  uint32_t mine = (uint32_t) (uintptr_t) arg;
+  s_stream_lru_pending.compare_exchange_strong(mine, 0);
 }
 // PATCH4-END: BUG-084 an open event stream counts as used
 bool AsyncEventSource::loop() {
   // PATCH4-BEGIN: BUG-084 an open event stream counts as used (#224)
   static uint32_t stream_lru_ms = 0;  // PATCHED: BUG-084 — see stream_lru_refresh()
-  if (millis() - stream_lru_ms >= 250 && !s_stream_lru_pending.load()) {
+  static uint32_t stream_lru_queued_ms = 0;
+  static uint32_t stream_lru_seq = 0;
+  if (millis() - stream_lru_ms >= 250) {
     stream_lru_ms = millis();
+    const uint32_t queued = s_stream_lru_pending.load();
     int n = 0;
     for (auto *ses : this->sessions_) {
       const int fd = ses->fd_.load();
-      if (fd == 0 || n >= STREAM_LRU_MAX) continue;
+      if (queued != 0 || fd == 0 || n >= STREAM_LRU_MAX) continue;
       s_stream_lru_hd = ses->hd_;
       s_stream_lru_fd[n] = fd;
       s_stream_lru_ctx[n] = ses;
       n++;
     }
-    if (n > 0) {
-      s_stream_lru_n = n;
-      s_stream_lru_pending.store(true);
-      if (httpd_queue_work(s_stream_lru_hd, stream_lru_refresh, nullptr) != ESP_OK) s_stream_lru_pending.store(false);
+    if (n > 0) s_stream_lru_n = n;
+    if (n > 0 || (queued != 0 && millis() - stream_lru_queued_ms >= STREAM_LRU_LOST_MS)) {
+      if (++stream_lru_seq == 0) ++stream_lru_seq;
+      s_stream_lru_pending.store(stream_lru_seq);
+      stream_lru_queued_ms = millis();
+      if (httpd_queue_work(s_stream_lru_hd, stream_lru_refresh, (void *) (uintptr_t) stream_lru_seq) != ESP_OK) {
+        s_stream_lru_pending.store(queued);
+      }
     }
   }
   // PATCH4-END: BUG-084 an open event stream counts as used
