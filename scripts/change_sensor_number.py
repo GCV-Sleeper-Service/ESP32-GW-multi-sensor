@@ -46,7 +46,7 @@ def print_history_warning() -> None:
     print('\nIMPORTANT: sensor-count changes still invalidate retained history on the device.')
     print('Before flashing the new firmware, export/backup retained history from the current device.')
     print('Recommended CLI backup command:')
-    print('  python3 scripts/history_backup.py export --host http://<esp-ip> --output backup-before-sensor-change.csv')
+    print('  python3 scripts/history_backup.py export --host <esp-ip> --out backup-before-sensor-change.csv')
     print('You can also use the dashboard Export All button.')
 
 
@@ -113,14 +113,15 @@ def print_next_steps(new_count):
     print(f'New sensor count: {new_count}')
     print('\nBefore flashing the new firmware, back up retained history from the current device if you have not already done so.')
     print('Recommended backup command:')
-    print('  python3 scripts/history_backup.py export --host http://<esp-ip> --output backup-before-sensor-change.csv')
+    print('  python3 scripts/history_backup.py export --host <esp-ip> --out backup-before-sensor-change.csv')
     print('\nThen validate and flash:')
     print('  bash ./scripts/preflight.sh')
     print('  esphome compile firmware/esp32-c3-multi-sensor.yaml')
-    print('  esphome run firmware/esp32-c3-multi-sensor.yaml')
+    print('  esphome upload firmware/esp32-c3-multi-sensor.yaml --device=<esp-ip>')
     print('\nAfter flashing, reset old retained history and restore the backup:')
-    print('  curl -u "<user>:<pass>" -X POST http://<esp-ip>/api/delete-data')
-    print('  python3 scripts/history_backup.py import --host http://<esp-ip> --input backup-before-sensor-change.csv --username <user> --password <pass>')
+    print('  curl -u "$ESP_USER:$ESP_PASS" -X POST -d \'a=1\' http://<esp-ip>/api/delete-data')
+    print('  python3 scripts/history_backup.py import --host <esp-ip> --file backup-before-sensor-change.csv')
+    print('  (the import reads its login from $ESP_USER and $ESP_PASS)')
     print('\nIf you prefer the browser UI, you can export/import from the dashboard instead.')
 
 
