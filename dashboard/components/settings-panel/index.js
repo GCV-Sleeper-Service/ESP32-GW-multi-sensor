@@ -105,6 +105,15 @@ function applyStorageStats(data) {
   }
 }
 
+var _deleteInFlight = false;
+
+function setDeleteInFlight(active) {
+  _deleteInFlight = active;
+  document.querySelectorAll('#st-devices button[data-delete-device]').forEach(function(button) {
+    button.disabled = active;
+  });
+}
+
 function renderStorageDevices(v3) {
   var el = document.getElementById('st-devices');
   if (!el) return;
@@ -120,14 +129,19 @@ function renderStorageDevices(v3) {
       return '<td>' + escHtml(String(value)) + '</td>';
     });
     return '<tr>' + cells.join('') + '<td><button type="button" data-delete-device="' +
-      escAttr(device.id) + '">Delete</button></td></tr>';
+      escAttr(device.id) + '"' + (_deleteInFlight ? ' disabled' : '') + '>Delete</button></td></tr>';
   });
   el.innerHTML = '<table><thead><tr><th>Device</th><th>Stored range</th><th>Result</th>' +
     '<th>Evicted</th><th>Action</th></tr></thead><tbody>' + rows.join('') + '</tbody></table>';
 }
 
 function deleteDeviceHistory(deviceId) {
-  if (!confirm('Delete stored history for ' + deviceId + '?')) return;
+  if (_deleteInFlight) return;
+  setDeleteInFlight(true);
+  if (!confirm('Delete stored history for ' + deviceId + '?')) {
+    setDeleteInFlight(false);
+    return;
+  }
   var auth = isAuthenticated() ? Promise.resolve(true) : requestAuth('history deletion');
   return auth.then(function(granted) {
     if (!granted || !isAuthenticated()) {
@@ -145,6 +159,8 @@ function deleteDeviceHistory(deviceId) {
     });
   }).catch(function(err) {
     document.getElementById('st-delete-status').textContent = 'Delete failed: ' + err.message;
+  }).finally(function() {
+    setDeleteInFlight(false);
   });
 }
 
@@ -164,8 +180,7 @@ function pollDeleteResult(deviceId, attempt) {
       var statusEl = document.getElementById('st-delete-status');
       if (result.state === 'done') {
         statusEl.textContent = 'Deleted the history of ' + deviceId + ' (' + result.erased + ' keys).';
-        resetHistoryVisuals();
-        return;
+        return reloadDeviceHistory(deviceId);
       }
       if (result.state === 'failed') {
         statusEl.textContent = 'Delete of ' + deviceId + ' failed after ' + result.erased +
@@ -222,9 +237,7 @@ function loadStorageStats(attempt) {
 
 var importState = {
   active: false,
-  startedAt: 0,
-  mode: '',        // 'multi' or 'single'
-  targetSensor: '' // sensor ID for single mode
+  startedAt: 0
 };
 var pollingLiveIntervalId = null;
 var pollingDeviceIntervalId = null;
