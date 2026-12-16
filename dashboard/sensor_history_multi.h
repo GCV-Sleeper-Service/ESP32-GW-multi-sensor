@@ -603,9 +603,6 @@ static constexpr uint32_t DEV3_WINDOW_SECONDS = 21600;  // 6 hours
 static constexpr int DEV3_POINTS = 24;                  // 15-minute points of one window
 static constexpr int DEV3_METRICS = 2;                  // rows of one blob
 static constexpr uint32_t DEV3_KEY_WINDOWS = 4096;      // three hex digits of the window key
-// The CSV import writes the old engine's keys, which v7.7.2.2 no longer reads: it answers 409 until the per-device import
-// of v7.7.3.1 (operator, 2026-12-11).
-static constexpr bool HISTORY_IMPORT_AVAILABLE = false;
 
 // The header of one window blob.
 struct DeviceWindowHeader {
@@ -652,7 +649,7 @@ struct MigrationState {
   uint32_t points = 0;                 // points written to v3: new, or of another value
   uint32_t dropped = 0;                // what stopped the last run: points that a full row refused or without a row in v3
   uint32_t invalid = 0;                // what stopped the last run: points before 2024 or more than a day ahead of the clock
-  uint32_t reserved = 0;
+  uint32_t span = 0;                   // points that the span limit refused in the last run
 };
 
 static_assert(sizeof(HistEntry) == 8, "a point is an epoch and a value");
@@ -2442,6 +2439,7 @@ static constexpr int DEV3_EVICT_LOOKUPS_PER_CYCLE = 64;
 // The room that a device's persist cycle wants above dev3_min_free_() before it writes: two windows and its meta. Below it,
 // the cycle erases the device's oldest windows first.
 static constexpr uint32_t DEV3_EVICT_ROOM = 2 * 15 + 4;
+static constexpr uint32_t DEV3_IMPORT_ROOM = DEV3_EVICT_ROOM + (PERSIST_DEVICE_COUNT > 1 ? PERSIST_DEVICE_COUNT - 1 : 0) * (15 + 4);
 // Old segments that the migration converts under one hold of the lock, at most; fewer when the room is short.
 static constexpr int DEV3_BATCH_SEGMENTS = 6;
 // Windows of a device that the migration's first pass checks again after a point came out of time order, at most; a run with
@@ -2674,6 +2672,7 @@ struct Dev3Status {
   uint32_t rejected = 0;        // points that the persist path did not take since the boot: not valid, a full row, or a
                                 // window whose key holds another window
   uint32_t evicted = 0;         // windows that the persist path erased for room since the boot (PLAN-089 (c))
+  uint32_t span = 0;            // points the persist path refused at the span limit since boot
   uint32_t oldest_window = 0;   // from the device's meta, at the boot restore and after each cycle
   uint32_t newest_window = 0;
   uint32_t last_ms = 0;         // the duration of the device's last persist cycle
@@ -2696,6 +2695,24 @@ static void dev3_status_put_(int persist_index, const Dev3Status &status) {
   if (persist_index < 0 || persist_index >= PERSIST_DEVICE_COUNT) return;
   portENTER_CRITICAL(&g_dev_persist_status_mux);
   g_dev3_status[persist_index] = status;
+  portEXIT_CRITICAL(&g_dev_persist_status_mux);
+}
+
+static void dev3_status_result_(int persist_index, uint8_t result) {
+  portENTER_CRITICAL(&g_dev_persist_status_mux);
+  Dev3Status &status = g_dev3_status[persist_index];
+  status.last_result = result;
+  if (result == DEV3_BUSY) status.writes_skipped++;
+  else status.writes_failed++;
+  portEXIT_CRITICAL(&g_dev_persist_status_mux);
+}
+
+static void dev3_status_range_(int persist_index, uint32_t oldest_window, uint32_t newest_window) {
+  portENTER_CRITICAL(&g_dev_persist_status_mux);
+  Dev3Status &status = g_dev3_status[persist_index];
+  status.has_meta = true;
+  status.oldest_window = oldest_window;
+  status.newest_window = newest_window;
   portEXIT_CRITICAL(&g_dev_persist_status_mux);
 }
 
@@ -2794,6 +2811,7 @@ enum Dev3DeleteState : uint8_t {
 static constexpr int DEV3_DELETE_ALL = -1;
 struct Dev3DeleteStatus {
   uint32_t finished_epoch = 0;
+  uint32_t stack_free = 0;
   uint16_t erased = 0;
   uint16_t failed = 0;
   int16_t persist_index = DEV3_DELETE_ALL;
@@ -2837,7 +2855,264 @@ static bool dev3_delete_reserved_() {
 
 enum Dev3Admit : uint8_t {
   DEV3_ADMIT_OK = 0, DEV3_ADMIT_UNKNOWN = 1, DEV3_ADMIT_LOCKED = 2, DEV3_ADMIT_MIGRATION = 3, DEV3_ADMIT_RESERVED = 4,
+  DEV3_ADMIT_IMPORTING = 5, DEV3_ADMIT_CLOCK = 6,
 };
+
+static constexpr uint32_t DEV3_CLEAR_PENDING_ALL = 0x80000000u;
+static uint32_t g_dev3_clear_pending = 0;
+
+static constexpr uint32_t dev3_clear_pending_bit_(int persist_index) {
+  return persist_index == DEV3_DELETE_ALL ? DEV3_CLEAR_PENDING_ALL : 1u << persist_index;
+}
+
+static void dev3_clear_pending_mark_(int persist_index, bool pending) {
+  const uint32_t bit = dev3_clear_pending_bit_(persist_index);
+  portENTER_CRITICAL(&g_dev_persist_status_mux);
+  if (pending) g_dev3_clear_pending |= bit;
+  else if (persist_index == DEV3_DELETE_ALL) g_dev3_clear_pending = 0;
+  else g_dev3_clear_pending &= ~bit;
+  portEXIT_CRITICAL(&g_dev_persist_status_mux);
+}
+
+static uint32_t dev3_clear_pending_take_() {
+  portENTER_CRITICAL(&g_dev_persist_status_mux);
+  const uint32_t pending = g_dev3_clear_pending;
+  g_dev3_clear_pending = 0;
+  portEXIT_CRITICAL(&g_dev_persist_status_mux);
+  return pending;
+}
+
+enum Dev3ImportState : uint8_t {
+  DEV3_IMP_NONE = 0, DEV3_IMP_OPEN = 1, DEV3_IMP_FINISHING = 2, DEV3_IMP_DONE = 3, DEV3_IMP_EXPIRED = 4, DEV3_IMP_FAILED = 5,
+};
+struct Dev3ImportStatus {
+  uint32_t written = 0, kept = 0, invalid = 0, span = 0, full = 0, room = 0, stack_free = 0;
+  uint32_t session = 0;
+  int16_t persist_index = -1;
+  int8_t metric_index = -1;
+  uint8_t row = 0;
+  uint8_t state = DEV3_IMP_NONE;
+};
+static constexpr int DEV3_IMPORT_QUEUE = 256;
+static constexpr int DEV3_IMPORT_BATCH = 64;
+static constexpr uint32_t DEV3_IMPORT_IDLE_MS = 60000;
+static Dev3ImportStatus g_dev3_import = {};
+static bool g_dev3_import_reserved = false;
+static bool g_dev3_import_finish = false;
+static uint32_t g_dev3_import_last_ms = 0;
+static HistEntry g_dev3_import_queue[DEV3_IMPORT_QUEUE];
+static uint32_t g_dev3_import_head = 0;
+static uint32_t g_dev3_import_tail = 0;
+static uint8_t g_dev3_import_ended = DEV3_IMP_NONE;
+
+static constexpr const char *dev3_import_state_name_(uint8_t state) {
+  switch (state) {
+    case DEV3_IMP_OPEN: return "open";
+    case DEV3_IMP_FINISHING: return "finishing";
+    case DEV3_IMP_DONE: return "done";
+    case DEV3_IMP_EXPIRED: return "expired";
+    case DEV3_IMP_FAILED: return "failed";
+    default: return "none";
+  }
+}
+
+static Dev3ImportStatus dev3_import_get_(bool *reserved, uint32_t *queued) {
+  portENTER_CRITICAL(&g_dev_persist_status_mux);
+  const Dev3ImportStatus status = g_dev3_import;
+  if (reserved != nullptr) *reserved = g_dev3_import_reserved;
+  if (queued != nullptr) *queued = g_dev3_import_tail - g_dev3_import_head;
+  portEXIT_CRITICAL(&g_dev_persist_status_mux);
+  return status;
+}
+
+static bool dev3_import_reserved_() {
+  bool reserved;
+  dev3_import_get_(&reserved, nullptr);
+  return reserved;
+}
+
+static void dev3_import_open_(int persist_index, int metric_index, int row, uint32_t now_ms) {
+  portENTER_CRITICAL(&g_dev_persist_status_mux);
+  const uint32_t next = g_dev3_import.session + 1;
+  g_dev3_import = Dev3ImportStatus();
+  g_dev3_import.session = next == 0 ? 1 : next;
+  g_dev3_import.persist_index = (int16_t) persist_index;
+  g_dev3_import.metric_index = (int8_t) metric_index;
+  g_dev3_import.row = (uint8_t) row;
+  g_dev3_import.state = DEV3_IMP_OPEN;
+  g_dev3_import_reserved = true;
+  g_dev3_import_finish = false;
+  g_dev3_import_last_ms = now_ms;
+  g_dev3_import_head = g_dev3_import_tail = 0;
+  g_dev3_import_ended = DEV3_IMP_NONE;
+  portEXIT_CRITICAL(&g_dev_persist_status_mux);
+}
+
+static void dev3_import_counts_put_(const Dev3ImportStatus &counts) {
+  portENTER_CRITICAL(&g_dev_persist_status_mux);
+  g_dev3_import.written = counts.written;
+  g_dev3_import.kept = counts.kept;
+  g_dev3_import.invalid = counts.invalid;
+  g_dev3_import.span = counts.span;
+  g_dev3_import.full = counts.full;
+  g_dev3_import.room = counts.room;
+  portEXIT_CRITICAL(&g_dev_persist_status_mux);
+}
+
+static void dev3_import_end_(bool failed, uint32_t stack_free) {
+  portENTER_CRITICAL(&g_dev_persist_status_mux);
+  g_dev3_import.state = failed ? (uint8_t) DEV3_IMP_FAILED : g_dev3_import_ended;
+  g_dev3_import.stack_free = stack_free;
+  g_dev3_import_head = g_dev3_import_tail = 0;
+  g_dev3_import_finish = false;
+  g_dev3_import_ended = DEV3_IMP_NONE;
+  g_dev3_import_reserved = false;
+  portEXIT_CRITICAL(&g_dev_persist_status_mux);
+}
+
+static const char *dev3_import_uint_(const char *s, uint32_t *result) {
+  uint32_t value = 0;
+  int digits = 0;
+  while (*s >= '0' && *s <= '9') {
+    const uint32_t digit = (uint32_t) (*s - '0');
+    if (++digits > 10 || value > (UINT32_MAX - digit) / 10) return nullptr;
+    value = 10 * value + digit;
+    s++;
+  }
+  *result = value;
+  return digits == 0 ? nullptr : s;
+}
+
+static uint32_t dev3_import_session_of_(const char *s, const char **rest) {
+  *rest = nullptr;
+  uint32_t number = 0;
+  const char *end = dev3_import_uint_(s, &number);
+  if (end == nullptr || number == 0 || (*end != '/' && *end != '\0')) return 0;
+  if (*end == '/') *rest = end + 1;
+  return number;
+}
+
+static const char *dev3_import_point_(const char *s, HistEntry *point) {
+  uint32_t epoch;
+  const char *end = dev3_import_uint_(s, &epoch);
+  if (end == nullptr || *end != ',') return nullptr;
+  const char *value = end + 1;
+  float parsed = NAN;
+  if (*value != ';' && *value != '\0') {
+    if (std::isspace((unsigned char) *value)) return nullptr;
+    char *after;
+    parsed = std::strtof(value, &after);
+    if (after == value || !std::isfinite(parsed) || (*after != ';' && *after != '\0')) return nullptr;
+    value = after;
+  }
+  *point = {epoch, parsed};
+  return *value == ';' ? value + 1 : value;
+}
+
+static int dev3_import_parse_(const char *data) {
+  int count = 0;
+  HistEntry point;
+  while (*data != '\0') {
+    data = dev3_import_point_(data, &point);
+    if (data == nullptr || ++count > DEV3_IMPORT_QUEUE) return -1;
+  }
+  return count > 0 ? count : -1;
+}
+
+enum Dev3ImportPush : uint8_t { DEV3_PUSH_QUEUED = 0, DEV3_PUSH_BAD = 1, DEV3_PUSH_NONE = 2, DEV3_PUSH_FULL = 3 };
+
+// Called only under the status mux.
+static bool dev3_import_matches_(uint32_t session) {
+  return session != 0 && session == g_dev3_import.session && g_dev3_import_ended == DEV3_IMP_NONE;
+}
+
+static uint8_t dev3_import_push_(uint32_t session, const char *data, uint32_t now_ms, int *queued) {
+  *queued = 0;
+  const int count = dev3_import_parse_(data);
+  if (count < 0) return DEV3_PUSH_BAD;
+  portENTER_CRITICAL(&g_dev_persist_status_mux);
+  if (!dev3_import_matches_(session) || g_dev3_import.state != DEV3_IMP_OPEN) {
+    portEXIT_CRITICAL(&g_dev_persist_status_mux);
+    return DEV3_PUSH_NONE;
+  }
+  g_dev3_import_last_ms = now_ms;
+  const uint32_t tail = g_dev3_import_tail;
+  const uint32_t used = tail - g_dev3_import_head;
+  portEXIT_CRITICAL(&g_dev_persist_status_mux);
+  if (used + (uint32_t) count > DEV3_IMPORT_QUEUE) return DEV3_PUSH_FULL;
+
+  // Only the HTTP task writes these unpublished slots. The worker reads up to the published tail.
+  for (int i = 0; i < count; i++) {
+    data = dev3_import_point_(data, &g_dev3_import_queue[(tail + i) % DEV3_IMPORT_QUEUE]);
+  }
+  portENTER_CRITICAL(&g_dev_persist_status_mux);
+  const bool open = dev3_import_matches_(session) && g_dev3_import.state == DEV3_IMP_OPEN;
+  if (open) g_dev3_import_tail = tail + count;
+  portEXIT_CRITICAL(&g_dev_persist_status_mux);
+  if (!open) return DEV3_PUSH_NONE;
+  *queued = count;
+  return DEV3_PUSH_QUEUED;
+}
+
+static bool dev3_import_finish_(uint32_t session) {
+  portENTER_CRITICAL(&g_dev_persist_status_mux);
+  const bool active = dev3_import_matches_(session) &&
+                      (g_dev3_import.state == DEV3_IMP_OPEN || g_dev3_import.state == DEV3_IMP_FINISHING);
+  if (active) {
+    g_dev3_import.state = DEV3_IMP_FINISHING;
+    g_dev3_import_finish = true;
+  }
+  portEXIT_CRITICAL(&g_dev_persist_status_mux);
+  return active;
+}
+
+static int dev3_import_take_(HistEntry *out, int max, bool *ended) {
+  portENTER_CRITICAL(&g_dev_persist_status_mux);
+  const uint32_t now_ms = (uint32_t) (esp_timer_get_time() / 1000);
+  const int queued = (int) (g_dev3_import_tail - g_dev3_import_head);
+  const int count = queued < max ? queued : max;
+  for (int i = 0; i < count; i++) {
+    out[i] = g_dev3_import_queue[g_dev3_import_head++ % DEV3_IMPORT_QUEUE];
+  }
+  if (count == 0 && g_dev3_import_ended == DEV3_IMP_NONE) {
+    if (g_dev3_import_finish) g_dev3_import_ended = DEV3_IMP_DONE;
+    else if (now_ms - g_dev3_import_last_ms >= DEV3_IMPORT_IDLE_MS) g_dev3_import_ended = DEV3_IMP_EXPIRED;
+  }
+  *ended = g_dev3_import_ended != DEV3_IMP_NONE;
+  portEXIT_CRITICAL(&g_dev_persist_status_mux);
+  return count;
+}
+
+enum Dev3CountState : uint8_t { DEV3_CNT_NONE = 0, DEV3_CNT_SCHEDULED = 1, DEV3_CNT_RUNNING = 2, DEV3_CNT_DONE = 3, DEV3_CNT_FAILED = 4 };
+struct Dev3KeyCount {
+  uint32_t d3 = 0, ds = 0, dm = 0, m3 = 0, finished_epoch = 0, stack_free = 0;
+  int16_t persist_index = -1;
+  uint8_t state = DEV3_CNT_NONE;
+};
+static Dev3KeyCount g_dev3_keys = {};
+
+static constexpr const char *dev3_count_state_name_(uint8_t state) {
+  switch (state) {
+    case DEV3_CNT_SCHEDULED: return "scheduled";
+    case DEV3_CNT_RUNNING: return "running";
+    case DEV3_CNT_DONE: return "done";
+    case DEV3_CNT_FAILED: return "failed";
+    default: return "none";
+  }
+}
+
+static Dev3KeyCount dev3_keys_get_() {
+  portENTER_CRITICAL(&g_dev_persist_status_mux);
+  const Dev3KeyCount count = g_dev3_keys;
+  portEXIT_CRITICAL(&g_dev_persist_status_mux);
+  return count;
+}
+
+static void dev3_keys_put_(const Dev3KeyCount &count) {
+  portENTER_CRITICAL(&g_dev_persist_status_mux);
+  g_dev3_keys = count;
+  portEXIT_CRITICAL(&g_dev_persist_status_mux);
+}
 
 static constexpr bool dev3_delete_view_ok_(int persist_index, uint8_t view) {
   if (persist_index == DEV3_DELETE_ALL) return view != DEV3_VIEW_WAITING && view != DEV3_VIEW_RUNNING;
@@ -2881,11 +3156,16 @@ static int dev3_delete_owner_(nvs_handle_t handle, const char *key, uint32_t mag
   return std::strcmp(meta.device_id, id) == 0 ? 1 : -1;
 }
 
-static constexpr int DEV3_DELETE_BATCH = 32;
+static constexpr int DEV3_DELETE_BATCH = 128;
 static bool dev3_delete_class_(nvs_handle_t handle, const char *meta3, int cls, uint16_t *erased, uint16_t *failed) {
+  NvsKey *keys = new (std::nothrow) NvsKey[DEV3_DELETE_BATCH];
+  if (keys == nullptr) {
+    ++*failed;
+    return false;
+  }
+  bool ok = true;
   size_t calls = 0;
   while (true) {
-    NvsKey keys[DEV3_DELETE_BATCH];
     int count = 0;
     nvs_iterator_t iterator = nullptr;
     esp_err_t err = nvs_entry_find_in_handle(handle, NVS_TYPE_ANY, &iterator);
@@ -2901,8 +3181,11 @@ static bool dev3_delete_class_(nvs_handle_t handle, const char *meta3, int cls, 
       err = nvs_entry_next(&iterator);
     }
     nvs_release_iterator(iterator);
-    if (err != ESP_OK && err != ESP_ERR_NVS_NOT_FOUND) return false;
-    if (count == 0) return true;
+    if (err != ESP_OK && err != ESP_ERR_NVS_NOT_FOUND) {
+      ok = false;
+      break;
+    }
+    if (count == 0) break;
 
     bool erase_failed = false;
     for (int i = 0; i < count; ++i) {
@@ -2917,12 +3200,14 @@ static bool dev3_delete_class_(nvs_handle_t handle, const char *meta3, int cls, 
       }
     }
     const esp_err_t commit = nvs_commit(handle);
-    if (erase_failed) return false;
-    if (commit != ESP_OK) {
-      ++*failed;
-      return false;
+    if (erase_failed || commit != ESP_OK) {
+      if (!erase_failed) ++*failed;
+      ok = false;
+      break;
     }
   }
+  delete[] keys;
+  return ok;
 }
 
 static uint8_t dev3_delete_device_(int persist_index, uint16_t *erased, uint16_t *failed) {
@@ -2982,6 +3267,16 @@ struct Dev3Cache {
   bool collision = false;
 };
 
+static constexpr bool dev3_span_ok_(uint32_t oldest, uint32_t newest, uint32_t window) {
+  return (newest > window ? newest : window) - (oldest < window ? oldest : window) < DEV3_KEY_WINDOWS;
+}
+static_assert(dev3_span_ok_(1, 2, 4096), "a span of 4096 windows fits");
+static_assert(!dev3_span_ok_(1, 2, 4097), "a span of 4097 windows does not fit");
+
+static bool dev3_cache_span_ok_(const Dev3Cache &cache, uint32_t window) {
+  return !cache.has_meta || dev3_span_ok_(cache.meta.oldest_window, cache.meta.newest_window, window);
+}
+
 // What one persist cycle of a device, or one batch of the migration, does and counts.
 struct Dev3Work {
   nvs_handle_t handle = 0;
@@ -2991,9 +3286,12 @@ struct Dev3Work {
   uint32_t points = 0;            // points put: new, or of another value
   uint32_t dropped = 0;           // points that a full row refused, or of a row that the device does not persist
   uint32_t invalid = 0;           // points that dev3_epoch_valid_() refuses
+  uint32_t span = 0;              // points the span limit refused
   uint32_t blobs = 0;             // windows and metas written
   bool reserve = false;           // the hourly writer while a migration has not ended: dev3_min_free_() leaves it room
   bool skip_occupied = false;     // the hourly writer: a window whose key holds another window is passed, not a failure
+  bool import = false;            // keep room above the hourly writer's eviction reserve
+  bool import_room_refused = false;
   bool low = false;               // too few free entries, or no room for a write: nothing more is written
   bool failed = false;            // an NVS error, a failed write or a failed compare: nothing more is written
   uint32_t occupied = 0;          // windows whose key holds another window: never overwritten (PLAN-089 (c)), not written
@@ -3022,7 +3320,10 @@ static bool dev3_room_(Dev3Work &work, uint32_t entries) {
     work.failed = true;
     return false;
   }
-  if (stats.free_entries < dev3_min_free_((uint32_t) stats.total_entries, work.reserve) + entries) {
+  const uint32_t min_free = dev3_min_free_((uint32_t) stats.total_entries, work.reserve);
+  const uint32_t reserve = work.import ? DEV3_IMPORT_ROOM : 0;
+  if (stats.free_entries < min_free + reserve + entries) {
+    work.import_room_refused = work.import;
     work.low = true;
     work.failed = true;
     return false;
@@ -3171,6 +3472,88 @@ static void dev3_cache_put_(Dev3Work &work, Dev3Cache &cache, int row, const His
   }
 }
 
+static constexpr uint32_t DEV3_IMPORT_HEADROOM = 64;
+static constexpr uint32_t dev3_import_horizon_(uint32_t now) {
+  return now < HISTORY_VALID_EPOCH_MIN ? 0 :
+      now / DEV3_WINDOW_SECONDS + DEV3_FUTURE_SECONDS / DEV3_WINDOW_SECONDS + DEV3_IMPORT_HEADROOM - (DEV3_KEY_WINDOWS - 1);
+}
+static_assert(dev3_import_horizon_(0) == 0, "an unset clock has no import horizon");
+static_assert(dev3_import_horizon_(HISTORY_VALID_EPOCH_MIN) == HISTORY_VALID_EPOCH_MIN / DEV3_WINDOW_SECONDS + 4 + 64 - 4095,
+              "the import horizon stays 64 windows inside the reader's range");
+
+static bool dev3_import_batch_(Dev3Work &work, int p, Dev3Cache &cache, int row, const HistEntry *points, int count,
+                               Dev3ImportStatus *counts) {
+  work.import = true;
+  work.skip_occupied = true;
+  dev3_cache_init_(&cache, p);
+  if (!dev3_meta_fetch_(work, p, cache)) return false;
+
+  enum Outcome : uint8_t { Pending, Invalid, Span, Kept, Full, Written, Room };
+  Outcome outcome[DEV3_IMPORT_BATCH] = {};
+  for (int i = 0; i < count; i++) {
+    if (!dev3_epoch_valid_(points[i].epoch, work.now)) {
+      outcome[i] = Invalid;
+      counts->invalid++;
+    }
+  }
+  const uint32_t horizon = dev3_import_horizon_(work.now);
+  while (true) {
+    uint32_t window = UINT32_MAX;
+    for (int i = 0; i < count; i++) {
+      if (outcome[i] == Pending && points[i].epoch / DEV3_WINDOW_SECONDS < window) {
+        window = points[i].epoch / DEV3_WINDOW_SECONDS;
+      }
+    }
+    if (window == UINT32_MAX) return true;
+    if (counts->room != 0) {
+      for (int i = 0; i < count; i++) {
+        if (outcome[i] == Pending) counts->room++;
+      }
+      return true;
+    }
+    const bool fits = window >= horizon && dev3_cache_span_ok_(cache, window) &&
+                      dev3_cache_seek_(work, p, cache, window);
+    if (work.failed) return false;
+    for (int i = 0; i < count; i++) {
+      if (outcome[i] != Pending || points[i].epoch / DEV3_WINDOW_SECONDS != window) continue;
+      if (!fits) {
+        outcome[i] = Span;
+        continue;
+      }
+      int earlier = 0;
+      while (earlier < i && points[earlier].epoch != points[i].epoch) earlier++;
+      if (earlier < i) {
+        outcome[i] = outcome[earlier];
+        continue;
+      }
+      const HistEntry &point = points[i];
+      const int put = dev3_row_put_(cache.win.data[row], &cache.win.header.counts[row], DEV3_POINTS, point.epoch,
+                                   point.value, false);
+      outcome[i] = put < 0 ? Full : put == 0 ? Kept : Written;
+      if (put > 0) cache.dirty = true;
+    }
+    const bool flushed = !fits || dev3_cache_flush_(work, p, cache);
+    if (!flushed && !work.import_room_refused) return false;
+    for (int i = 0; i < count; i++) {
+      if (points[i].epoch / DEV3_WINDOW_SECONDS != window || outcome[i] == Invalid) continue;
+      if (!flushed) {
+        int earlier = 0;
+        while (earlier < i && points[earlier].epoch != points[i].epoch) earlier++;
+        if (earlier < i) outcome[i] = outcome[earlier];
+        else if (outcome[i] == Written || counts->room != 0) outcome[i] = Room;
+      }
+      switch (outcome[i]) {
+        case Span: counts->span++; break;
+        case Kept: counts->kept++; break;
+        case Full: counts->full++; break;
+        case Written: counts->written++; break;
+        case Room: counts->room++; break;
+        default: break;
+      }
+    }
+  }
+}
+
 // The lowest window, not below `from`, of a point of the device's RAM rows that the persist path takes at the clock `now`;
 // UINT32_MAX for none.
 static uint32_t dev3_ram_next_window_(const Dev3Cache &cache, uint32_t now, uint32_t from) {
@@ -3294,6 +3677,17 @@ static uint8_t persist_device_v3_(nvs_handle_t handle, int p, uint32_t now, bool
     // Each window that changes gets its meta first (dev3_cache_flush_()): a new device, a lower or a higher window. A window
     // whose key holds another window is passed and counted; the newer windows are still written.
     while (window != UINT32_MAX) {
+      if (!dev3_cache_span_ok_(*cache, window)) {
+        for (int k = 0; k < cache->metric_count && k < DEV3_METRICS; k++) {
+          const HistoryBuffer *row = dev_row_buffer_(cache->device_index, k);
+          for (int i = 0; row != nullptr && i < row->count(); i++) {
+            const uint32_t epoch = row->at_logical(i).epoch;
+            if (epoch / DEV3_WINDOW_SECONDS == window && dev3_epoch_valid_(epoch, now)) work.span++;
+          }
+        }
+        window = dev3_ram_next_window_(*cache, now, window + 1);
+        continue;
+      }
       if (!dev3_cache_seek_(work, p, *cache, window)) {
         if (work.failed) break;
         window = dev3_ram_next_window_(*cache, now, window + 1);
@@ -3319,6 +3713,7 @@ static uint8_t persist_device_v3_(nvs_handle_t handle, int p, uint32_t now, bool
   status.last_result = result;
   status.rejected += work.invalid + work.dropped + work.occupied;   // R11 re-audit, Gemini F-13: occupied counts too
   status.evicted += evicted;
+  status.span += work.span;
   if (cache->has_meta && !cache->collision) {
     status.has_meta = true;
     status.oldest_window = cache->meta.oldest_window;
@@ -3342,11 +3737,7 @@ static void dev3_persist_cycle_(uint32_t now) {
   if (PERSIST_DEVICE_COUNT == 0) return;
   auto all = [](uint8_t result) {
     for (int i = 0; i < PERSIST_DEVICE_COUNT; i++) {
-      Dev3Status status = dev3_status_get_(i);
-      status.last_result = result;
-      if (result == DEV3_BUSY) status.writes_skipped++;
-      else status.writes_failed++;
-      dev3_status_put_(i, status);
+      dev3_status_result_(i, result);
     }
   };
   if (!dev3_lock_(0)) {
@@ -3376,12 +3767,25 @@ static void dev3_persist_cycle_(uint32_t now) {
     return;
   }
   const bool migration_open = dev3_migration_open_();
+  const uint32_t pending = dev3_clear_pending_take_();
+  const bool clear_all = (pending & DEV3_CLEAR_PENDING_ALL) != 0;
+  if (clear_all) dev3_delete_clear_ram_(DEV3_DELETE_ALL);
   unsigned written = 0;
   unsigned skipped = 0;
   unsigned failed = 0;
   for (int i = 0; i < PERSIST_DEVICE_COUNT; i++) {
     maybe_yield_nvs_scan_(i);
     dev3_feed_watchdog_();
+    if (clear_all || (pending & dev3_clear_pending_bit_(i))) {
+      if (!clear_all) dev3_delete_clear_ram_(i);
+      dev3_status_result_(i, DEV3_BUSY);
+      DeviceWindowMeta meta;
+      if (dev3_meta_load_(handle, PERSIST_DEVICE_IDS[i], &meta) == 1) {
+        dev3_status_range_(i, meta.oldest_window, meta.newest_window);
+      }
+      skipped++;
+      continue;
+    }
     const uint8_t result = persist_device_v3_(handle, i, now, migration_open, cache, verify);
     if (result == DEV3_OK) written++;
     else if (result == DEV3_UNCHANGED || result == DEV3_EMPTY || result == DEV3_NVS_LOW) skipped++;
@@ -3697,6 +4101,12 @@ static bool dev3_put_batch_(Dev3Work &work, int p, Dev3Cache &cache, const Dev3P
       if (w >= from && w < window) window = w;
     }
     if (window == UINT32_MAX) break;
+    if (!dev3_cache_span_ok_(cache, window)) {
+      for (int i = 0; i < count; i++) {
+        if (points[i].entry.epoch / DEV3_WINDOW_SECONDS == window) work.span++;
+      }
+      break;
+    }
     if (!dev3_cache_seek_(work, p, cache, window)) return false;
     for (int i = 0; i < count; i++) {
       if (points[i].entry.epoch / DEV3_WINDOW_SECONDS == window) dev3_cache_put_(work, cache, points[i].row, points[i].entry, replace);
@@ -3711,10 +4121,11 @@ static bool dev3_put_batch_(Dev3Work &work, int p, Dev3Cache &cache, const Dev3P
 // The end of a batch, or of the first pass: false when a point did not go to v3, or after a failure. The counts of what
 // stopped the run go to *state, in RAM, for /api/storage-stats.
 static bool dev3_batch_ok_(const Dev3Work &work, MigrationState *state) {
-  if (!work.failed && work.dropped == 0 && work.invalid == 0 && work.occupied == 0) return true;
+  if (!work.failed && work.dropped == 0 && work.invalid == 0 && work.occupied == 0 && work.span == 0) return true;
   state->dropped += work.dropped;
   state->invalid += work.invalid;
   state->occupied += work.occupied;
+  state->span += work.span;
   ESP_LOGE(TAG, "V3 migration stopped: %u points refused by a full row or without a row, %u windows whose key holds another "
            "window, %u not valid%s", (unsigned) work.dropped, (unsigned) work.occupied, (unsigned) work.invalid,
            work.failed ? ", or an NVS call, a compare or a collision" : "");
@@ -4033,9 +4444,22 @@ static bool dev3_migrate_old_end_(nvs_handle_t handle, uint32_t now, Dev3Cache *
       if (read < 0) work.failed = true;   // nothing of this batch is erased
       if (read < 0 || absent) continue;
       have[batch] = read == 1;
-      if (read == 1) converted++;
-      else unreadable++;
       slots[batch++] = slot;
+    }
+    if (batch > 0 && !work.failed) {
+      const int fit = dev3_batch_fit_(snapshots, have, batch);
+      if (fit <= 0) {
+        if (fit == 0) state->no_room++;
+        work.failed = true;
+      } else if (fit < batch) {
+        batch = fit;
+        const int offset = (newest + PERSIST_SLOTS - slots[fit - 1]) % PERSIST_SLOTS;
+        n = offset + 1;
+      }
+      for (int i = 0; i < batch; i++) {
+        if (have[i]) converted++;
+        else unreadable++;
+      }
     }
     dev3_put_old_(work, cache, snapshots, have, batch, points, false);
     const bool ok = dev3_batch_ok_(work, state);
@@ -4097,6 +4521,7 @@ static bool dev3_migrate_run_(uint32_t now) {
   state.dropped = 0;   // what stopped the last run, not this one
   state.invalid = 0;
   state.occupied = 0;
+  state.span = 0;
   if (ok) ok = dev3_mig_save_(handle, state);
   // "failed" is published only at the end of the run: the hourly tick starts the next run when it reads it.
   dev3_mig_publish_(state, DEV3_VIEW_RUNNING);
@@ -4136,11 +4561,7 @@ static bool dev3_migrate_run_(uint32_t now) {
     for (int p = 0; p < PERSIST_DEVICE_COUNT; p++) {
       DeviceWindowMeta meta;
       if (dev3_meta_load_(handle, PERSIST_DEVICE_IDS[p], &meta) != 1) continue;
-      Dev3Status status = dev3_status_get_(p);
-      status.has_meta = true;
-      status.oldest_window = meta.oldest_window;
-      status.newest_window = meta.newest_window;
-      dev3_status_put_(p, status);
+      dev3_status_range_(p, meta.oldest_window, meta.newest_window);
     }
     dev3_unlock_();
   }
@@ -4556,6 +4977,7 @@ static bool dev3_delete_ram_on_loop_(int persist_index) {
     uint32_t claim = number;
     if (!s_delete_ram_claim.compare_exchange_strong(claim, 0)) return;
     dev3_delete_clear_ram_(persist_index);
+    dev3_clear_pending_mark_(persist_index, false);
     s_delete_ram_done.store(number);
   });
   for (int i = 0; i < 300 && s_delete_ram_done.load() != number; ++i) {
@@ -4563,7 +4985,10 @@ static bool dev3_delete_ram_on_loop_(int persist_index) {
   }
   if (s_delete_ram_done.load() == number) return true;
   uint32_t claim = number;
-  if (s_delete_ram_claim.compare_exchange_strong(claim, 0)) return false;
+  if (s_delete_ram_claim.compare_exchange_strong(claim, 0)) {
+    dev3_clear_pending_mark_(persist_index, true);
+    return false;
+  }
   while (s_delete_ram_done.load() != number) vTaskDelay(pdMS_TO_TICKS(10));
   return true;
 }
@@ -4575,6 +5000,7 @@ static void delete_data_task_(void *arg) {
   if (!dev3_lock_(portMAX_DELAY)) {
     status.state = DEV3_DEL_FAILED;
     status.finished_epoch = dev3_clock_();
+    status.stack_free = (uint32_t) (uxTaskGetStackHighWaterMark(nullptr) * sizeof(StackType_t));
     dev3_delete_put_(status, false);
     vTaskDelete(nullptr);
     return;
@@ -4592,31 +5018,56 @@ static void delete_data_task_(void *arg) {
   if (clear_ram && !dev3_delete_ram_on_loop_(persist_index)) status.state = DEV3_DEL_FAILED;
   dev3_store_changed_();
   status.finished_epoch = dev3_clock_();
+  status.stack_free = (uint32_t) (uxTaskGetStackHighWaterMark(nullptr) * sizeof(StackType_t));
   dev3_delete_put_(status, false);
   dev3_unlock_();
   vTaskDelete(nullptr);
 }
 
-static uint8_t dev3_delete_admit_(int persist_index) {
-  if (persist_index != DEV3_DELETE_ALL && (persist_index < 0 || persist_index >= PERSIST_DEVICE_COUNT)) {
+static uint8_t dev3_admit_(int persist_index, int metric_index, int row) {
+  const bool importing = metric_index >= 0;
+  if ((importing || persist_index != DEV3_DELETE_ALL) && (persist_index < 0 || persist_index >= PERSIST_DEVICE_COUNT)) {
     return DEV3_ADMIT_UNKNOWN;
   }
+  if (importing && dev3_clock_() == 0) return DEV3_ADMIT_CLOCK;
+  if (dev3_delete_reserved_()) return DEV3_ADMIT_RESERVED;
+  if (dev3_import_reserved_()) return DEV3_ADMIT_IMPORTING;
   if (!dev3_lock_(0)) return DEV3_ADMIT_LOCKED;
   uint8_t view = DEV3_VIEW_NONE;
   dev3_mig_get_(&view);
   uint8_t result = DEV3_ADMIT_OK;
   if (!g_dev3_mig_known || !dev3_delete_view_ok_(persist_index, view)) {
     result = DEV3_ADMIT_MIGRATION;
-  } else if (dev3_delete_reserved_()) {
-    result = DEV3_ADMIT_RESERVED;
   } else {
-    Dev3DeleteStatus status;
-    status.persist_index = persist_index;
-    status.state = DEV3_DEL_SCHEDULED;
-    dev3_delete_put_(status, true);
+    portENTER_CRITICAL(&g_dev_persist_status_mux);
+    if (g_dev3_delete_reserved) {
+      result = DEV3_ADMIT_RESERVED;
+    } else if (g_dev3_import_reserved) {
+      result = DEV3_ADMIT_IMPORTING;
+    } else if (importing) {
+      g_dev3_import_reserved = true;
+    } else {
+      g_dev3_delete = Dev3DeleteStatus();
+      g_dev3_delete.persist_index = persist_index;
+      g_dev3_delete.state = DEV3_DEL_SCHEDULED;
+      g_dev3_delete_reserved = true;
+    }
+    portEXIT_CRITICAL(&g_dev_persist_status_mux);
+    if (result == DEV3_ADMIT_OK && importing) {
+      dev3_import_open_(persist_index, metric_index, row, (uint32_t) (esp_timer_get_time() / 1000));
+    }
   }
   dev3_unlock_();
   return result;
+}
+
+static uint8_t dev3_delete_admit_(int persist_index) {
+  return dev3_admit_(persist_index, -1, 0);
+}
+
+static uint8_t dev3_import_admit_(int persist_index, int metric_index, int row) {
+  if (metric_index < 0) return DEV3_ADMIT_UNKNOWN;
+  return dev3_admit_(persist_index, metric_index, row);
 }
 
 static void schedule_delete_data_(int persist_index) {
@@ -4628,6 +5079,131 @@ static void schedule_delete_data_(int persist_index) {
     status.state = DEV3_DEL_FAILED;
     status.finished_epoch = dev3_clock_();
     dev3_delete_put_(status, false);
+  }
+}
+
+static void dev3_import_task_(void *) {
+  auto *cache = new (std::nothrow) Dev3Cache();
+  auto *verify = new (std::nothrow) DeviceWindow();
+  bool failed = cache == nullptr || verify == nullptr;
+  Dev3ImportStatus status = dev3_import_get_(nullptr, nullptr);
+  const int p = status.persist_index;
+  bool ended = false;
+  while (!failed && !ended) {
+    HistEntry points[DEV3_IMPORT_BATCH];
+    const int count = dev3_import_take_(points, DEV3_IMPORT_BATCH, &ended);
+    if (count == 0) {
+      if (!ended) vTaskDelay(pdMS_TO_TICKS(50));
+      continue;
+    }
+    if (!dev3_lock_(portMAX_DELAY)) {
+      failed = true;
+      break;
+    }
+    dev3_store_changed_();
+    Dev3Work work;
+    const esp_err_t err = nvs_open_from_partition(HISTORY_PARTITION_LABEL, HISTORY_NAMESPACE, NVS_READWRITE, &work.handle);
+    failed = err != ESP_OK;
+    if (!failed) {
+      work.now = dev3_clock_();
+      work.verify = verify;
+      failed = !dev3_import_batch_(work, p, *cache, status.row, points, count, &status);
+      if (cache->has_meta) dev3_status_range_(p, cache->meta.oldest_window, cache->meta.newest_window);
+      nvs_close(work.handle);
+    }
+    dev3_store_changed_();
+    dev3_unlock_();
+    dev3_import_counts_put_(status);
+  }
+  const uint32_t stack_free = (uint32_t) (uxTaskGetStackHighWaterMark(nullptr) * sizeof(StackType_t));
+  dev3_import_end_(failed, stack_free);
+  delete verify;
+  delete cache;
+  vTaskDelete(nullptr);
+}
+
+static void schedule_import_() {
+  if (xTaskCreate(dev3_import_task_, "hist_import", 8192, nullptr, 1, nullptr) != pdPASS) {
+    dev3_import_end_(true, 0);
+  }
+}
+
+enum Dev3CountAdmit : uint8_t { DEV3_COUNT_OK = 0, DEV3_COUNT_LOCKED = 1, DEV3_COUNT_BUSY = 2 };
+
+static bool dev3_count_active_(uint8_t state) {
+  return state == DEV3_CNT_SCHEDULED || state == DEV3_CNT_RUNNING;
+}
+
+static uint8_t dev3_count_admit_(int persist_index) {
+  if (dev3_count_active_(dev3_keys_get_().state)) return DEV3_COUNT_BUSY;
+  if (!dev3_lock_(0)) return DEV3_COUNT_LOCKED;
+  uint8_t view;
+  dev3_mig_get_(&view);
+  uint8_t result = DEV3_COUNT_OK;
+  if (view == DEV3_VIEW_WAITING || view == DEV3_VIEW_RUNNING) {
+    result = DEV3_COUNT_LOCKED;
+  } else if (dev3_count_active_(dev3_keys_get_().state)) {
+    result = DEV3_COUNT_BUSY;
+  } else {
+    Dev3KeyCount count;
+    count.persist_index = persist_index;
+    count.state = DEV3_CNT_SCHEDULED;
+    dev3_keys_put_(count);
+  }
+  dev3_unlock_();
+  return result;
+}
+
+static void dev3_key_count_task_(void *arg) {
+  const int p = (int) (intptr_t) arg;
+  Dev3KeyCount count;
+  count.persist_index = p;
+  esp_err_t err = ESP_FAIL;
+  if (dev3_lock_(portMAX_DELAY)) {
+    count.state = DEV3_CNT_RUNNING;
+    dev3_keys_put_(count);
+    const NvsKey key = device3_meta_key_(PERSIST_DEVICE_IDS[p]);
+    nvs_handle_t handle;
+    err = nvs_open_from_partition(HISTORY_PARTITION_LABEL, HISTORY_NAMESPACE, NVS_READONLY, &handle);
+    if (err == ESP_OK) {
+      size_t reads = 0;
+      nvs_iterator_t iterator = nullptr;
+      err = nvs_entry_find_in_handle(handle, NVS_TYPE_ANY, &iterator);
+      while (err == ESP_OK) {
+        nvs_entry_info_t info;
+        err = nvs_entry_info(iterator, &info);
+        maybe_yield_nvs_scan_(++reads);
+        if (err != ESP_OK) {
+          if (err == ESP_ERR_NVS_NOT_FOUND) err = ESP_FAIL;
+          break;
+        }
+        switch (dev3_delete_key_class_(info.key, key.s)) {
+          case 1: count.d3++; break;
+          case 2: count.ds++; break;
+          case 3: count.dm++; break;
+          case 4: count.m3++; break;
+        }
+        err = nvs_entry_next(&iterator);
+      }
+      nvs_release_iterator(iterator);
+      nvs_close(handle);
+    }
+    dev3_unlock_();
+  }
+  count.state = err == ESP_ERR_NVS_NOT_FOUND || err == ESP_OK ? DEV3_CNT_DONE : DEV3_CNT_FAILED;
+  count.finished_epoch = dev3_clock_();
+  count.stack_free = (uint32_t) (uxTaskGetStackHighWaterMark(nullptr) * sizeof(StackType_t));
+  dev3_keys_put_(count);
+  vTaskDelete(nullptr);
+}
+
+static void schedule_key_count_(int persist_index) {
+  if (xTaskCreate(dev3_key_count_task_, "hist_keys", 8192, (void *) (intptr_t) persist_index, 1, nullptr) != pdPASS) {
+    Dev3KeyCount count;
+    count.persist_index = persist_index;
+    count.state = DEV3_CNT_FAILED;
+    count.finished_epoch = dev3_clock_();
+    dev3_keys_put_(count);
   }
 }
 
@@ -4653,6 +5229,10 @@ static void dev3_migration_task_(void *) {
 static void schedule_history_migration_(bool retry) {
   if (!dev3_lock_(retry ? 0 : portMAX_DELAY)) return;
   if (dev3_delete_reserved_()) {
+    dev3_unlock_();
+    return;
+  }
+  if (dev3_import_reserved_() || dev3_count_active_(dev3_keys_get_().state)) {
     dev3_unlock_();
     return;
   }
