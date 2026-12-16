@@ -2,7 +2,7 @@
 
 _Canonical audit-prompt skeleton for the ESP32-GW-multi-sensor prompt-audit gate._
 
-- **Template version:** v2.1
+- **Template version:** v2.2
 - **Authority:** [Docs/archive/methodology-audits-2026-05/prompt-producing-methodology-audit-claude-opus-4.7-2026-05-10.md](../archive/methodology-audits-2026-05/prompt-producing-methodology-audit-claude-opus-4.7-2026-05-10.md) §6 (as revised by §11)
 - **Worked example this template was extracted from:** [prompts/handoff/phase7/pr-233-third-independent-audit-prompt.md](../../prompts/handoff/phase7/pr-233-third-independent-audit-prompt.md)
 - **CHANGELOG:** see end of this file
@@ -13,12 +13,13 @@ _Canonical audit-prompt skeleton for the ESP32-GW-multi-sensor prompt-audit gate
 
 ## §0 Pre-use freshness checklist (binding before audit dispatch)
 
-The operator (or the auditor running this template the first time on a new branch) must confirm all four checks below pass. If any fail, update the template (or the bundle) before dispatching the audit.
+The operator (or the auditor running this template the first time on a new branch) must confirm all five checks below pass. If any fail, update the template (or the bundle) before dispatching the audit.
 
 - [ ] §1 board fleet references match the current `CURRENT-STATE.md` Board Fleet table (no stale IPs, no removed boards, no missing additions).
 - [ ] §1 doctrinal-source references resolve on the current `main` (`Docs/development-process-guide.md`, `Docs/writing-guide/methodology.md`, `Docs/llm-assisted-development-guide.md`).
 - [ ] §2.B grep targets exist in the live repo at the cited paths.
 - [ ] §1 input list matches the bundle's actual file set (`git diff --name-only <base>..<head>` of the bundle PR).
+- [ ] Every path that the audit prompt names is listed by `git ls-tree -r --name-only <commit>` of its repository at the commit that it names.
 
 **Risk classification (PLAN-017; determines the producer-audit gate):**
 
@@ -91,7 +92,10 @@ Mechanically verifiable. Pass condition is a literal grep or a live-file read.
 | C7 — self-containedness | No cross-prompt scope references (`see v\d`, `see other prompt`, `as defined in <other-prompt>`) in any modified prompt's §3 (Scope). |
 | C8 — evidence consistency (Codex §7.4) | The bundle's §6 reviewer-check section, §7 PR-body template, §8 acceptance criteria, §9 in-PR deliverables, and any inline reviewer-checklist all require the **same** evidence. Mismatches (e.g. §6 lists C3 + WROOM but PR-body template only mentions C3) are HIGH defects. |
 | C9 — lint baseline | `bash scripts/lint-prompts.sh --baseline main` exits 0; no new ERROR; EXISTING count not increased over PR base. |
-| <<C10+ — bundle-specific>> | <<…>> |
+| C10 — `AGENTS.md` conformity | Every instruction of the prompt, the setup file and the operator page follows `AGENTS.md` as `main` writes it (Rule 40's order included). A departure that cites only a row of this bundle is at least HIGH: the agent stops on it (PLAN-096). |
+| C11 — amendment consistency | After an amendment, no fixed text (supplied rows, review checks, the record's skeleton, a count of rows) still states the old order, count or name. |
+| C12 — shape checks | Each check of a code shape cites the prompt sentence that prescribes the shape; its negative tests include the plausible wrong edits (an unlock only on the error path, a variable form). |
+| <<C13+ — bundle-specific>> | <<…>> |
 
 #### §2.C — Adversarial inspection (six scenario classes — non-mechanical)
 
@@ -109,6 +113,11 @@ In addition to the six scenarios, perform these specific traces if applicable to
 - **Declaration-order trace** — for any new type/function introduced, `grep -n` it in every modified file; confirm smallest line number is the declaration.
 - **Searchable-anchor check** — for any `<file>:NNN` line-number reference, confirm a re-verify-with-grep follow-on accompanies it; flag any bare line number as a defect.
 - **Byte-for-byte verification** — for any inlined whitelist or canonical list, quote both the bundle's version and the canonical source in your report; a single bullet difference is HIGH.
+- **Response-path trace** — for each HTTP status that the code sends, follow it through the real server's status table to the client; a fake that supplies its own status proves nothing (R12 external H1).
+- **Storage-concurrency trace** — for each new read or iterator of shared storage, name the lock that covers its whole life against every write and erase, a partition's erase included; for each hand-over between tasks, the late, the blocked and the timed-out side (PLAN-097).
+- **Scope-of-effect trace** — for each existing function that the prompt prescribes, read it on `main`; its effect must stay within the object of the action, such as one device (PR #262, #263).
+- **Erase-identity trace** — for each erase, say how the key's owner is proven: the stored identity in the owner's meta (its `device_id`, whose FNV hash equals the key's suffix, with the right magic and version), never the derived name alone; an erase by a derived name, such as a hash, without the stored identity is CRITICAL (R12 external K1; PLAN-095, PLAN-100).
+- **Log-position trace** — a check of order in a log or a body takes the first copy of a line; a repeated line must not move it.
 
 ### §3 Output format
 
@@ -225,6 +234,7 @@ For HIGH: minimum viable is NOT permitted. Full audits by both independent audit
 | v1.9 | 2026-11-25 | R6 (PLAN-048): at most three internal rounds per planning session, in place of at most two per step: the tier table, §7 (the note under step 4) and §9. |
 | v2.0 | 2026-12-08 | R8r (PLAN-056 to PLAN-058, PLAN-060, PLAN-065): no zero-HIGH loop, no third auditor; findings decided under contract rules 5.4 and 5.5; two staged files for Gemini; §7 steps 6, 8, 9 and 10 follow; §9 removed for the metric line of process guide §6.2. |
 | v2.1 | 2026-12-11 | R15 (PLAN-080, PLAN-081): the pipeline line under the tier table names the `agy` CLI for review B, and for the Gemini audit of a HIGH bundle the effort Extra, the second user and the folder of the two staged files. |
+| v2.2 | 2026-12-15 | R13 (PLAN-101): R12's lessons: §0 the paths of the audit prompt exist; §2.B C10 to C12, the bundle-specific rows from C13; §2.C five traces (response path, storage concurrency, scope of effect, erase identity, log position). |
 
 ---
 
