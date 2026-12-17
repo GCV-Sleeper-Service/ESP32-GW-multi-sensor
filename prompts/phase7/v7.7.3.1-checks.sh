@@ -5,7 +5,7 @@
 # the blocks busy, count, trip173 and trip189 to the satellites, runs the stress script on .184 and .189, writes the fixed
 # lines of CURRENT-STATE.md and of the plan of record, posts the one Codex request (PLAN-078), and writes the inputs of
 # reviews A and B with the staged GitHub data (PLAN-086).
-# Written 2026-12-16 by the planning session for R14 (v7.7.3.1, MEDIUM); do not edit it.
+# Written 2026-12-17 by the planning session for R14 (v7.7.3.1, MEDIUM); do not edit it.
 # Fenced texts of the prompt are taken from the prompt by a tool (the function fence below), never retyped.
 #
 #   bash /root/v7731/v7.7.3.1-checks.sh <sec2 | scope <PR#> <YYYY-MM-DD> | copy [verify] | host | A | patch | B | py | C [noimage]
@@ -1485,6 +1485,8 @@ EXPBUDGET=120      # trip: the time that the export may take, for the time slot 
 EXPWAIT=180        # busy: the session without data expires after 60 s; the block reads the status for 3 minutes at most
 KEYWAIT=120        # count and trip: the key count's result in persist_v3.keys, 2 minutes at most
 KEYBUSY=10         # count and trip: a key count answered 409 History store busy is asked again after 10 s, within KEYWAIT
+CLKTOL=30          # count and trip: the most that the board's clock and the host's may differ, in s (no clock is read from
+                   # GET /api/v2/live, which prints the time through a float, in steps of 128 s: #273)
 MARKS="$SAVE/markers"   # the markers of the requests whose outcome must be known: one file a request, with its checked answer
 board_py() {
   cat > "$TMP/board.py" <<'PYEOF'
@@ -1588,15 +1590,6 @@ elif cmd == "st":   # st <IP> <file>: saves /api/storage-stats; prints "<code> "
     print("%d %s" % (code, out))
 elif cmd == "imp":   # imp <IP>: "<code> <state> <device> <metric> <queued> <written> <kept> <invalid> <span> <full> <room> <stack_free> <session>"
     print(imp(ip))
-elif cmd == "clock":   # clock <IP>: "<code> <the board's clock>", the timestamp of GET /api/v2/live
-    code, body = get(ip, "/api/v2/live", False, 15)
-    t = "-1"
-    if code == 200:
-        try:
-            t = num(json.loads(body).get("timestamp"))
-        except (ValueError, AttributeError):
-            code = -1
-    print("%d %s" % (code, t))
 elif cmd == "send":   # send <IP> <method> <path> <login 0|1> <version> [<marker> <what>]: "<code> <ms> <reason> <message> <state> <device_id> <session>"
     # Only to a board that reports <version> in this same process. With a marker: the marker is written and synced before
     # the request, and never over an existing file (R12 external round, H2); the caller adds the checked answer to it.
@@ -1864,6 +1857,7 @@ send() { # $1 IP, $2 method, $3 path, $4 login 0|1, [$5 marker, $6 what]: prints
 }
 cmp_pass() { tail -n 1 "$1" | grep -qE '^compare: PASS [1-9][0-9]* points '; }   # the compare's last line: a PASS of at least one point
 slot_now() { date -u +%s; }   # the host's UTC clock for the time slot of the round trip (K1)
+host_now() { date -u +%s; }   # the host's UTC clock of the key count: its request and the poll that sees its result (#273)
 slot_at() { date -u -d "@$1" +%H:%M:%S; }
 series_reads() { # $1 IP, $2 out: "<id> <metric> <code> <points>" for each series of the manifest, each read by its own GET (H5)
   local x k
@@ -2110,10 +2104,14 @@ b_busy() {
   echo "busy PASS: $ip: the admission refused a second import and a delete while a session was open; the session expired; the admission was free again; another session's data and finish were refused"
 }
 
-key_count() { # $1 IP, $2 device: sends the key count with the login and reads its result; sets K (d3 ds dm m3 total stack_free) and KMS
-  local ip="$1" dev="$2" c ms reason msg st dv code t0 ks kd d3 ds dm m3 tot sf kf bc
-  read -r code bc <<< "$(board clock "$ip")"   # the board's clock before the request: the count's result is newer (OBS-3.2-2)
-  [ "$code" = "200" ] && [ "$bc" -gt 0 ] || fail "$ip answers $code to GET /api/v2/live, or its timestamp $bc is not a time. STOP and post this line"
+key_count() { # $1 IP, $2 device[, $3 trip]: sends the key count with the login and reads its result; sets K (d3 ds dm m3 total
+  # stack_free), KMS, KF (its finished: the board's clock at the count's end), KH0 (the host's clock right before the request)
+  # and KH1 (the host's clock at the answer of the poll that saw done). The count's end lies in [KH0, KH1] on the host's clock,
+  # so the clocks agree within CLKTOL when KF - KH1 <= CLKTOL and KF - KH0 >= -CLKTOL (clock_ok, #273). Without trip (count,
+  # and the count after the delete): the lower bound failing stops. With trip (the round trip's first count, before anything
+  # is sent): it tests nothing more, and b_trip prints its clock WAIT and sends nothing when either bound fails
+  local ip="$1" dev="$2" c ms reason msg st dv code t0 ks kd d3 ds dm m3 tot sf kf h0 h1
+  h0="$(host_now)"   # the host's clock right before the request: the count's end is not before it (OBS-3.2-2, #273)
   t0="$(date -u +%s)"
   while :; do   # 409 History store busy: the hourly save (minute 10) or another task holds the store's lock; the count only reads
     read -r c ms reason msg st dv _ <<< "$(send "$ip" GET "/api/storage-stats?keys=$dev" 1)"
@@ -2126,6 +2124,7 @@ key_count() { # $1 IP, $2 device: sends the key count with the login and reads i
   t0="$(date -u +%s)"
   while :; do
     read -r code _ _ _ _ _ _ _ ks kd d3 ds dm m3 tot sf _ kf <<< "$(board st "$ip" "$TMP/st.json")"
+    h1="$(host_now)"   # the host's clock at this poll's answer
     [ "$code" = "200" ] || fail "$ip answers $code to /api/storage-stats"
     [ "$kd $ks" = "$dev done" ] && break
     [ "$ks" != "failed" ] || [ "$kd" != "$dev" ] || fail "the key count of $dev on $ip ended failed. STOP and post this line"
@@ -2133,8 +2132,13 @@ key_count() { # $1 IP, $2 device: sends the key count with the login and reads i
     sleep 2
   done
   [ "$tot" = "$((d3 + ds + dm + m3))" ] || fail "persist_v3.keys of $dev on $ip: total $tot is not the sum of d3 $d3, ds $ds, dm $dm and m3 $m3 (2.5)"
-  [ "$kf" -ge "$bc" ] || fail "persist_v3.keys of $dev on $ip finished at $kf, before the board's clock at the request ($bc): the result of an earlier count, not of this one. STOP and post this line"
-  K="$d3 $ds $dm $m3 $tot $sf"
+  [ "$kf" -gt 0 ] || fail "persist_v3.keys of $dev on $ip is done without its time (finished $kf). STOP and post this line"
+  K="$d3 $ds $dm $m3 $tot $sf"; KF="$kf"; KH0="$h0"; KH1="$h1"
+  [ "${3:-}" = "trip" ] && return 0
+  [ $((kf - h0)) -ge $((-CLKTOL)) ] || fail "persist_v3.keys of $dev on $ip finished at $kf, more than $CLKTOL s before the host's clock at the request ($h0; the poll that saw it answered at $h1): the result of an earlier count, which the firmware cannot serve after its 202, or the board's clock more than $CLKTOL s behind the host's. STOP and post this line"
+}
+clock_ok() { # the clock agreement of the last key count (K1, #273): its end lies in [KH0, KH1] on the host's clock
+  [ $((KF - KH1)) -le "$CLKTOL" ] && [ $((KF - KH0)) -ge $((-CLKTOL)) ]
 }
 b_count() { # count <IP>: the key count answers 202 within 1 s, and its result appears in persist_v3.keys (7.1, 7.3; E6)
   local ip="${1:-}" c ms reason msg d3 ds dm m3 tot sf line
@@ -2196,7 +2200,7 @@ b_trip() { # $1 IP, $2 device, $3 the metric of the begin during the delete, $4 
     done
     [ "${#olds[@]}" -gt 0 ] || fail "$OLD holds no folder of R12's backups of .173: STOP and post this line; the operator decides"
   fi
-  key_count "$ip" "$dev"; b4="$K"   # read only: before the export
+  key_count "$ip" "$dev" trip; b4="$K"   # read only: before the export; KF, KH0 and KH1 for the clock agreement below
   series_reads "$ip" "$TMP/reads.txt"
   t0="$(slot_now)"; s0=$((t0 % 900)); q=$((t0 - s0))   # K1: the quarter hour of the export, read after the reads, right before the folder
   x=$((q + 900 + 60)); [ $(((q + 900) % 3600)) -ne 0 ] || x=$((x + 900))   # the next slot's start: never in the quarter hour from :00
@@ -2212,10 +2216,13 @@ b_trip() { # $1 IP, $2 device, $3 the metric of the begin during the delete, $4 
     echo "trip WAIT: $ip: $((900 - s0)) s to the next quarter hour, fewer than the export's $EXPBUDGET s and the delete's $DELWAIT s; run again at $(slot_at "$x") UTC"
     exit 0
   fi
-  read -r code x <<< "$(board clock "$ip")"   # the board takes its quarter-hour points by its own clock (K1)
-  [ "$code" = "200" ] && [ "$x" -gt 0 ] || fail "$ip answers $code to GET /api/v2/live, or its timestamp $x is not a time: nothing was sent. STOP and post this line"
-  if [ "$x" -gt $((t0 + 30)) ] || [ "$x" -lt $((t0 - 30)) ]; then
-    echo "trip WAIT: $ip: the board's clock reads $(slot_at "$x") UTC and the host's $(slot_at "$t0") UTC, more than 30 s apart (the board takes its quarter-hour points by its own clock); run again at $(slot_at $((t0 + 120))) UTC"
+  # the board takes its quarter-hour points by its own clock (K1): the key count before the export gives its exact clock, its
+  # finished, against the host's before its request and at the poll that saw it (clock_ok); the line names the host's time of
+  # the bound that failed. An earlier count's result would wait here too (none after the 202 in this firmware). GET
+  # /api/v2/live rounds the time to 128 s (#273)
+  if ! clock_ok; then
+    x="$KH0"; [ $((KF - KH1)) -le "$CLKTOL" ] || x="$KH1"
+    echo "trip WAIT: $ip: the board's clock reads $(slot_at "$KF") UTC and the host's $(slot_at "$x") UTC, more than 30 s apart (the board takes its quarter-hour points by its own clock); run again at $(slot_at $((t0 + 120))) UTC"
     exit 0
   fi
   dir="$SAVE/trip-$ip-$(date -u +%Y-%m-%d)"; k=2
