@@ -7,8 +7,10 @@ import csv
 import http.client
 import io
 import json
+import math
 import os
 import re
+import struct
 import sys
 import time
 from collections import Counter, defaultdict
@@ -327,9 +329,18 @@ def format_value(value):
         return ''
     if not NUMBER.fullmatch(value):
         raise BackupError('a point value is not a finite number')
+    number = float(value)
+    if not math.isfinite(number):
+        raise BackupError('a point value is outside the finite float32 range')
+    try:
+        struct.pack('<f', number)
+    except OverflowError as exc:
+        raise BackupError('a point value is outside the finite float32 range') from exc
     mantissa, _, exponent = value.lower().partition('e')
     if '.' in mantissa:
         mantissa = mantissa.rstrip('0').rstrip('.')
+        if mantissa in ('', '+', '-'):
+            mantissa += '0'
     return mantissa + ('e' + exponent if exponent else '')
 
 
@@ -386,6 +397,9 @@ def post_control(board, path, phase):
 
 def run_import_session(board, device, metric, points):
     label = f'{device}/{metric}'
+    # Reject values the firmware cannot parse before reserving the importer.
+    for value in points.values():
+        format_value(value)
     path = '/api/import/begin/' + route_series(device, metric)
     for attempt in range(4):
         status, headers, body, message = post_control(board, path, 'begin')
