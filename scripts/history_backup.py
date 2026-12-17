@@ -252,7 +252,18 @@ def check_points(path, points, board_ranges=None, range_error=None):
     ranges = defaultdict(set)
     early = 0
     for (device, metric), series in sorted(points.items()):
-        valid = sorted(epoch for epoch in series if epoch >= MIN_EPOCH)
+        valid = sorted(epoch for epoch in series if MIN_EPOCH <= epoch <= 0xFFFFFFFF)
+        overflow = [epoch for epoch in series if epoch > 0xFFFFFFFF]
+        if overflow:
+            print(f'check: {device}/{metric}: {len(overflow)} epoch(s) above 4294967295 (first: {min(overflow)})')
+            causes += 1
+        for epoch, value in series.items():
+            try:
+                format_value(value)
+            except BackupError as exc:
+                print(f'check: {device}/{metric}: epoch {epoch}: {exc}')
+                causes += 1
+                break
         invalid = sorted(epoch for epoch in series if epoch < MIN_EPOCH)
         windows = Counter(epoch // WINDOW_SECONDS for epoch in valid)
         overfull = [window for window, count in windows.items() if count > 24]
@@ -397,9 +408,6 @@ def post_control(board, path, phase):
 
 def run_import_session(board, device, metric, points):
     label = f'{device}/{metric}'
-    # Reject values the firmware cannot parse before reserving the importer.
-    for value in points.values():
-        format_value(value)
     path = '/api/import/begin/' + route_series(device, metric)
     for attempt in range(4):
         status, headers, body, message = post_control(board, path, 'begin')

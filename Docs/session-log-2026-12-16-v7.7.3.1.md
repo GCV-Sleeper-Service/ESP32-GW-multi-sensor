@@ -65,3 +65,5 @@ screen of r14-count-189-correction-result-272.md: PASS
 ```
 
 Last push when this log was prepared: `56384d6a5568561cf500faf352b7e512c1042a1d`, the verbatim Correction 1 prompt and check file. The correction setup prescribed checksums before that push.
+
+The PR body carries later push screens and round evidence starting with ec5d809. The first inline body check caught a CLI hint after the closing lines. The corrected body passed on d2dfaee.
