@@ -2,6 +2,18 @@
 
 All notable changes to the ESP32-C3 Multi-Sensor BLE Gateway.
 
+## [v7.7.3.1] - 2026-12-16 - Phase 7 per-device export and import
+
+- `scripts/history_backup.py` provides `export`, `check`, `import` and `compare` for the long format `device,metric,epoch,value`. Import reads its login from `$ESP_USER` and `$ESP_PASS`. The checker warns about points below the import horizon and devices with fewer than 365 days left before the span limit (#220).
+- `POST /api/import/begin/<device_id>/<metric_key>` returns 202 with an open session number `<n>`. `POST /api/import/d/<n>/<data>` returns 200 with the queued count. `POST /api/import/finish/<n>` returns 202 while the queue drains. `GET /api/import/status` reports the session state and counts. Under Rule 40 the handlers queue up to 256 points in RAM and a deferred task writes with `replace=false` and erases nothing.
+- Retired the former `POST /api/import/begin`, `/api/import/begin/single/<id>` and `/api/import/w/<data>` routes.
+- Import, delete and migration share one admission. Import checks for 409 `Clock not set`, `Delete in progress`, `Import in progress`, `History store busy` and `Migration not done` in that order. A delete during another delete returns 409 `Delete already in progress` (#264).
+- The import horizon is 64 windows above the reader's lowest window. The writer refuses a device span larger than 4,096 windows and reports it in the device's `span` or `persist_v3.migration.span`. The final legacy migration pass fits its batches to free space and reports room refusals (NF-4).
+- A pending delete RAM clear runs before the next persist. Deletes scan 128 keys per pass. Key counts answer 202 and finish in a read-only task with results in `persist_v3.keys`. The delete, import and key-count tasks report `stack_free`. Patch 4 retries lost event-stream refresh work and the override directly includes `<atomic>` (#264, #265).
+- The dashboard reloads only the deleted device's history and disables all device Delete buttons during a delete. Its import panel supports long-format and prior wide CSV backups. The printed help in `scripts/change_sensor_number.py` uses the new CLI arguments and OTA upload command (#263).
+- The four OTA images measured 1,465,728 B (82.8%) for C3 .189, 1,566,448 B (88.5%) for C6 .184, 1,336,384 B (75.5%) for S3 .173 and 951,648 B (30.3%) for the compile-only aggregator.
+- Applied the supplied review, operator, handoff and audit documents, decision log, HTTP override and patch recipe, mock server, browser tests and CLI tests.
+
 ## [v7.7.2.3] - 2026-12-14 - Phase 7 per-device delete and socket cap
 
 - `DELETE /api/v2/history/<device_id>` erases the device's v3 windows (`d3_`), v2 ring segments (`ds_`), v2 metadata (`dm_`) and v3 metadata (`m3_`). The stored metadata must identify the requested owner. An owner mismatch or unreadable metadata yields `refused`. The authenticated `/api/storage-stats?keys=<id>` counts keys by family.

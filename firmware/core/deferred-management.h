@@ -23,6 +23,7 @@ static bool dev3_delete_ram_on_loop_(int persist_index) {
     uint32_t claim = number;
     if (!s_delete_ram_claim.compare_exchange_strong(claim, 0)) return;
     dev3_delete_clear_ram_(persist_index);
+    dev3_clear_pending_mark_(persist_index, false);
     s_delete_ram_done.store(number);
   });
   for (int i = 0; i < 300 && s_delete_ram_done.load() != number; ++i) {
@@ -30,7 +31,10 @@ static bool dev3_delete_ram_on_loop_(int persist_index) {
   }
   if (s_delete_ram_done.load() == number) return true;
   uint32_t claim = number;
-  if (s_delete_ram_claim.compare_exchange_strong(claim, 0)) return false;
+  if (s_delete_ram_claim.compare_exchange_strong(claim, 0)) {
+    dev3_clear_pending_mark_(persist_index, true);
+    return false;
+  }
   while (s_delete_ram_done.load() != number) vTaskDelay(pdMS_TO_TICKS(10));
   return true;
 }
@@ -42,6 +46,7 @@ static void delete_data_task_(void *arg) {
   if (!dev3_lock_(portMAX_DELAY)) {
     status.state = DEV3_DEL_FAILED;
     status.finished_epoch = dev3_clock_();
+    status.stack_free = (uint32_t) (uxTaskGetStackHighWaterMark(nullptr) * sizeof(StackType_t));
     dev3_delete_put_(status, false);
     vTaskDelete(nullptr);
     return;
@@ -59,31 +64,56 @@ static void delete_data_task_(void *arg) {
   if (clear_ram && !dev3_delete_ram_on_loop_(persist_index)) status.state = DEV3_DEL_FAILED;
   dev3_store_changed_();
   status.finished_epoch = dev3_clock_();
+  status.stack_free = (uint32_t) (uxTaskGetStackHighWaterMark(nullptr) * sizeof(StackType_t));
   dev3_delete_put_(status, false);
   dev3_unlock_();
   vTaskDelete(nullptr);
 }
 
-static uint8_t dev3_delete_admit_(int persist_index) {
-  if (persist_index != DEV3_DELETE_ALL && (persist_index < 0 || persist_index >= PERSIST_DEVICE_COUNT)) {
+static uint8_t dev3_admit_(int persist_index, int metric_index, int row) {
+  const bool importing = metric_index >= 0;
+  if ((importing || persist_index != DEV3_DELETE_ALL) && (persist_index < 0 || persist_index >= PERSIST_DEVICE_COUNT)) {
     return DEV3_ADMIT_UNKNOWN;
   }
+  if (importing && dev3_clock_() == 0) return DEV3_ADMIT_CLOCK;
+  if (dev3_delete_reserved_()) return DEV3_ADMIT_RESERVED;
+  if (dev3_import_reserved_()) return DEV3_ADMIT_IMPORTING;
   if (!dev3_lock_(0)) return DEV3_ADMIT_LOCKED;
   uint8_t view = DEV3_VIEW_NONE;
   dev3_mig_get_(&view);
   uint8_t result = DEV3_ADMIT_OK;
   if (!g_dev3_mig_known || !dev3_delete_view_ok_(persist_index, view)) {
     result = DEV3_ADMIT_MIGRATION;
-  } else if (dev3_delete_reserved_()) {
-    result = DEV3_ADMIT_RESERVED;
   } else {
-    Dev3DeleteStatus status;
-    status.persist_index = persist_index;
-    status.state = DEV3_DEL_SCHEDULED;
-    dev3_delete_put_(status, true);
+    portENTER_CRITICAL(&g_dev_persist_status_mux);
+    if (g_dev3_delete_reserved) {
+      result = DEV3_ADMIT_RESERVED;
+    } else if (g_dev3_import_reserved) {
+      result = DEV3_ADMIT_IMPORTING;
+    } else if (importing) {
+      g_dev3_import_reserved = true;
+    } else {
+      g_dev3_delete = Dev3DeleteStatus();
+      g_dev3_delete.persist_index = persist_index;
+      g_dev3_delete.state = DEV3_DEL_SCHEDULED;
+      g_dev3_delete_reserved = true;
+    }
+    portEXIT_CRITICAL(&g_dev_persist_status_mux);
+    if (result == DEV3_ADMIT_OK && importing) {
+      dev3_import_open_(persist_index, metric_index, row, (uint32_t) (esp_timer_get_time() / 1000));
+    }
   }
   dev3_unlock_();
   return result;
+}
+
+static uint8_t dev3_delete_admit_(int persist_index) {
+  return dev3_admit_(persist_index, -1, 0);
+}
+
+static uint8_t dev3_import_admit_(int persist_index, int metric_index, int row) {
+  if (metric_index < 0) return DEV3_ADMIT_UNKNOWN;
+  return dev3_admit_(persist_index, metric_index, row);
 }
 
 static void schedule_delete_data_(int persist_index) {
@@ -95,6 +125,131 @@ static void schedule_delete_data_(int persist_index) {
     status.state = DEV3_DEL_FAILED;
     status.finished_epoch = dev3_clock_();
     dev3_delete_put_(status, false);
+  }
+}
+
+static void dev3_import_task_(void *) {
+  auto *cache = new (std::nothrow) Dev3Cache();
+  auto *verify = new (std::nothrow) DeviceWindow();
+  bool failed = cache == nullptr || verify == nullptr;
+  Dev3ImportStatus status = dev3_import_get_(nullptr, nullptr);
+  const int p = status.persist_index;
+  bool ended = false;
+  while (!failed && !ended) {
+    HistEntry points[DEV3_IMPORT_BATCH];
+    const int count = dev3_import_take_(points, DEV3_IMPORT_BATCH, &ended);
+    if (count == 0) {
+      if (!ended) vTaskDelay(pdMS_TO_TICKS(50));
+      continue;
+    }
+    if (!dev3_lock_(portMAX_DELAY)) {
+      failed = true;
+      break;
+    }
+    dev3_store_changed_();
+    Dev3Work work;
+    const esp_err_t err = nvs_open_from_partition(HISTORY_PARTITION_LABEL, HISTORY_NAMESPACE, NVS_READWRITE, &work.handle);
+    failed = err != ESP_OK;
+    if (!failed) {
+      work.now = dev3_clock_();
+      work.verify = verify;
+      failed = !dev3_import_batch_(work, p, *cache, status.row, points, count, &status);
+      if (cache->has_meta) dev3_status_range_(p, cache->meta.oldest_window, cache->meta.newest_window);
+      nvs_close(work.handle);
+    }
+    dev3_store_changed_();
+    dev3_unlock_();
+    dev3_import_counts_put_(status);
+  }
+  const uint32_t stack_free = (uint32_t) (uxTaskGetStackHighWaterMark(nullptr) * sizeof(StackType_t));
+  dev3_import_end_(failed, stack_free);
+  delete verify;
+  delete cache;
+  vTaskDelete(nullptr);
+}
+
+static void schedule_import_() {
+  if (xTaskCreate(dev3_import_task_, "hist_import", 8192, nullptr, 1, nullptr) != pdPASS) {
+    dev3_import_end_(true, 0);
+  }
+}
+
+enum Dev3CountAdmit : uint8_t { DEV3_COUNT_OK = 0, DEV3_COUNT_LOCKED = 1, DEV3_COUNT_BUSY = 2 };
+
+static bool dev3_count_active_(uint8_t state) {
+  return state == DEV3_CNT_SCHEDULED || state == DEV3_CNT_RUNNING;
+}
+
+static uint8_t dev3_count_admit_(int persist_index) {
+  if (dev3_count_active_(dev3_keys_get_().state)) return DEV3_COUNT_BUSY;
+  if (!dev3_lock_(0)) return DEV3_COUNT_LOCKED;
+  uint8_t view;
+  dev3_mig_get_(&view);
+  uint8_t result = DEV3_COUNT_OK;
+  if (view == DEV3_VIEW_WAITING || view == DEV3_VIEW_RUNNING) {
+    result = DEV3_COUNT_LOCKED;
+  } else if (dev3_count_active_(dev3_keys_get_().state)) {
+    result = DEV3_COUNT_BUSY;
+  } else {
+    Dev3KeyCount count;
+    count.persist_index = persist_index;
+    count.state = DEV3_CNT_SCHEDULED;
+    dev3_keys_put_(count);
+  }
+  dev3_unlock_();
+  return result;
+}
+
+static void dev3_key_count_task_(void *arg) {
+  const int p = (int) (intptr_t) arg;
+  Dev3KeyCount count;
+  count.persist_index = p;
+  esp_err_t err = ESP_FAIL;
+  if (dev3_lock_(portMAX_DELAY)) {
+    count.state = DEV3_CNT_RUNNING;
+    dev3_keys_put_(count);
+    const NvsKey key = device3_meta_key_(PERSIST_DEVICE_IDS[p]);
+    nvs_handle_t handle;
+    err = nvs_open_from_partition(HISTORY_PARTITION_LABEL, HISTORY_NAMESPACE, NVS_READONLY, &handle);
+    if (err == ESP_OK) {
+      size_t reads = 0;
+      nvs_iterator_t iterator = nullptr;
+      err = nvs_entry_find_in_handle(handle, NVS_TYPE_ANY, &iterator);
+      while (err == ESP_OK) {
+        nvs_entry_info_t info;
+        err = nvs_entry_info(iterator, &info);
+        maybe_yield_nvs_scan_(++reads);
+        if (err != ESP_OK) {
+          if (err == ESP_ERR_NVS_NOT_FOUND) err = ESP_FAIL;
+          break;
+        }
+        switch (dev3_delete_key_class_(info.key, key.s)) {
+          case 1: count.d3++; break;
+          case 2: count.ds++; break;
+          case 3: count.dm++; break;
+          case 4: count.m3++; break;
+        }
+        err = nvs_entry_next(&iterator);
+      }
+      nvs_release_iterator(iterator);
+      nvs_close(handle);
+    }
+    dev3_unlock_();
+  }
+  count.state = err == ESP_ERR_NVS_NOT_FOUND || err == ESP_OK ? DEV3_CNT_DONE : DEV3_CNT_FAILED;
+  count.finished_epoch = dev3_clock_();
+  count.stack_free = (uint32_t) (uxTaskGetStackHighWaterMark(nullptr) * sizeof(StackType_t));
+  dev3_keys_put_(count);
+  vTaskDelete(nullptr);
+}
+
+static void schedule_key_count_(int persist_index) {
+  if (xTaskCreate(dev3_key_count_task_, "hist_keys", 8192, (void *) (intptr_t) persist_index, 1, nullptr) != pdPASS) {
+    Dev3KeyCount count;
+    count.persist_index = persist_index;
+    count.state = DEV3_CNT_FAILED;
+    count.finished_epoch = dev3_clock_();
+    dev3_keys_put_(count);
   }
 }
 
@@ -120,6 +275,10 @@ static void dev3_migration_task_(void *) {
 static void schedule_history_migration_(bool retry) {
   if (!dev3_lock_(retry ? 0 : portMAX_DELAY)) return;
   if (dev3_delete_reserved_()) {
+    dev3_unlock_();
+    return;
+  }
+  if (dev3_import_reserved_() || dev3_count_active_(dev3_keys_get_().state)) {
     dev3_unlock_();
     return;
   }

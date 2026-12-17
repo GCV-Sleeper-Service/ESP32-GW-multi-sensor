@@ -4,381 +4,592 @@ from __future__ import annotations
 import argparse
 import base64
 import csv
+import http.client
+import io
 import json
 import math
+import os
 import re
+import struct
 import sys
-import urllib.error
-import urllib.parse
-import urllib.request
-from collections import defaultdict
+import time
+from collections import Counter, defaultdict
+from datetime import UTC, datetime
+from decimal import Decimal, DecimalException
 from pathlib import Path
-from typing import Dict, Iterable, List, Tuple
+from urllib.parse import quote, urlsplit
+
+try:
+    from sensor_manifest_lib import ID_RE, load_manifest, manifest_v2
+except ModuleNotFoundError:
+    from scripts.sensor_manifest_lib import ID_RE, load_manifest, manifest_v2
 
 
-EXPORT_SHARED_COLUMNS = ['gateway_host', 'gateway_ip', 'timestamp', 'datetime_utc']
-EXPORT_SENSOR_SUFFIXES = ['temp_c', 'temp_f', 'humidity_pct', 'dewpoint_c']
+ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_TIMEOUT = 60
+WINDOW_SECONDS = 21600
+WINDOW_LIMIT = 4096
+MIN_EPOCH = 1704067200
+MAX_SESSION = 4294967295
+LONG_HEADER = ['device', 'metric', 'epoch', 'value']
+R12_SERIES = re.compile(r'v2-([a-z0-9_]{1,32})-([a-z0-9_]+)\.csv')
+EPOCH = re.compile(r'[+-]?[0-9]+')
+NUMBER = re.compile(r'[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?')
+TRANSPORT_ERRORS = (OSError, http.client.HTTPException)
+Points = dict[tuple[str, str], dict[int, str]]
 
 
-def sensor_slug(value: str) -> str:
-    return ''.join(c if c.isalnum() else '_' for c in (value or '').strip().lower()).strip('_')
+class BackupError(Exception):
+    pass
 
 
-def request(method: str, url: str, *, auth: Tuple[str, str] | None = None, timeout: int = DEFAULT_TIMEOUT) -> bytes:
-    req = urllib.request.Request(url, method=method)
-    if auth:
-        token = base64.b64encode(f'{auth[0]}:{auth[1]}'.encode('utf-8')).decode('ascii')
-        req.add_header('Authorization', f'Basic {token}')
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return resp.read()
-    except urllib.error.HTTPError as exc:
-        body = exc.read().decode('utf-8', 'replace')
-        raise RuntimeError(f'HTTP {exc.code} for {url}: {body[:200]}') from exc
-    except urllib.error.URLError as exc:
-        raise RuntimeError(f'Network error for {url}: {exc.reason}') from exc
+class UnknownOutcome(BackupError):
+    pass
 
 
-def fetch_json(url: str, auth=None, timeout: int = DEFAULT_TIMEOUT):
-    return json.loads(request('GET', url, auth=auth, timeout=timeout).decode('utf-8'))
+class ClockNotSet(BackupError):
+    pass
 
 
-def fetch_text(url: str, auth=None, timeout: int = DEFAULT_TIMEOUT):
-    return request('GET', url, auth=auth, timeout=timeout).decode('utf-8')
+def now_epoch():
+    return int(time.time())
 
 
-def parse_history_metric_lines(text: str) -> Dict[int, float | None]:
-    out: Dict[int, float | None] = {}
-    for raw in text.splitlines():
-        raw = raw.strip()
-        if not raw or ',' not in raw:
+def sensor_slug(value):
+    return re.sub(r'[^a-z0-9]+', '_', value.lower()).strip('_')
+
+
+def epoch_of(text, location):
+    if not EPOCH.fullmatch(text.strip()):
+        raise BackupError(f'{location}: epoch is not an integer')
+    return int(text)
+
+
+def series_rows(rows, location):
+    points = {}
+    for number, row in enumerate(rows, 1):
+        if not row:
             continue
-        left, right = raw.split(',', 1)
-        try:
-            epoch = int(left.strip())
-        except ValueError:
-            continue
-        try:
-            value = float(right.strip())
-        except ValueError:
-            value = None
-        out[epoch] = value if value is None or math.isfinite(value) else None
-    return out
-
-
-def calc_dew_point(temp_c: float, humidity: float) -> float | None:
-    if humidity <= 0 or humidity > 100:
-        return None
-    a = 17.62
-    b = 243.12
-    gamma = (a * temp_c / (b + temp_c)) + math.log(humidity / 100.0)
-    return (b * gamma) / (a - gamma)
-
-
-def format_metric(value):
-    if value is None:
-        return ''
-    return f'{value:.2f}'.rstrip('0').rstrip('.') if isinstance(value, float) else str(value)
-
-
-def format_utc(epoch: int) -> str:
-    import datetime as _dt
-    return _dt.datetime.fromtimestamp(epoch, _dt.UTC).strftime('%Y-%m-%d %H:%M:%S')
-
-
-def build_normalized_rows(temp_text: str, hum_text: str) -> List[Dict[str, float | int | str | None]]:
-    temp_map = parse_history_metric_lines(temp_text)
-    hum_map = parse_history_metric_lines(hum_text)
-    timestamps = sorted(set(temp_map) | set(hum_map))
-    rows = []
-    for ts in timestamps:
-        t_c = temp_map.get(ts)
-        hum = hum_map.get(ts)
-        t_f = (t_c * 9 / 5 + 32) if isinstance(t_c, (int, float)) else None
-        dp = calc_dew_point(t_c, hum) if isinstance(t_c, (int, float)) and isinstance(hum, (int, float)) else None
-        rows.append({
-            'timestamp': ts,
-            'datetime_utc': format_utc(ts),
-            'temp_c': t_c,
-            'temp_f': t_f,
-            'humidity_pct': hum,
-            'dewpoint_c': dp,
-        })
-    return rows
-
-
-def get_export_sensor_prefix(sensor: Dict[str, str]) -> str:
-    return sensor_slug(sensor.get('id') or sensor.get('name') or '')
-
-
-def build_single_sensor_csv(host_meta: Dict[str, str], sensor: Dict[str, str], rows: List[Dict]) -> str:
-    prefix = get_export_sensor_prefix(sensor)
-    header = EXPORT_SHARED_COLUMNS + [f'{prefix}_{suffix}' for suffix in EXPORT_SENSOR_SUFFIXES]
-    lines = [','.join(header)]
-    for row in rows:
-        lines.append(','.join([
-            host_meta['gateway_host'],
-            host_meta['gateway_ip'],
-            str(row['timestamp']),
-            row['datetime_utc'],
-            format_metric(row['temp_c']),
-            format_metric(row['temp_f']),
-            format_metric(row['humidity_pct']),
-            format_metric(row['dewpoint_c']),
-        ]))
-    return '\n'.join(lines) + '\n'
-
-
-def build_merged_csv(host_meta: Dict[str, str], sensors: List[Dict[str, str]], sensor_rows_list: List[List[Dict]]) -> str:
-    header = EXPORT_SHARED_COLUMNS[:]
-    for sensor in sensors:
-        prefix = get_export_sensor_prefix(sensor)
-        header.extend(f'{prefix}_{suffix}' for suffix in EXPORT_SENSOR_SUFFIXES)
-    union: Dict[int, Dict] = {}
-    for idx, rows in enumerate(sensor_rows_list):
-        for row in rows:
-            entry = union.setdefault(row['timestamp'], {'timestamp': row['timestamp'], 'datetime_utc': row['datetime_utc'], 'sensorData': {}})
-            entry['sensorData'][idx] = row
-    lines = [','.join(header)]
-    for ts in sorted(union):
-        entry = union[ts]
-        out = [host_meta['gateway_host'], host_meta['gateway_ip'], str(ts), entry['datetime_utc']]
-        for idx, _sensor in enumerate(sensors):
-            row = entry['sensorData'].get(idx)
-            out.extend([
-                format_metric(row['temp_c']) if row else '',
-                format_metric(row['temp_f']) if row else '',
-                format_metric(row['humidity_pct']) if row else '',
-                format_metric(row['dewpoint_c']) if row else '',
-            ])
-        lines.append(','.join(out))
-    return '\n'.join(lines) + '\n'
-
-
-def detect_import_columns(header: List[str], sensors: List[Dict[str, str]], file_name: str) -> List[Dict[str, int | str]]:
-    results = []
-    temp_idx = header.index('temp_c') if 'temp_c' in header else -1
-    hum_idx = header.index('humidity_pct') if 'humidity_pct' in header else -1
-    has_prefixed = any(h.endswith('_temp_c') for h in header)
-    if (temp_idx >= 0 or hum_idx >= 0) and not has_prefixed:
-        detected = detect_sensor_id_from_file_name(file_name, sensors)
-        if not detected:
-            raise RuntimeError('Legacy single-sensor CSV detected, but the sensor could not be identified from the file name.')
-        return [{'sensorId': detected, 'tempIdx': temp_idx, 'humIdx': hum_idx}]
-    for sensor in sensors:
-        prefix = get_export_sensor_prefix(sensor).lower()
-        ti = header.index(f'{prefix}_temp_c') if f'{prefix}_temp_c' in header else -1
-        hi = header.index(f'{prefix}_humidity_pct') if f'{prefix}_humidity_pct' in header else -1
-        if ti >= 0 or hi >= 0:
-            results.append({'sensorId': sensor['id'], 'tempIdx': ti, 'humIdx': hi})
-    return results
-
-
-def legacy_name_phrases(file_name: str) -> set[str]:
-    stem = Path(file_name).stem.lower()
-    tokens = [tok for tok in re.split(r'[^a-z0-9]+', stem) if tok]
-    phrases = set(tokens)
-    for start in range(len(tokens)):
-        for end in range(start + 2, len(tokens) + 1):
-            phrases.add('_'.join(tokens[start:end]))
-    phrases.add(sensor_slug(stem))
-    return phrases
-
-
-def detect_sensor_id_from_file_name(file_name: str, sensors: List[Dict[str, str]]) -> str:
-    phrases = legacy_name_phrases(file_name)
-    matches: List[tuple[int, str]] = []
-    for sensor in sensors:
-        checks = {
-            sensor_slug(sensor.get('id', '')),
-            sensor_slug(sensor.get('name', '')),
-            sensor_slug(get_export_sensor_prefix(sensor)),
-        }
-        for token in checks:
-            if token and token in phrases:
-                matches.append((len(token), sensor['id']))
-                break
-    if not matches:
-        return ''
-    max_len = max(length for length, _sid in matches)
-    winners = sorted({_sid for length, _sid in matches if length == max_len})
-    return winners[0] if len(winners) == 1 else ''
-
-
-def parse_import_csv(path: Path, sensors: List[Dict[str, str]]) -> List[Dict[str, str | int | float]]:
-    with path.open('r', encoding='utf-8', newline='') as handle:
-        reader = csv.reader(handle)
-        rows = list(reader)
-    if len(rows) < 2:
-        raise RuntimeError('CSV file is too short; expected header plus data rows.')
-    header = [c.strip().lower() for c in rows[0]]
-    if 'timestamp' not in header:
-        raise RuntimeError('Missing timestamp column.')
-    ts_idx = header.index('timestamp')
-    sensor_columns = detect_import_columns(header, sensors, path.name)
-    if not sensor_columns:
-        raise RuntimeError('Could not find importable temp/humidity columns for currently configured sensors.')
-    points: List[Dict[str, str | int | float]] = []
-    for cols in rows[1:]:
-        if ts_idx >= len(cols):
-            continue
-        try:
-            epoch = int(cols[ts_idx].strip())
-        except ValueError:
-            continue
-        for sc in sensor_columns:
-            temp_s = cols[sc['tempIdx']].strip() if sc['tempIdx'] >= 0 and sc['tempIdx'] < len(cols) else ''
-            hum_s = cols[sc['humIdx']].strip() if sc['humIdx'] >= 0 and sc['humIdx'] < len(cols) else ''
-            try:
-                temp_v = float(temp_s) if temp_s else None
-            except ValueError:
-                temp_v = None
-            try:
-                hum_v = float(hum_s) if hum_s else None
-            except ValueError:
-                hum_v = None
-            if temp_v is not None and -50 < temp_v < 80:
-                points.append({'sensor': sc['sensorId'], 'series': 'temp', 'epoch': epoch, 'value': temp_v})
-            if hum_v is not None and 0 <= hum_v <= 100:
-                points.append({'sensor': sc['sensorId'], 'series': 'hum', 'epoch': epoch, 'value': hum_v})
-    points.sort(key=lambda item: int(item['epoch']))
+        if len(row) != 2:
+            raise BackupError(f'{location}, line {number}: expected epoch,value')
+        epoch = epoch_of(row[0], f'{location}, line {number}')
+        points.setdefault(epoch, '' if row[1].strip().lower() == 'nan' else row[1])
     return points
 
 
-def build_import_batches(points: Iterable[Dict[str, str | int | float]]) -> List[Dict[str, object]]:
-    segments: Dict[int, List[Dict]] = defaultdict(list)
-    for point in points:
-        epoch = int(point['epoch'])
-        hour_epoch = epoch - (epoch % 3600)
-        segments[hour_epoch].append(point)
-    batches: List[Dict[str, object]] = []
-    for hour_epoch in sorted(segments):
-        counts: Dict[Tuple[str, str], int] = defaultdict(int)
-        lines: List[str] = []
-        for point in segments[hour_epoch]:
-            key = (str(point['sensor']), str(point['series']))
-            if counts[key] >= 4:
+def resolve_column(column, metric_keys):
+    if column.endswith(('_temp_f', '_dewpoint_c')):
+        return None
+    for suffix, key in (('_temp_c', 'temp'), ('_humidity_pct', 'hum')):
+        if column.endswith(suffix):
+            return column[:-len(suffix)], key
+    for key in metric_keys:
+        suffix = '_' + key
+        if column.endswith(suffix):
+            return column[:-len(suffix)], key
+    return None
+
+
+def read_points(path, *, manifest=None) -> Points:
+    path = Path(path)
+    points = defaultdict(dict)
+    if path.is_dir():
+        matched = False
+        for item in sorted(path.iterdir()):
+            name = R12_SERIES.fullmatch(item.name)
+            if name is None or not item.is_file():
                 continue
-            counts[key] += 1
-            lines.append(f"{point['sensor']},{point['series']},{int(point['epoch'])},{float(point['value']):.2f}")
-        current: List[str] = []
-        current_len = 0
-        for line in lines:
-            line_len = len(line) + 1
-            if current and current_len + line_len > 250:
-                batches.append({'data': ';'.join(current), 'pointCount': len(current), 'isLast': False})
-                current = []
-                current_len = 0
-            current.append(line)
-            current_len += line_len
-        if current:
-            batches.append({'data': ';'.join(current), 'pointCount': len(current), 'isLast': True})
-    return batches
+            matched = True
+            with item.open(encoding='utf-8-sig', newline='') as stream:
+                series = series_rows(csv.reader(stream, strict=True), item)
+            if series:
+                points[name.groups()] = series
+        if not matched:
+            raise BackupError(f'{path}: no v2 device/metric CSV files')
+        return dict(points)
+
+    with path.open(encoding='utf-8-sig', newline='') as stream:
+        rows = csv.reader(stream, strict=True)
+        header = [column.strip().lower() for column in next(rows, [])]
+        if header == LONG_HEADER:
+            for row in rows:
+                if not row:
+                    continue
+                if len(row) != 4:
+                    raise BackupError(f'{path}, line {rows.line_num}: expected device,metric,epoch,value')
+                device, metric, epoch, value = row
+                points[device, metric].setdefault(epoch_of(epoch, f'{path}, line {rows.line_num}'), value)
+            return dict(points)
+
+        if 'timestamp' not in header:
+            raise BackupError(f'{path}: missing timestamp column or device,metric,epoch,value header')
+        if manifest is None:
+            local_devices = load_manifest(ROOT / 'config' / 'sensors.json')
+            metric_keys = manifest_v2(local_devices, '')['metrics']
+            ids = {}
+        else:
+            metric_keys = manifest['metrics']
+            ids = {sensor_slug(sensor['id']): sensor['id'] for sensor in manifest['sensors']}
+        keys = sorted({metric['key'] for metric in metric_keys}, key=lambda key: (-len(key), key))
+        columns = []
+        for index, column in enumerate(header):
+            series = resolve_column(column, keys)
+            if series and series[0]:
+                device, metric = series
+                columns.append((index, ids.get(device, device), metric))
+        if not columns:
+            raise BackupError(f'{path}: no stored metric column')
+        timestamp = header.index('timestamp')
+        for row in rows:
+            if not row:
+                continue
+            if timestamp >= len(row):
+                raise BackupError(f'{path}, line {rows.line_num}: missing timestamp')
+            epoch = epoch_of(row[timestamp], f'{path}, line {rows.line_num}')
+            for index, device, metric in columns:
+                if index < len(row) and row[index].strip():
+                    points[device, metric].setdefault(epoch, row[index])
+    return dict(points)
 
 
-def confirm_erase_first_import(path: str, sensor_ids: List[str], assume_yes: bool) -> None:
-    if assume_yes:
-        return
-    print('WARNING: this CSV contains data for multiple sensors and will use the erase-first import path.')
-    print('Existing retained history on the device will be cleared before the import is rebuilt from the CSV.')
-    print(f'Input file: {path}')
-    print(f'Sensors in import: {", ".join(sensor_ids)}')
-    response = input('Type ERASE-IMPORT to continue: ').strip()
-    if response != 'ERASE-IMPORT':
-        raise RuntimeError('Import aborted by user.')
+def board_address(host):
+    base = host if '://' in host else 'http://' + host
+    address = urlsplit(base.rstrip('/'))
+    if (address.scheme not in ('http', 'https') or not address.hostname or address.username is not None
+            or address.path or address.query or address.fragment):
+        raise BackupError('host must be a board address or an HTTP URL without a path or login')
+    return address
 
 
-def do_export(args) -> int:
-    host = args.host.rstrip('/')
-    sensors = fetch_json(host + '/sensors.json', timeout=args.timeout)
-    if args.sensor:
-        sensors = [s for s in sensors if s['id'] == args.sensor]
-        if not sensors:
-            raise RuntimeError(f'Sensor id not found on device: {args.sensor}')
-    rows_per_sensor = []
-    for sensor in sensors:
-        temp = fetch_text(f"{host}/history/{sensor['id']}/temp", timeout=args.timeout)
-        hum = fetch_text(f"{host}/history/{sensor['id']}/hum", timeout=args.timeout)
-        rows_per_sensor.append(build_normalized_rows(temp, hum))
-    parsed = urllib.parse.urlparse(host)
-    meta = {'gateway_host': parsed.hostname or host, 'gateway_ip': parsed.hostname or host}
-    if len(sensors) == 1 and args.sensor:
-        csv_text = build_single_sensor_csv(meta, sensors[0], rows_per_sensor[0])
-    else:
-        csv_text = build_merged_csv(meta, sensors, rows_per_sensor)
-    Path(args.output).write_text(csv_text, encoding='utf-8')
-    print(f'Exported {len(sensors)} sensor(s) to {args.output}')
-    return 0
+class Board:
+    def __init__(self, host, timeout, authorization=None):
+        self.address = board_address(host)
+        self.timeout = timeout
+        self.authorization = authorization
+
+    def request(self, method, path, authenticated=False):
+        connection_type = http.client.HTTPSConnection if self.address.scheme == 'https' else http.client.HTTPConnection
+        connection = connection_type(self.address.netloc, timeout=self.timeout)
+        headers = {}
+        if authenticated and self.authorization:
+            headers['Authorization'] = self.authorization
+        data = None
+        if method == 'POST':
+            data = b'a=1'
+            headers['Content-Type'] = 'application/x-www-form-urlencoded'
+        try:
+            connection.request(method, path, body=data, headers=headers)
+            response = connection.getresponse()
+            return response.status, response.headers, response.read().decode('utf-8', errors='replace'), response.reason
+        except http.client.IncompleteRead as exc:
+            raise BackupError(f'{method} {self.address.geturl()}{path}: the answer ended early '
+                              '(the store changed during the read); run it again') from exc
+        except TRANSPORT_ERRORS as exc:
+            reason = type(exc).__name__ if isinstance(exc, http.client.HTTPException) else str(exc)
+            raise BackupError(f'{method} {self.address.geturl()}{path}: {reason}') from exc
+        finally:
+            connection.close()
+
+    def get(self, path, authenticated=False):
+        status, _, text, reason = self.request('GET', path, authenticated)
+        if status != 200:
+            raise BackupError(f'GET {path} answered {status} {response_message(text, reason)}')
+        return text
+
+    def manifest(self):
+        manifest = json_object(self.get('/api/manifest'))
+        if not manifest or not isinstance(manifest.get('sensors'), list) or not isinstance(manifest.get('metrics'), list):
+            raise BackupError('GET /api/manifest: a malformed answer')
+        return manifest
 
 
-def do_import(args) -> int:
-    host = args.host.rstrip('/')
-    auth = (args.username, args.password)
-    sensors = fetch_json(host + '/sensors.json', timeout=args.timeout)
-    points = parse_import_csv(Path(args.input), sensors)
-    if args.single_sensor:
-        points = [p for p in points if str(p['sensor']) == args.single_sensor]
-        if not points:
-            raise RuntimeError(f'No importable points found for requested sensor id: {args.single_sensor}')
-    if not points:
-        raise RuntimeError('No valid import points found in the CSV file.')
-    sensor_ids = sorted({str(p['sensor']) for p in points})
-    is_single = len(sensor_ids) == 1
-    if not is_single:
-        confirm_erase_first_import(args.input, sensor_ids, args.yes)
-    begin = host + '/api/import/begin'
-    if is_single:
-        begin += '/single/' + urllib.parse.quote(sensor_ids[0], safe='')
-    begin_resp = json.loads(request('POST', begin, auth=auth, timeout=args.timeout).decode('utf-8'))
-    if not begin_resp.get('ok'):
-        raise RuntimeError(f'Begin failed: {begin_resp}')
-    batches = build_import_batches(points)
-    total_accepted = 0
-    total_rejected = 0
-    for idx, batch in enumerate(batches, start=1):
-        path_prefix = '/api/import/w/' if batch['isLast'] else '/api/import/d/'
-        url = host + path_prefix + str(batch['data'])
-        resp = json.loads(request('POST', url, auth=auth, timeout=args.timeout).decode('utf-8'))
-        if not resp.get('ok'):
-            raise RuntimeError(f'Batch {idx} failed: {resp}')
-        total_accepted += int(resp.get('accepted', 0))
-        total_rejected += int(resp.get('rejected', 0))
-    finish_resp = json.loads(request('POST', host + '/api/import/finish', auth=auth, timeout=args.timeout).decode('utf-8'))
-    if not finish_resp.get('ok'):
-        raise RuntimeError(f'Finish failed: {finish_resp}')
-    print(f"Import complete: {finish_resp.get('segments_written', 0)} segments, {total_accepted} accepted, {total_rejected} rejected")
-    return 0
-
-
-def main() -> int:
-    parser = argparse.ArgumentParser(description='Export or restore retained history without using the browser dashboard.')
-    sub = parser.add_subparsers(dest='cmd', required=True)
-
-    exp = sub.add_parser('export', help='Export retained history to CSV.')
-    exp.add_argument('--host', required=True, help='ESP host, for example http://192.168.120.189')
-    exp.add_argument('--output', required=True, help='Output CSV path')
-    exp.add_argument('--sensor', help='Optional single sensor id to export')
-    exp.add_argument('--timeout', type=int, default=DEFAULT_TIMEOUT, help=f'HTTP timeout in seconds (default: {DEFAULT_TIMEOUT})')
-
-    imp = sub.add_parser('import', help='Import retained history from CSV.')
-    imp.add_argument('--host', required=True, help='ESP host, for example http://192.168.120.189')
-    imp.add_argument('--input', required=True, help='Input CSV path')
-    imp.add_argument('--username', required=True, help='Management API username')
-    imp.add_argument('--password', required=True, help='Management API password')
-    imp.add_argument('--single-sensor', help='Import only one sensor id from the CSV and use the single-sensor merge route when possible')
-    imp.add_argument('--yes', action='store_true', help='Skip the erase-first confirmation prompt for multi-sensor imports')
-    imp.add_argument('--timeout', type=int, default=DEFAULT_TIMEOUT, help=f'HTTP timeout in seconds (default: {DEFAULT_TIMEOUT})')
-
-    args = parser.parse_args()
+def json_object(text):
     try:
-        if args.cmd == 'export':
-            return do_export(args)
-        return do_import(args)
-    except Exception as exc:
-        print(f'history_backup: FAIL — {exc}', file=sys.stderr)
+        value = json.loads(text)
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def response_message(text, reason):
+    obj = json_object(text)
+    if obj is not None:
+        return str(obj.get('message') or reason)
+    return text.strip() or reason
+
+
+def stored_series(manifest):
+    keys = {metric['key'] for metric in manifest['metrics'] if metric.get('history') is True}
+    return {
+        (sensor['id'], measurement['key'])
+        for sensor in manifest['sensors'] if sensor.get('category') in ('environmental', 'network')
+        for measurement in sensor['measurements']
+        if measurement.get('history') is True or measurement['key'] in keys
+    }
+
+
+def route_series(device, metric):
+    return f'{quote(device, safe="")}/{quote(metric, safe="")}'
+
+
+def point_count(points):
+    return sum(len(series) for series in points.values())
+
+
+def window_date(window):
+    epoch = window * WINDOW_SECONDS
+    try:
+        return datetime.fromtimestamp(epoch, UTC).date().isoformat()
+    except (OSError, OverflowError, ValueError):
+        return f'epoch {epoch}'
+
+
+def check_points(path, points, board_ranges=None, range_error=None):
+    causes = 0
+    now_window = now_epoch() // WINDOW_SECONDS
+    horizon = now_window + 4 + 64 - (WINDOW_LIMIT - 1)
+    windows_by_device = defaultdict(set)
+    ranges = defaultdict(set)
+    early = 0
+    for (device, metric), series in sorted(points.items()):
+        valid = sorted(epoch for epoch in series if MIN_EPOCH <= epoch <= 0xFFFFFFFF)
+        overflow = [epoch for epoch in series if epoch > 0xFFFFFFFF]
+        if overflow:
+            print(f'check: {device}/{metric}: {len(overflow)} epoch(s) above 4294967295 (first: {min(overflow)})')
+            causes += 1
+        for epoch, value in series.items():
+            try:
+                format_value(value)
+            except BackupError as exc:
+                print(f'check: {device}/{metric}: epoch {epoch}: {exc}')
+                causes += 1
+                break
+        invalid = sorted(epoch for epoch in series if epoch < MIN_EPOCH)
+        windows = Counter(epoch // WINDOW_SECONDS for epoch in valid)
+        overfull = [window for window, count in windows.items() if count > 24]
+        if overfull:
+            first = min(overfull)
+            epoch = next(epoch for epoch in valid if epoch // WINDOW_SECONDS == first)
+            print(f'check: {device}/{metric}: {len(overfull)} window(s) hold more than 24 points '
+                  f'(first: window {first} from epoch {epoch}, {windows[first]} points)')
+            causes += 1
+        if invalid:
+            print(f'check: {device}/{metric}: {len(invalid)} epoch(s) before 2024-01-01 (first: {invalid[0]})')
+            causes += 1
+        windows_by_device[device].update(windows)
+        early += sum(count for window, count in windows.items() if window < horizon)
+        ranges[device].update(window for window in windows if window >= horizon)
+    for device, windows in sorted(windows_by_device.items()):
+        if windows and (span := max(windows) - min(windows) + 1) > WINDOW_LIMIT:
+            print(f'check: {device}: its windows span {span} (more than 4096)')
+            causes += 1
+    if early:
+        print(f'check: WARNING {early} point(s) lie below the import horizon (window {horizon}, {window_date(horizon)}, '
+              "by this host's clock): the board counts them span and does not write them")
+    for device, windows in sorted(ranges.items()):
+        if not windows:
+            continue
+        note = ''
+        low, high = min(windows), max(windows)
+        if board_ranges is not None:
+            if device in board_ranges:
+                board_low, board_high = board_ranges[device]
+                if board_low and board_high:
+                    low = min(low, board_low // WINDOW_SECONDS)
+                    high = max(high, board_high // WINDOW_SECONDS)
+                note = " with the board's range"
+            else:
+                note = " without the board's range (device absent from storage stats)"
+        elif range_error is not None:
+            note = f" without the board's range ({range_error})"
+        left = max(0, low + WINDOW_LIMIT - 1 - max(high, now_window))
+        days = left // 4
+        print(f'check: range {device}: windows {low} to {high} ({window_date(low)} to {window_date(high)}){note}; '
+              f'{left} window(s), {days} day(s), left before the span limit of 4096 windows by this host\'s clock')
+        if left < 1460:
+            print(f'check: WARNING {device}: {left} window(s) ({days} day(s)) left before the span limit after the import, '
+                  "fewer than 1460 (365 days): the hourly writer then refuses its new windows (span); the device's "
+                  'delete and an import without its oldest points free them')
+    if causes:
+        print(f'check: FAIL {path}: {causes} cause(s)')
+        return 1
+    print(f'check: PASS {path}: {point_count(points)} points in {len(points)} series')
+    return 0
+
+
+def export_history(args):
+    board = Board(args.host, args.timeout)
+    points = {}
+    for device, metric in sorted(stored_series(board.manifest())):
+        path = '/api/v2/history/' + route_series(device, metric)
+        series = series_rows(csv.reader(io.StringIO(board.get(path)), strict=True), path)
+        if series:
+            points[device, metric] = series
+    with args.out.open('w', encoding='utf-8', newline='') as stream:
+        writer = csv.writer(stream, lineterminator='\n')
+        writer.writerow(LONG_HEADER)
+        for (device, metric), series in points.items():
+            writer.writerows((device, metric, epoch, value) for epoch, value in sorted(series.items()))
+    print(f'export: {point_count(points)} points of {len(points)} series to {args.out}')
+    return check_points(args.out, read_points(args.out))
+
+
+def format_value(value):
+    value = value.strip()
+    if not value or value.lower() == 'nan':
+        return ''
+    if not NUMBER.fullmatch(value):
+        raise BackupError('a point value is not a finite number')
+    number = float(value)
+    if not math.isfinite(number):
+        raise BackupError('a point value is outside the finite float32 range')
+    try:
+        struct.pack('<f', number)
+    except OverflowError as exc:
+        raise BackupError('a point value is outside the finite float32 range') from exc
+    mantissa, _, exponent = value.lower().partition('e')
+    if '.' in mantissa:
+        mantissa = mantissa.rstrip('0').rstrip('.')
+        if mantissa in ('', '+', '-'):
+            mantissa += '0'
+    return mantissa + ('e' + exponent if exponent else '')
+
+
+def build_data_paths(number, points):
+    prefix = f'/api/import/d/{number}/'
+    paths = []
+    path = prefix
+    for epoch, value in sorted(points.items()):
+        item = f'{epoch},{format_value(value)}'
+        if len(prefix) + len(item) >= 480:
+            raise BackupError('a point cannot fit in a data path of at most 479 characters')
+        if len(path) > len(prefix) and len(path) + 1 + len(item) >= 480:
+            paths.append(path)
+            path = prefix
+        path += (';' if path != prefix else '') + item
+    if path != prefix:
+        paths.append(path)
+    return paths
+
+
+def board_ranges(board):
+    try:
+        result = json_object(board.get('/api/storage-stats', authenticated=True))
+        rows = result['persist_v3']['devices']
+        if not isinstance(rows, list):
+            raise TypeError('devices is not a list')
+        ranges = {row['id']: (int(row['oldest']), int(row['newest'])) for row in rows}
+        return ranges, None
+    except BackupError as exc:
+        return None, str(exc)
+    except (KeyError, TypeError, ValueError):
+        return None, 'malformed storage stats'
+
+
+def retry_after(headers, default):
+    try:
+        return max(0, int(headers.get('Retry-After', default)))
+    except ValueError:
+        return default
+
+
+def post_control(board, path, phase):
+    try:
+        status, headers, text, reason = board.request('POST', path, authenticated=True)
+    except BackupError as exc:
+        raise UnknownOutcome(f'{phase}: {exc}') from exc
+    if not 100 <= status <= 599:
+        raise UnknownOutcome(f'{phase}: a malformed HTTP status')
+    body = json_object(text)
+    if status in (200, 202) and body is None:
+        raise UnknownOutcome(f'{phase}: a malformed answer (not JSON)')
+    return status, headers, body, response_message(text, reason)
+
+
+def run_import_session(board, device, metric, points):
+    label = f'{device}/{metric}'
+    path = '/api/import/begin/' + route_series(device, metric)
+    for attempt in range(4):
+        status, headers, body, message = post_control(board, path, 'begin')
+        if status == 409 and message == 'History store busy' and attempt < 3:
+            pause = retry_after(headers, 30)
+            print(f'import: {label}: begin answered 409 History store busy; sending it again in {pause} s '
+                  f'({attempt + 1} of 3)')
+            time.sleep(pause)
+            continue
+        break
+    if status == 409 and message == 'Clock not set':
+        print(f'import: {label}: begin answered 409 Clock not set')
+        raise ClockNotSet
+    number = body.get('session') if body is not None else None
+    if status in (200, 202) and (type(number) is not int or not 1 <= number <= MAX_SESSION):
+        raise UnknownOutcome(f'begin: a malformed answer (session {number!r} is not a number from 1 to 4294967295)')
+    if status != 202:
+        raise BackupError(f'begin answered {status} {message}')
+
+    paths = build_data_paths(number, points)
+    for path in paths:
+        for attempt in range(301):
+            status, headers, text, reason = board.request('POST', path, authenticated=True)
+            message = response_message(text, reason)
+            if status != 409 or message != 'Import queue full':
+                break
+            if attempt == 300:
+                raise BackupError('the import queue stayed full after 300 retries')
+            time.sleep(retry_after(headers, 1))
+        if status != 200:
+            raise BackupError(f'data request answered {status} {message}')
+        if json_object(text) is None:
+            raise BackupError('data request: a malformed answer (not JSON)')
+
+    status, _, _, message = post_control(board, f'/api/import/finish/{number}', 'finish')
+    if status != 202:
+        raise BackupError(f'finish answered {status} {message}')
+    for _ in range(600):
+        time.sleep(1)
+        result = json_object(board.get('/api/import/status', authenticated=True))
+        if result is None:
+            raise BackupError('status: a malformed answer (not JSON)')
+        state = result.get('state')
+        if ((result.get('device'), result.get('metric'), result.get('session')) == (device, metric, number)
+                and state in ('done', 'failed', 'expired')):
+            counters = ' '.join(f'{key}={result.get(key, 0)}' for key in
+                                ('queued', 'written', 'kept', 'invalid', 'span', 'full', 'room'))
+            print(f'import: {label}: {state} sent={len(points)} requests={len(paths)} {counters}')
+            return state == 'done'
+    raise BackupError('the import status did not end the session after 600 reads')
+
+
+def select_device(points, device):
+    return points if device is None else {key: series for key, series in points.items() if key[0] == device}
+
+
+def import_history(args):
+    user, password = os.environ.get('ESP_USER'), os.environ.get('ESP_PASS')
+    if not user or not password:
+        raise BackupError('set ESP_USER and ESP_PASS in the environment; no argument takes the login')
+    auth = 'Basic ' + base64.b64encode(f'{user}:{password}'.encode()).decode('ascii')
+    board = Board(args.host, args.timeout, auth)
+    manifest = board.manifest()
+    points = select_device(read_points(args.file, manifest=manifest), args.device)
+    ranges, range_error = board_ranges(board)
+    check = check_points(args.file, points, ranges, range_error)
+    if check:
+        return check
+
+    stored = stored_series(manifest)
+    total = failed = 0
+    for (device, metric), series in sorted(points.items()):
+        label = f'{device}/{metric}'
+        if (device, metric) not in stored:
+            print(f'import: {label}: skipped, not a stored history metric of a persistent device on the board')
+            continue
+        total += 1
+        try:
+            if not run_import_session(board, device, metric, series):
+                failed += 1
+        except ClockNotSet:
+            print("import: FAIL the board's clock is not set (409 Clock not set): no later session was sent")
+            return 1
+        except UnknownOutcome as exc:
+            phase, _, reason = str(exc).partition(': ')
+            print(f'import: FAIL {label}: the outcome of the {phase} is unknown ({reason}): '
+                  'it was not sent again, and no later session was sent')
+            return 1
+        except BackupError as exc:
+            print(f'import: {label}: {exc}')
+            failed += 1
+    if failed:
+        print(f'import: FAIL {failed} of {total} session(s) did not end done')
+        return 1
+    print(f'import: PASS {total} session(s) done')
+    return 0
+
+
+def same_value(before, after):
+    if before == after:
+        return True
+    if not before or not after:
+        return False
+    try:
+        return abs(Decimal(before) - Decimal(after)) <= Decimal('0.005')
+    except DecimalException:
+        return False
+
+
+def compare_history(args):
+    before = select_device(read_points(args.before), args.device)
+    after = select_device(read_points(args.after), args.device)
+    missing = changed = 0
+    for (device, metric), series in sorted(before.items()):
+        other = after.get((device, metric), {})
+        for epoch, value in sorted(series.items()):
+            if epoch not in other:
+                missing += 1
+                if missing <= 20:
+                    print(f'compare: {device}/{metric} {epoch}: missing in {args.after}')
+            elif not same_value(value, other[epoch]):
+                changed += 1
+                if changed <= 20:
+                    print(f'compare: {device}/{metric} {epoch}: {value or "NaN"} became {other[epoch] or "NaN"}')
+    total = point_count(before)
+    if missing or changed:
+        print(f'compare: FAIL {missing} missing, {changed} changed of {total} points of {args.before}')
+        return 1
+    print(f'compare: PASS {total} points of {args.before} are in {args.after} with the same value')
+    return 0
+
+
+def device_id(value):
+    if not ID_RE.fullmatch(value):
+        raise argparse.ArgumentTypeError('device id must be 1 to 32 lowercase letters, digits or underscores')
+    return value
+
+
+def timeout_value(value):
+    timeout = int(value)
+    if timeout <= 0:
+        raise argparse.ArgumentTypeError('timeout must be positive')
+    return timeout
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(description='Export, check, import or compare ESP32 gateway history.')
+    commands = parser.add_subparsers(dest='command', required=True)
+
+    export = commands.add_parser('export')
+    export.add_argument('--host', required=True)
+    export.add_argument('--out', type=Path, required=True)
+    export.add_argument('--timeout', type=timeout_value, default=DEFAULT_TIMEOUT)
+    export.set_defaults(run=export_history)
+
+    check = commands.add_parser('check')
+    check.add_argument('path', type=Path)
+    check.set_defaults(run=lambda args: check_points(args.path, read_points(args.path)))
+
+    restore = commands.add_parser('import')
+    restore.add_argument('--host', required=True)
+    restore.add_argument('--file', type=Path, required=True)
+    restore.add_argument('--device', type=device_id)
+    restore.add_argument('--timeout', type=timeout_value, default=DEFAULT_TIMEOUT)
+    restore.set_defaults(run=import_history)
+
+    compare = commands.add_parser('compare')
+    compare.add_argument('before', type=Path)
+    compare.add_argument('after', type=Path)
+    compare.add_argument('--device', type=device_id)
+    compare.set_defaults(run=compare_history)
+    return parser
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    try:
+        return args.run(args)
+    except (BackupError, OSError, ValueError, KeyError, TypeError, csv.Error) as exc:
+        print(f'history_backup: FAIL: {exc}', file=sys.stderr)
         return 1
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    raise SystemExit(main())

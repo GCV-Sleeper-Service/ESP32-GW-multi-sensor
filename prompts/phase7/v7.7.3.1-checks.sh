@@ -5,7 +5,7 @@
 # the blocks busy, count, trip173 and trip189 to the satellites, runs the stress script on .184 and .189, writes the fixed
 # lines of CURRENT-STATE.md and of the plan of record, posts the one Codex request (PLAN-078), and writes the inputs of
 # reviews A and B with the staged GitHub data (PLAN-086).
-# Written 2026-12-16 by the planning session for R14 (v7.7.3.1, MEDIUM); do not edit it.
+# Written 2026-12-17 by the planning session for R14 (v7.7.3.1, MEDIUM); do not edit it.
 # Fenced texts of the prompt are taken from the prompt by a tool (the function fence below), never retyped.
 #
 #   bash /root/v7731/v7.7.3.1-checks.sh <sec2 | scope <PR#> <YYYY-MM-DD> | copy [verify] | host | A | patch | B | py | C [noimage]
@@ -33,13 +33,13 @@ set -u
 REPO=/root/config/ESP32-GW-multi-sensor
 SAVE=/root/v7731
 BRANCH=feature/v7.7.3.1-export-import
-PROD=b88bc81
+PROD=1fc13c0
 GHREPO=GCV-Sleeper-Service/ESP32-GW-multi-sensor
 ROUNDS="Inline|Review A|Review C|Review B|Codex"
 CODEXBOT="chatgpt-codex-connector[bot]"   # the login of the Codex review in GitHub (PR #253, PR #256, PR #261)
 CHECKS="preflight-and-compile|prompt-lint|pr-body-check|browser-tests (3sensor)|browser-tests (1sensor)|browser-tests (2sensor)|browser-tests (4sensor)|browser-tests (mixed)|browser-tests (aggregator)|browser-tests (system)"   # the exact names of the required jobs; the latest run of each must end in success
 CRITERIA=22   # the criteria of section 7 of the prompt
-CLOSING="Fixes #220|Fixes #263|Fixes #264|Fixes #265"   # the last four lines of the PR body (section 8)
+CLOSING="Fixes #220|Fixes #263|Fixes #264|Fixes #265|Fixes #268"   # the last five lines of the PR body (section 8)
 EVLINES="host|image-c3|image-c6|image-s3|image-agg|devbefore-192.168.120.184|dev-192.168.120.184|busy|count-192.168.120.184|stress-192.168.120.184|devbefore-192.168.120.173|dev-192.168.120.173|trip173|devbefore-192.168.120.189|dev-192.168.120.189|count-192.168.120.189|trip189|stress-192.168.120.189|proxy"   # the PASS lines of Task Groups 1, 6 and 7 that the blocks keep in $SAVE/ev-<name>.txt; each in the session log (7.5, 8.4)
 PNAME=v7.7.3.1-agent-prompt-gpt-codex.md
 P=prompts/phase7/$PNAME
@@ -90,11 +90,11 @@ trap 'rm -rf "$TMP"' EXIT
 fail() { echo "⛔ CHECKPOINT FAILED - ${LABEL}: $1"; exit 1; }
 sha() { sha256sum < "$1" | cut -d' ' -f1; }
 share() { local pm=$(( ($1 * 1000 + $2 / 2) / $2 )); echo "$((pm / 10)).$((pm % 10))"; }   # $1 of $2 in percent, rounded to one decimal
-COPY="002abc720e5b4949e11ad6b735adc8dda0e206dc1e00403ceda0d60dedbe8d2e prompts/phase7/v7.7.3.1-review.md
-fb1d1fb54f77c4c0aa6300b724da04a9b863f5738c91a6296eadf7ffaafc9c83 Docs/operator/R14-export-import.md
-7f5f09d4bfa81e8b405092900aac0b051db9a8e9654c97673768005423a40bb0 prompts/handoff/phase7/session-handoff-v7.7.3.1.md
-708df4622d27084b328dd0b8518b900a3efcee1a3584e39ee1ff194b9db7b78b prompts/phase7/v7.7.3.1-audit.md
-3fd2b281c831a7dc87ea989dad5e4d3b3b5c1c8ead3292447daa41af73a7cbfa Docs/decisions/decision-log.md
+COPY="de044c5cd5ee2e6e277aacceed22685eba1272242fd55ba51625388b1f060dfc prompts/phase7/v7.7.3.1-review.md
+ddf28fe03b8a166e8f2ca1bba6c54fa292483c96996337373cdfde1576eb3dac Docs/operator/R14-export-import.md
+81fda78f9764757b2d2a5908501381754f885b9b83445e39bbaa870e1280796b prompts/handoff/phase7/session-handoff-v7.7.3.1.md
+1cec09ab88dc3903e6adb2de465fd415d500cb4fc3219e71757719501a7cdb9d prompts/phase7/v7.7.3.1-audit.md
+35a96efa977da5f4ec3b35e3a1abbdb20effea7ec763ba610350569371d48d27 Docs/decisions/decision-log.md
 e071127253eccc3ce06976a5f108795600a53e2f5be23a80328d1d553f040c7f firmware/local_components/web_server_idf/web_server_idf.cpp
 da6ab790ae4d1c5528ec0741720318d5231e63dc3e28063014f92826a4ec97a6 firmware/local_components/web_server_idf/PATCH_INFO.md
 3ffcd660eacd46bc3f3891409b791557611e61ca2a5e7440a06186e8d917462c scripts/patch-esphome-httpd-stack.sh
@@ -106,7 +106,7 @@ NCOPY=12
 NEWFILES="prompts/phase7/v7.7.3.1-review.md prompts/phase7/v7.7.3.1-audit.md tests/browser/import-long.spec.js tests/scripts/test_history_backup.py"
 CODEFILES="$DM $NV $DF $WH $CFG $REG $LV $PIX $IMP $HB $CSN"   # the files that Task Groups 1, 2, 4 and 5 change by hand
 HANDFILES="$CODEFILES $CS $POR $CL"   # the files that the hand edits and the blocks state and plan change
-H6SHA=893852c1e2507d5480fc6ad629907f08ccfbd4e0d11843bcb8d93cc8b4279cea   # the SHA-256 of the supplied test H6 as the function fence takes it from the prompt
+H6SHA=c2d64f13d33bccd7a54ceb8afc64fbd4982ce97a83c2707c34f3a99562b41168   # the SHA-256 of the supplied test H6 as the function fence takes it from the prompt
 H6CUTSHA=be5603e3a36f0a42424c97b7ae0f4ac556a94e2936cd3eb016f717ba648148d6   # the SHA-256 of the supplied text H6CUT
 H6LABEL="Supplied text H6 — "   # the start of the line before H6's fence in the prompt
 H6CUTLABEL="Supplied text H6CUT — "
@@ -1485,8 +1485,8 @@ EXPBUDGET=120      # trip: the time that the export may take, for the time slot 
 EXPWAIT=180        # busy: the session without data expires after 60 s; the block reads the status for 3 minutes at most
 KEYWAIT=120        # count and trip: the key count's result in persist_v3.keys, 2 minutes at most
 KEYBUSY=10         # count and trip: a key count answered 409 History store busy is asked again after 10 s, within KEYWAIT
-GONE_MAX=8         # dev after: the newest points of a series that only RAM held may be gone with the upload's restart; so may
-                   # a whole series that held at most 8 points (operator decision 9, 2026-12-16): a note line names it
+CLKTOL=30          # count and trip: the most that the board's clock and the host's may differ, in s (no clock is read from
+                   # GET /api/v2/live, which prints the time through a float, in steps of 128 s: #273)
 MARKS="$SAVE/markers"   # the markers of the requests whose outcome must be known: one file a request, with its checked answer
 board_py() {
   cat > "$TMP/board.py" <<'PYEOF'
@@ -1590,15 +1590,6 @@ elif cmd == "st":   # st <IP> <file>: saves /api/storage-stats; prints "<code> "
     print("%d %s" % (code, out))
 elif cmd == "imp":   # imp <IP>: "<code> <state> <device> <metric> <queued> <written> <kept> <invalid> <span> <full> <room> <stack_free> <session>"
     print(imp(ip))
-elif cmd == "clock":   # clock <IP>: "<code> <the board's clock>", the timestamp of GET /api/v2/live
-    code, body = get(ip, "/api/v2/live", False, 15)
-    t = "-1"
-    if code == 200:
-        try:
-            t = num(json.loads(body).get("timestamp"))
-        except (ValueError, AttributeError):
-            code = -1
-    print("%d %s" % (code, t))
 elif cmd == "send":   # send <IP> <method> <path> <login 0|1> <version> [<marker> <what>]: "<code> <ms> <reason> <message> <state> <device_id> <session>"
     # Only to a board that reports <version> in this same process. With a marker: the marker is written and synced before
     # the request, and never over an existing file (R12 external round, H2); the caller adds the checked answer to it.
@@ -1650,17 +1641,18 @@ PYEOF
 board() { board_py; python3 -I "$TMP/board.py" "$@"; }
 long_py() { # the files of the script: the long format device,metric,epoch,value; and the output lines of its import
   cat > "$TMP/long.py" <<'PYEOF'
-# same <before> <after> <gone> [<series>]: every point of before is in after with its value (both empty, or at most 0.005
-#   apart), but for at most <gone> of the newest points of each series of before (only RAM held them at a restart); a series
-#   of before that after lacks entirely may have held at most <gone> points (a note line names it, operator decision 9), and
-#   before must hold a series when <series>, the manifest's list "<id> <metric>", names one (H5).
+# same <before> <after> <save> [<series>]: every point of before is in after with its value (both empty, or at most 0.005
+#   apart), but for the points whose epoch is newer than <save>, the epoch of the board's last hourly save before the
+#   upload's restart: only RAM held them (PLAN-108); a whole series may be gone only when each of its points is newer; and
+#   before must hold a series when <series>, the manifest's list "<id> <metric>", names one (H5). A FAIL of a missing point
+#   says whether every missing point of its series is newer than the save an hour earlier (a skipped save, EV-1).
 # count <file>: "<points> <series>" of a file.
 # impout <log> <first | again> <file | -> <device>: the output of the script's import of <file> into <device>: its one
 #   "import: PASS <n> session(s) done" is the last line; one session line for each series of the file's device that holds a
 #   point, once, each done with sent = the series' points (H7), queued=0, invalid=0, span=0, full=0, room=0, and written +
 #   kept = sent; again: also written=0 and kept=sent. A file that is neither the long format nor a folder of R12's
 #   v2-<device>-<metric>.csv files is "-": its series are not counted. Prints "<sessions> <sent> <written> <kept>".
-import os, re, sys
+import os, re, sys, time
 def read(path):
     s = {}
     L = open(path, encoding="utf-8", errors="replace").read().split("\n")
@@ -1698,29 +1690,27 @@ if mode == "count":
     s = read(sys.argv[2])
     print("%d %d" % (sum(len(v) for v in s.values()), len(s))); sys.exit(0)
 if mode == "same":
-    before, after, gone = read(sys.argv[2]), read(sys.argv[3]), int(sys.argv[4])
+    before, after, save = read(sys.argv[2]), read(sys.argv[3]), int(sys.argv[4])
+    at = time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(save))
     listed = [l.split() for l in open(sys.argv[5], encoding="utf-8").read().split("\n") if l.strip()] if len(sys.argv) > 5 else []
     if not before and listed:
         sys.exit("FAIL %s holds no series, and the manifest lists %d (H5)" % (sys.argv[2].rsplit("/", 1)[-1], len(listed)))
-    lost_all, n, young = 0, 0, 0
+    lost_all, n = 0, 0
     for k, pts in sorted(before.items()):
         a = after.get(k, {})
-        if not a:   # the whole series is gone: only one that held at most <gone> points, all of them in RAM (decision 9)
-            if len(pts) > gone:
-                sys.exit("FAIL %s/%s: the series of %d saved points is not served at all" % (k[0], k[1], len(pts)))
-            print("note: %s/%s: its %d points, at most %d, are all gone with the restart (only RAM held them)" % (k[0], k[1], len(pts), gone))
-            young += 1
-        newest = set(sorted(pts)[-gone:]) if gone > 0 else set()
         lost = sorted(e for e in pts if e not in a)
-        bad = [e for e in lost if e not in newest]
-        if bad:
-            sys.exit("FAIL %s/%s: %d saved points are not served, the first at epoch %d" % (k[0], k[1], len(bad), bad[0]))
+        bad = [e for e in lost if e <= save]   # only a point newer than the last save may be gone (PLAN-108): no count, no whole-series case
+        if bad:   # evidence for the operator (EV-1): the save of an hour earlier holds every missing point, or not
+            prev = time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(save - 3600))
+            why = ("every missing point is newer than the save before it, at %s: the save of %s was skipped, for example by an upload across minute 10" % (prev, at)
+                   if all(e > save - 3600 for e in lost) else "a missing point is not newer than the save before it, at %s, either" % prev)
+            sys.exit("FAIL %s/%s: %d saved points not newer than the last save at %s are not served%s, the first at epoch %d; %s" % (
+                k[0], k[1], len(bad), at, " (the series is not served at all)" if not a else "", bad[0], why))
         ch = sorted(e for e in pts if e in a and not eq(pts[e], a[e]))
         if ch:
             sys.exit("FAIL %s/%s: %d saved points are served with another value, the first at epoch %d" % (k[0], k[1], len(ch), ch[0]))
         lost_all += len(lost); n += len(pts)
-    print("%d series, %d saved points, %d of the newest gone%s: same PASS" % (len(before), n, lost_all,
-          ", %d series of at most %d points gone whole" % (young, gone) if young else "")); sys.exit(0)
+    print("%d series, %d saved points, %d points newer than the last save at %s gone: same PASS" % (len(before), n, lost_all, at)); sys.exit(0)
 if mode == "impout":
     L = open(sys.argv[2], encoding="utf-8", errors="replace").read().split("\n")
     again, src, dev = sys.argv[3] == "again", sys.argv[4], sys.argv[5]
@@ -1772,6 +1762,20 @@ elapsed() { # $1 a saved reading "<version> <uptime> <free_heap> <host clock> <h
   local bbt bhid bwall
   read -r _ _ _ bbt bhid bwall _ < "$1" || return 1
   if [ "$bhid" = "$3" ] && [ "$bhid" != "-" ]; then echo $(($2 - bbt)); else echo $(($4 - bwall)); fi   # by the host's boot clock, which a step of its wall clock does not move
+}
+last_save() { # $1 the epoch of a board's restart: the epoch of its last hourly save before it (PLAN-108), the last minute 10 of
+  # an hour (UTC; the boards' zone has a whole-hour offset) at least 60 s before the restart, else the one an hour earlier
+  local r="$1" s
+  [[ "$r" =~ ^[0-9]+$ ]] || return 1
+  s=$((r - (r - 600) % 3600))
+  [ $((r - s)) -ge 60 ] || s=$((s - 3600))
+  echo "$s"
+}
+next_save() { # $1 an epoch: "<the next minute 10 of an hour after it, YYYY-MM-DD HH:MM:SS UTC> <seconds until it>" (EV-1)
+  local e="$1" n
+  [[ "$e" =~ ^[0-9]+$ ]] || return 1
+  n=$((e - (e - 600) % 3600 + 3600))
+  echo "$(date -u -d "@$n" '+%Y-%m-%d %H:%M:%S') UTC $((n - e))"
 }
 dated() { # $1 the start of a name in $SAVE, $2 the end: prints a new path $SAVE/<start>-<YYYY-MM-DD>-<end>, with -2, -3 ... before the end's extension when that day has one
   local base="$SAVE/$1-$(date -u +%Y-%m-%d)" n=2 p
@@ -1853,6 +1857,7 @@ send() { # $1 IP, $2 method, $3 path, $4 login 0|1, [$5 marker, $6 what]: prints
 }
 cmp_pass() { tail -n 1 "$1" | grep -qE '^compare: PASS [1-9][0-9]* points '; }   # the compare's last line: a PASS of at least one point
 slot_now() { date -u +%s; }   # the host's UTC clock for the time slot of the round trip (K1)
+host_now() { date -u +%s; }   # the host's UTC clock of the key count: its request and the poll that sees its result (#273)
 slot_at() { date -u -d "@$1" +%H:%M:%S; }
 series_reads() { # $1 IP, $2 out: "<id> <metric> <code> <points>" for each series of the manifest, each read by its own GET (H5)
   local x k
@@ -1905,7 +1910,7 @@ prod_gate() { # $1 the production board .189: every block of .184 and .173 passe
 }
 
 b_dev() {
-  local ip="${1:-}" want="${2:-}" cn v up fh mh wm bt hid wall line out code ms ds dd x e first f st ub ua dstate kstate istate old="" corr=""
+  local ip="${1:-}" want="${2:-}" cn v up fh mh wm bt hid wall line out code ms ds dd x e first f st ub ua dstate kstate istate old="" corr="" sv
   board_ok "$ip" || fail "usage: dev <192.168.120.184 | 192.168.120.173 | 192.168.120.189> <before | after>: this step flashes no other board; .191 stays on v7.7.2.1"
   [[ "$want" =~ ^(before|after)$ ]] || fail "usage: dev <IP> <before | after>"
   read -r cn v up fh mh wm bt hid wall <<< "$(board status "$ip")"
@@ -1942,6 +1947,8 @@ b_dev() {
     printf '%s %s %s %s %s %s %s\n' "$v" "$up" "$fh" "$bt" "$hid" "$wall" "$f" > "$SAVE/dev-$ip-before.txt" || fail "cannot write $SAVE/dev-$ip-before.txt"
     line="dev $ip before: version $v, uptime $up s, free_heap $fh B, min_free_heap $mh B; migration done, delete $ds; $x points of $st series exported to $f, check PASS; each series of the manifest in it or empty on the board; /api/storage-stats saved beside it, used_entries $(python3 -I -c 'import json,sys; print(int(json.load(open(sys.argv[1]))["nvs_stats"]["used_entries"]))' "$TMP/st.json" 2> /dev/null || echo '?')$corr, at $(now_utc), firmware $(fw_id)"
     echo "$line"; keep "devbefore-$ip" "$line"
+    read -r x st _ e <<< "$(next_save "$(date -u +%s)")"   # the upload stops the main loop, so a transfer across minute 10 skips that save (EV-1)
+    echo "dev $ip before: the next hourly save is at $x $st UTC, in $((e / 60)) min $((e % 60)) s; start no esphome upload between minute 07 and minute 12 of an hour (UTC), 7.1"
     echo "dev PASS: $ip before"
     return
   fi
@@ -1965,6 +1972,8 @@ b_dev() {
     *) fail "$ip reports $v, not v7.7.3.1" ;;
   esac
   [ "$up" -lt "$e" ] || fail "$ip has not started again since 'dev $ip before' (uptime $up s, $e s since that reading): the upload did not happen. STOP and report"
+  # the restart: the host's UTC clock, read once right after this answer, minus the board's uptime (the board serves no clock)
+  [[ "$wall" =~ ^[0-9]+$ ]] && sv="$(last_save $((wall - up)))" || fail "unexpected answer of $ip"
   read -r code ms dstate _ _ _ _ _ kstate _ _ _ _ _ _ _ ua _ <<< "$(board st "$ip" "$TMP/st.json")"
   [ "$code" = "200" ] || dev_wait "the board answers $code to /api/storage-stats (no persist_v3 yet)"
   case "$ms" in
@@ -1981,17 +1990,16 @@ b_dev() {
   hb export --host "$ip" --out "$x" > "$TMP/export.log" 2>&1 || fail "the export of $ip after the upload failed: $(grep -m 1 -E '^history_backup: FAIL|^check: FAIL' "$TMP/export.log"). STOP and post this line"
   board series "$ip" > "$TMP/series.txt"
   ! grep -q '^ERROR' "$TMP/series.txt" || fail "$ip: $(sed -n 's/^ERROR //p' "$TMP/series.txt" | head -n 1). STOP and post this line"
-  out="$(lcmp same "$f" "$x" "$GONE_MAX" "$TMP/series.txt" 2>&1)"
-  grep '^note: ' <<< "$out"
+  out="$(lcmp same "$f" "$x" "$sv" "$TMP/series.txt" 2>&1)"
   line="$(tail -n 1 <<< "$out")"
-  [[ "$line" == *"same PASS" ]] || fail "$ip: ${line#FAIL }: the history is not the one of before the upload. STOP and post this line"
+  [[ "$line" == *"same PASS" ]] || fail "$ip: ${line#FAIL }: the history is not the one of before the upload (a save that the board skipped fails too, also one skipped by an upload across minute 10). STOP and post this line; the operator decides"
   echo "$line"
   ub="$(python3 -I -c 'import json,sys; print(int(json.load(open(sys.argv[1]))["nvs_stats"]["used_entries"]))' "${f%.csv}.storage-stats.json" 2> /dev/null)" || ub="?"
   read -r cn v up fh mh wm bt hid wall <<< "$(board status "$ip")"
   [ "$cn" = "200" ] && [ "$v" = "v7.7.3.1" ] && [[ "$mh" =~ ^[0-9]+$ ]] || fail "$ip answers $cn and reports $v after the checks"
   e="$(elapsed "$SAVE/dev-$ip-before.txt" "$bt" "$hid" "$wall")"
   [ "$up" -lt "$e" ] || fail "$ip: the uptime $up s is not below the $e s since dev $ip before"
-  line="dev $ip after: version v7.7.3.1, migration done, delete $dstate, keys $kstate, import none; the export after the upload ($x) serves every point of $f with its value: ${line%: same PASS}; used_entries $ub before and $ua after, uptime $up s, free_heap $fh B, min_free_heap $mh B, at $(now_utc), firmware $(fw_id)"
+  line="dev $ip after: version v7.7.3.1, migration done, delete $dstate, keys $kstate, import none; the export after the upload ($x) serves every point of $f up to the last save before the restart with its value: ${line%: same PASS}; used_entries $ub before and $ua after, uptime $up s, free_heap $fh B, min_free_heap $mh B, at $(now_utc), firmware $(fw_id)"
   echo "$line"
   keep "dev-$ip" "$line"
   printf '%s %s %s %s %s %s\n' "$v" "$up" "$fh" "$bt" "$hid" "$wall" > "$SAVE/dev-$ip-after.txt" || fail "cannot write $SAVE/dev-$ip-after.txt"
@@ -2096,10 +2104,14 @@ b_busy() {
   echo "busy PASS: $ip: the admission refused a second import and a delete while a session was open; the session expired; the admission was free again; another session's data and finish were refused"
 }
 
-key_count() { # $1 IP, $2 device: sends the key count with the login and reads its result; sets K (d3 ds dm m3 total stack_free) and KMS
-  local ip="$1" dev="$2" c ms reason msg st dv code t0 ks kd d3 ds dm m3 tot sf kf bc
-  read -r code bc <<< "$(board clock "$ip")"   # the board's clock before the request: the count's result is newer (OBS-3.2-2)
-  [ "$code" = "200" ] && [ "$bc" -gt 0 ] || fail "$ip answers $code to GET /api/v2/live, or its timestamp $bc is not a time. STOP and post this line"
+key_count() { # $1 IP, $2 device[, $3 trip]: sends the key count with the login and reads its result; sets K (d3 ds dm m3 total
+  # stack_free), KMS, KF (its finished: the board's clock at the count's end), KH0 (the host's clock right before the request)
+  # and KH1 (the host's clock at the answer of the poll that saw done). The count's end lies in [KH0, KH1] on the host's clock,
+  # so the clocks agree within CLKTOL when KF - KH1 <= CLKTOL and KF - KH0 >= -CLKTOL (clock_ok, #273). Without trip (count,
+  # and the count after the delete): the lower bound failing stops. With trip (the round trip's first count, before anything
+  # is sent): it tests nothing more, and b_trip prints its clock WAIT and sends nothing when either bound fails
+  local ip="$1" dev="$2" c ms reason msg st dv code t0 ks kd d3 ds dm m3 tot sf kf h0 h1
+  h0="$(host_now)"   # the host's clock right before the request: the count's end is not before it (OBS-3.2-2, #273)
   t0="$(date -u +%s)"
   while :; do   # 409 History store busy: the hourly save (minute 10) or another task holds the store's lock; the count only reads
     read -r c ms reason msg st dv _ <<< "$(send "$ip" GET "/api/storage-stats?keys=$dev" 1)"
@@ -2112,6 +2124,7 @@ key_count() { # $1 IP, $2 device: sends the key count with the login and reads i
   t0="$(date -u +%s)"
   while :; do
     read -r code _ _ _ _ _ _ _ ks kd d3 ds dm m3 tot sf _ kf <<< "$(board st "$ip" "$TMP/st.json")"
+    h1="$(host_now)"   # the host's clock at this poll's answer
     [ "$code" = "200" ] || fail "$ip answers $code to /api/storage-stats"
     [ "$kd $ks" = "$dev done" ] && break
     [ "$ks" != "failed" ] || [ "$kd" != "$dev" ] || fail "the key count of $dev on $ip ended failed. STOP and post this line"
@@ -2119,8 +2132,13 @@ key_count() { # $1 IP, $2 device: sends the key count with the login and reads i
     sleep 2
   done
   [ "$tot" = "$((d3 + ds + dm + m3))" ] || fail "persist_v3.keys of $dev on $ip: total $tot is not the sum of d3 $d3, ds $ds, dm $dm and m3 $m3 (2.5)"
-  [ "$kf" -ge "$bc" ] || fail "persist_v3.keys of $dev on $ip finished at $kf, before the board's clock at the request ($bc): the result of an earlier count, not of this one. STOP and post this line"
-  K="$d3 $ds $dm $m3 $tot $sf"
+  [ "$kf" -gt 0 ] || fail "persist_v3.keys of $dev on $ip is done without its time (finished $kf). STOP and post this line"
+  K="$d3 $ds $dm $m3 $tot $sf"; KF="$kf"; KH0="$h0"; KH1="$h1"
+  [ "${3:-}" = "trip" ] && return 0
+  [ $((kf - h0)) -ge $((-CLKTOL)) ] || fail "persist_v3.keys of $dev on $ip finished at $kf, more than $CLKTOL s before the host's clock at the request ($h0; the poll that saw it answered at $h1): the result of an earlier count, which the firmware cannot serve after its 202, or the board's clock more than $CLKTOL s behind the host's. STOP and post this line"
+}
+clock_ok() { # the clock agreement of the last key count (K1, #273): its end lies in [KH0, KH1] on the host's clock
+  [ $((KF - KH1)) -le "$CLKTOL" ] && [ $((KF - KH0)) -ge $((-CLKTOL)) ]
 }
 b_count() { # count <IP>: the key count answers 202 within 1 s, and its result appears in persist_v3.keys (7.1, 7.3; E6)
   local ip="${1:-}" c ms reason msg d3 ds dm m3 tot sf line
@@ -2182,7 +2200,7 @@ b_trip() { # $1 IP, $2 device, $3 the metric of the begin during the delete, $4 
     done
     [ "${#olds[@]}" -gt 0 ] || fail "$OLD holds no folder of R12's backups of .173: STOP and post this line; the operator decides"
   fi
-  key_count "$ip" "$dev"; b4="$K"   # read only: before the export
+  key_count "$ip" "$dev" trip; b4="$K"   # read only: before the export; KF, KH0 and KH1 for the clock agreement below
   series_reads "$ip" "$TMP/reads.txt"
   t0="$(slot_now)"; s0=$((t0 % 900)); q=$((t0 - s0))   # K1: the quarter hour of the export, read after the reads, right before the folder
   x=$((q + 900 + 60)); [ $(((q + 900) % 3600)) -ne 0 ] || x=$((x + 900))   # the next slot's start: never in the quarter hour from :00
@@ -2198,10 +2216,13 @@ b_trip() { # $1 IP, $2 device, $3 the metric of the begin during the delete, $4 
     echo "trip WAIT: $ip: $((900 - s0)) s to the next quarter hour, fewer than the export's $EXPBUDGET s and the delete's $DELWAIT s; run again at $(slot_at "$x") UTC"
     exit 0
   fi
-  read -r code x <<< "$(board clock "$ip")"   # the board takes its quarter-hour points by its own clock (K1)
-  [ "$code" = "200" ] && [ "$x" -gt 0 ] || fail "$ip answers $code to GET /api/v2/live, or its timestamp $x is not a time: nothing was sent. STOP and post this line"
-  if [ "$x" -gt $((t0 + 30)) ] || [ "$x" -lt $((t0 - 30)) ]; then
-    echo "trip WAIT: $ip: the board's clock reads $(slot_at "$x") UTC and the host's $(slot_at "$t0") UTC, more than 30 s apart (the board takes its quarter-hour points by its own clock); run again at $(slot_at $((t0 + 120))) UTC"
+  # the board takes its quarter-hour points by its own clock (K1): the key count before the export gives its exact clock, its
+  # finished, against the host's before its request and at the poll that saw it (clock_ok); the line names the host's time of
+  # the bound that failed. An earlier count's result would wait here too (none after the 202 in this firmware). GET
+  # /api/v2/live rounds the time to 128 s (#273)
+  if ! clock_ok; then
+    x="$KH0"; [ $((KF - KH1)) -le "$CLKTOL" ] || x="$KH1"
+    echo "trip WAIT: $ip: the board's clock reads $(slot_at "$KF") UTC and the host's $(slot_at "$x") UTC, more than 30 s apart (the board takes its quarter-hour points by its own clock); run again at $(slot_at $((t0 + 120))) UTC"
     exit 0
   fi
   dir="$SAVE/trip-$ip-$(date -u +%Y-%m-%d)"; k=2
@@ -2795,15 +2816,16 @@ if (pull.get("head") or {}).get("ref") != branch:
 head = pull["head"]["sha"]
 if head != local:
     print("FAIL the head of the PR is %s, and the checkout is at %s: push first, so that Codex reviews your last commit" % (head[:12], local[:12])); sys.exit()
-rb = [c for c in comments if re.match(r"## Review B\s*[-–—:]", (c.get("body") or "").lstrip())]
+author = ((pull.get("user") or {}).get("login") or "")   # the account that opened the PR posts the request: the agent works under it
+by_author = lambda c: ((c.get("user") or {}).get("login") or "") == author   # it posts every review too (#268, PLAN-110)
+rb = [c for c in comments if by_author(c) and re.match(r"## Review B\s*[-–—:]", (c.get("body") or "").lstrip())]
 if not rb:
-    print("FAIL no comment begins '## Review B': the Codex request comes after review B and your assessment of it (PLAN-078)"); sys.exit()
+    print("FAIL no comment of the PR's author (%s) begins '## Review B': the Codex request comes after review B and your assessment of it (PLAN-078)" % author); sys.exit()
 last_rb = max(c["created_at"] for c in rb)
-ass = [c for c in comments if not isbot(c.get("user")) and c["created_at"] >= last_rb
+ass = [c for c in comments if by_author(c) and c["created_at"] >= last_rb
        and re.search(r"(?m)^## Assessment of Review B\s*$", (c.get("body") or "").replace("\r\n", "\n"))]
 if not ass:
-    print("FAIL no comment with the line '## Assessment of Review B' follows the last review B: end the round of review B first (PLAN-078)"); sys.exit()
-author = ((pull.get("user") or {}).get("login") or "")   # the account that opened the PR posts the request: the agent works under it
+    print("FAIL no comment of the PR's author with the line '## Assessment of Review B' follows the last review B: end the round of review B first (PLAN-078)"); sys.exit()
 exact = [c for c in comments if not isbot(c.get("user")) and (c.get("body") or "").strip() == REQ]   # as the blocks codex and body count it
 req = [c for c in exact if ((c.get("user") or {}).get("login") or "") == author]
 if len(exact) > len(req):
@@ -2872,14 +2894,16 @@ req = [c for c in comments if not isbot(c.get("user")) and (c.get("body") or "")
 if len(req) != 1:
     print("FAIL the Codex request is on the PR %d times; PLAN-078 allows it once, after the assessment of review B: run the block codexask first; if it is there more than once, STOP and send this line to the planning session" % len(req)); sys.exit()
 req = req[0]
-rb = [c for c in comments if re.match(r"## Review B\s*[-–—:]", (c.get("body") or "").lstrip())]
+author = ((pull.get("user") or {}).get("login") or "")   # the PR's author posts every review and the assessment (#268, PLAN-110)
+by_author = lambda c: ((c.get("user") or {}).get("login") or "") == author
+rb = [c for c in comments if by_author(c) and re.match(r"## Review B\s*[-–—:]", (c.get("body") or "").lstrip())]
 if not rb or max(c["created_at"] for c in rb) > req["created_at"]:
-    print("FAIL the Codex request came before review B was posted: PLAN-078 asks for it after the assessment of review B; send this line to the planning session"); sys.exit()
+    print("FAIL the Codex request came before review B was posted by the PR's author (%s): PLAN-078 asks for it after the assessment of review B; send this line to the planning session" % author); sys.exit()
 last_rb = max(c["created_at"] for c in rb)   # the assessment of the last review B comes before the request (PR #255, the automatic Codex review's P1)
-ass = [c for c in comments if not isbot(c.get("user")) and re.search(r"(?m)^## Assessment of Review B\s*$", (c.get("body") or "").replace("\r\n", "\n"))
+ass = [c for c in comments if by_author(c) and re.search(r"(?m)^## Assessment of Review B\s*$", (c.get("body") or "").replace("\r\n", "\n"))
        and last_rb <= c["created_at"] <= req["created_at"]]
 if not ass:
-    print("FAIL no comment with the line '## Assessment of Review B' lies between review B and the Codex request: PLAN-078 asks for the request after the assessment of review B; send this line to the planning session"); sys.exit()
+    print("FAIL no comment of the PR's author (%s) with the line '## Assessment of Review B' lies between review B and the Codex request: PLAN-078 asks for the request after the assessment of review B; send this line to the planning session" % author); sys.exit()
 summ = [c for c in comments if (c.get("user") or {}).get("login") == bot and "codex-review-state:v1" in (c.get("body") or "")]
 state = None
 for c in summ:   # the latest state of Codex counts: a later failed or running state is never masked by an earlier one (Gemini F-02)
@@ -3030,12 +3054,14 @@ if mode == "final":   # the kept PASS lines of Task Groups 1, 6 and 7, in the se
     if "<MEASURED>" in body:
         bad.append("the PR body still holds <MEASURED>: write the value that a block printed")
     rec = open(d + "/rec.md", encoding="utf-8").read().replace("\r\n", "\n").split("\n")
-    reccodex = []
+    reccodex, recrow = [], {}
     for r in rounds:   # the record's table of rounds (8.5): each round once, with a commit, its findings and its disposition
         rr = [l for l in rec if l.startswith("| %s |" % r)]
         if len(rr) != 1:
             bad.append("the record at the head holds %d rows that begin '| %s |', not one (8.5)" % (len(rr), r)); continue
         c = [x.strip() for x in rr[0].strip().strip("|").split("|")]
+        if len(c) == 5 and all(c):
+            recrow[r] = c   # compared with the row of the Round Summary, below (#268)
         if len(c) != 5 or not all(c):
             bad.append("the record's row of %s needs five cells, none empty: the round, the reviewers, the head reviewed, the findings by severity, the disposition (8.5)" % r)
         elif any(x.lower() == "pending" for x in c):
@@ -3076,9 +3102,10 @@ for l in (m.group(1) if m else "").split("\n"):
     for r in rounds:
         if l.startswith("| %s |" % r):
             rows.setdefault(r, []).append(l)
-def reviews_of(r):   # the posted reviews of round r: a comment whose first line is '## Review X - ...' (or a dash or colon)
+author = ((pull.get("user") or {}).get("login") or "")   # the operator's account opens the PR (setup step 2) and posts every review (#268, PLAN-110)
+def reviews_of(r):   # the posted reviews of round r: a comment of the PR's author whose first line is '## Review X - ...' (or a dash or colon)
     return [(c.get("body") or "").replace("\r\n", "\n").lstrip() for c in comments
-            if re.match(r"## %s\s*[-\u2013\u2014:]" % re.escape(r), (c.get("body") or "").lstrip())]
+            if ((c.get("user") or {}).get("login") or "") == author and re.match(r"## %s\s*[-\u2013\u2014:]" % re.escape(r), (c.get("body") or "").lstrip())]
 def reviewed(t):   # the field Head reviewed of the header table of a review (rule 9 of the review file): a commit of 7 to 40 hex, or None
     rows = []          # every table row before the first '### ' heading, as reviewb <PR#> answer reads it (Neon audit, M-2)
     for line in t.split("\n")[1:]:
@@ -3124,7 +3151,7 @@ for r in rounds:
         bad.append("the Round Summary row of %s names no commit in its column 'Head reviewed' (a review or comment id is not one)" % r)
     elif not posted.get(r):
         bad.append("the Round Summary row of %s is filled, but %s" % (r, "the PR is still a draft" if r == "Inline" else
-                   "Codex has not completed a review after the request" if r == "Codex" else "no comment begins '## %s - '" % r))
+                   "Codex has not completed a review after the request" if r == "Codex" else "no comment of the PR's author (%s) begins '## %s - '" % (author, r)))
     elif r == "Codex":   # the commit of the row is the commit that Codex reviewed after the request (the block codex prints it)
         if len(commits) != 1 or not codex_sha.startswith(commits[0]):
             bad.append("the Round Summary row of Codex names %s in 'Head reviewed'; it must name one commit, %s, which Codex reviewed after the request" % (", ".join(commits), codex_sha[:12]))
@@ -3132,6 +3159,18 @@ for r in rounds:
         named = [h for h in (reviewed(t) for t in reviews_of(r)) if h]
         if len(commits) != 1 or not any(h.startswith(commits[0]) or commits[0].startswith(h) for h in named):
             bad.append("the Round Summary row of %s names %s in 'Head reviewed'; it must name one commit, the field Head reviewed of a posted '## %s' review (found %s)" % (r, ", ".join(commits), r, ", ".join(h[:12] for h in named) or "none"))
+if mode == "final":   # the row of each round in the Round Summary is the record's row of 8.5, cell for cell: only the headers differ (#268)
+    cell = lambda x: norm(x.replace("`", "").replace("*", ""))
+    names = ("Round", "Reviewers", "Head reviewed", "Findings", "Outcome")
+    for r in rounds:
+        if r in recrow and len(rows.get(r, [])) == 1:
+            a, b = [cell(x) for x in recrow[r]], [cell(x) for x in rows[r][0].strip().strip("|").split("|")]
+            k = [i for i in range(5) if i >= len(b) or a[i] != b[i]]
+            if len(b) != 5:   # exactly five cells, as the record's row: a sixth cell, or a raw pipe in a cell, is not the record's row (EV-2)
+                bad.append("the Round Summary row of %s has %d cells, not five as the record's row (8.5): a cell holds a raw pipe, or the row has a cell more or less" % (r, len(b)))
+            elif k:
+                bad.append("the Round Summary row of %s is not the record's row (8.5): its cell %d (%s) is '%s', and the record's is '%s'" % (
+                    r, k[0] + 1, names[k[0]], b[k[0]][:60] if k[0] < len(b) else "", a[k[0]][:60]))
 if mode == "final":
     for name in checks:   # each required job by its exact name
         if not [x for x in runs if x.get("name") == name]:

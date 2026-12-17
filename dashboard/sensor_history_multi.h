@@ -1,14 +1,9 @@
 #pragma once
 // ═══════════════════════════════════════════════════════════════════
-// config-v7.7.2.3.h - hourly persistence with dedicated history NVS partition
+// config-v7.7.3.1.h - hourly persistence with dedicated history NVS partition
 // Source fragment: firmware/core/config.h. Assembled output: dashboard/sensor_history_multi.h.
 //
-// v7.4.0.2: single-sensor import merges into existing segments without erasing
-//   other sensors' data. Multi-sensor import still replaces all history.
-// v7.4.0: adds CSV import via POST /api/import/{begin,d/,w/,finish}.
-// Data is passed in the URL path for proxy compatibility (Cloudflare).
-// Multi-sensor import is replacement-first: existing history is cleared before import.
-// Single-sensor import is merge-first: existing segments are preserved and overlaid.
+// CSV import merges one device and metric into v3, using a session number in each data and finish path.
 //
 // PURPOSE:
 //   Keeps 24 hours of 15-minute averages in RAM ring buffers for fast
@@ -22,7 +17,7 @@
 //   - 24h RAM retention (96 points per series)
 //   - Hourly persistence to the dedicated history NVS partition
 //   - Worst-case power-loss exposure of about one hour
-//   - Dashboard endpoints: reboot + delete history (Basic-auth protected with lockout); dashboard UI keeps centralized bindEvents() wiring and App.State write chokepoints; v7.4.0 adds CSV import; v7.4.0.2 adds single-sensor merge import
+//   - Dashboard endpoints: reboot + delete history (Basic-auth protected with lockout); dashboard UI keeps centralized bindEvents() wiring and App.State write chokepoints
 //
 // RETENTION MODEL:
 //   RAM: 24h rolling window, written every 15 minutes
@@ -37,11 +32,10 @@
 //   GET  /dashboard-download  -> embedded dashboard as attachment
 //   POST /api/reboot          -> reboot the ESP (requires Basic auth)
 //   POST /api/delete-data     -> erase persisted history and clear RAM (requires Basic auth)
-//   POST /api/import/begin    -> clear history and prepare for multi-sensor CSV import (requires Basic auth)
-//   POST /api/import/begin/single/<sensor_id> -> prepare for single-sensor merge import (requires Basic auth)
-//   POST /api/import/d/<data> -> add data points to current segment (requires Basic auth)
-//   POST /api/import/w/<data> -> add data points and write segment to NVS (requires Basic auth)
-//   POST /api/import/finish   -> finalize import metadata and restore RAM (requires Basic auth)
+//   POST /api/import/begin/<device_id>/<metric_key> -> open a v3 import session (requires Basic auth)
+//   POST /api/import/d/<n>/<data> -> queue points for the session (requires Basic auth)
+//   POST /api/import/finish/<n> -> finish the session after its queue drains (requires Basic auth)
+//   GET  /api/import/status -> status and point counts for the last session
 //   GET  /api/storage-stats   -> partition sizes + live NVS usage + retained-history estimates (including retention_days from PERSIST_DAYS)
 //   GET  /api/status          -> version, uptime, sensor status, heap (no auth)
 //
@@ -485,7 +479,7 @@ static constexpr PersistPriority PERSIST_PRIORITIES[PERSIST_DEVICE_ARRAY_LEN] = 
 // <<< SENSOR_MANIFEST:ENTITY_END >>>
 
 // ═══════════════════════════════════════════════════════════════════
-// ── SENSOR COUNT CONFIGURATION GUIDE (v7.7.2.3) ──
+// ── SENSOR COUNT CONFIGURATION GUIDE (v7.7.3.1) ──
 //
 // NUM_ENV_SENSORS = number of environmental (ThermoPro BLE) sensors.
 // Supported environmental sensor counts: 1, 2, 3 (default), 4.
@@ -603,9 +597,6 @@ static constexpr uint32_t DEV3_WINDOW_SECONDS = 21600;  // 6 hours
 static constexpr int DEV3_POINTS = 24;                  // 15-minute points of one window
 static constexpr int DEV3_METRICS = 2;                  // rows of one blob
 static constexpr uint32_t DEV3_KEY_WINDOWS = 4096;      // three hex digits of the window key
-// The CSV import writes the old engine's keys, which v7.7.2.2 no longer reads: it answers 409 until the per-device import
-// of v7.7.3.1 (operator, 2026-12-11).
-static constexpr bool HISTORY_IMPORT_AVAILABLE = false;
 
 // The header of one window blob.
 struct DeviceWindowHeader {
@@ -652,7 +643,7 @@ struct MigrationState {
   uint32_t points = 0;                 // points written to v3: new, or of another value
   uint32_t dropped = 0;                // what stopped the last run: points that a full row refused or without a row in v3
   uint32_t invalid = 0;                // what stopped the last run: points before 2024 or more than a day ahead of the clock
-  uint32_t reserved = 0;
+  uint32_t span = 0;                   // points that the span limit refused in the last run
 };
 
 static_assert(sizeof(HistEntry) == 8, "a point is an epoch and a value");
@@ -2442,6 +2433,7 @@ static constexpr int DEV3_EVICT_LOOKUPS_PER_CYCLE = 64;
 // The room that a device's persist cycle wants above dev3_min_free_() before it writes: two windows and its meta. Below it,
 // the cycle erases the device's oldest windows first.
 static constexpr uint32_t DEV3_EVICT_ROOM = 2 * 15 + 4;
+static constexpr uint32_t DEV3_IMPORT_ROOM = DEV3_EVICT_ROOM + (PERSIST_DEVICE_COUNT > 1 ? PERSIST_DEVICE_COUNT - 1 : 0) * (15 + 4);
 // Old segments that the migration converts under one hold of the lock, at most; fewer when the room is short.
 static constexpr int DEV3_BATCH_SEGMENTS = 6;
 // Windows of a device that the migration's first pass checks again after a point came out of time order, at most; a run with
@@ -2674,6 +2666,7 @@ struct Dev3Status {
   uint32_t rejected = 0;        // points that the persist path did not take since the boot: not valid, a full row, or a
                                 // window whose key holds another window
   uint32_t evicted = 0;         // windows that the persist path erased for room since the boot (PLAN-089 (c))
+  uint32_t span = 0;            // points the persist path refused at the span limit since boot
   uint32_t oldest_window = 0;   // from the device's meta, at the boot restore and after each cycle
   uint32_t newest_window = 0;
   uint32_t last_ms = 0;         // the duration of the device's last persist cycle
@@ -2696,6 +2689,24 @@ static void dev3_status_put_(int persist_index, const Dev3Status &status) {
   if (persist_index < 0 || persist_index >= PERSIST_DEVICE_COUNT) return;
   portENTER_CRITICAL(&g_dev_persist_status_mux);
   g_dev3_status[persist_index] = status;
+  portEXIT_CRITICAL(&g_dev_persist_status_mux);
+}
+
+static void dev3_status_result_(int persist_index, uint8_t result) {
+  portENTER_CRITICAL(&g_dev_persist_status_mux);
+  Dev3Status &status = g_dev3_status[persist_index];
+  status.last_result = result;
+  if (result == DEV3_BUSY) status.writes_skipped++;
+  else status.writes_failed++;
+  portEXIT_CRITICAL(&g_dev_persist_status_mux);
+}
+
+static void dev3_status_range_(int persist_index, uint32_t oldest_window, uint32_t newest_window) {
+  portENTER_CRITICAL(&g_dev_persist_status_mux);
+  Dev3Status &status = g_dev3_status[persist_index];
+  status.has_meta = true;
+  status.oldest_window = oldest_window;
+  status.newest_window = newest_window;
   portEXIT_CRITICAL(&g_dev_persist_status_mux);
 }
 
@@ -2794,6 +2805,7 @@ enum Dev3DeleteState : uint8_t {
 static constexpr int DEV3_DELETE_ALL = -1;
 struct Dev3DeleteStatus {
   uint32_t finished_epoch = 0;
+  uint32_t stack_free = 0;
   uint16_t erased = 0;
   uint16_t failed = 0;
   int16_t persist_index = DEV3_DELETE_ALL;
@@ -2837,7 +2849,264 @@ static bool dev3_delete_reserved_() {
 
 enum Dev3Admit : uint8_t {
   DEV3_ADMIT_OK = 0, DEV3_ADMIT_UNKNOWN = 1, DEV3_ADMIT_LOCKED = 2, DEV3_ADMIT_MIGRATION = 3, DEV3_ADMIT_RESERVED = 4,
+  DEV3_ADMIT_IMPORTING = 5, DEV3_ADMIT_CLOCK = 6,
 };
+
+static constexpr uint32_t DEV3_CLEAR_PENDING_ALL = 0x80000000u;
+static uint32_t g_dev3_clear_pending = 0;
+
+static constexpr uint32_t dev3_clear_pending_bit_(int persist_index) {
+  return persist_index == DEV3_DELETE_ALL ? DEV3_CLEAR_PENDING_ALL : 1u << persist_index;
+}
+
+static void dev3_clear_pending_mark_(int persist_index, bool pending) {
+  const uint32_t bit = dev3_clear_pending_bit_(persist_index);
+  portENTER_CRITICAL(&g_dev_persist_status_mux);
+  if (pending) g_dev3_clear_pending |= bit;
+  else if (persist_index == DEV3_DELETE_ALL) g_dev3_clear_pending = 0;
+  else g_dev3_clear_pending &= ~bit;
+  portEXIT_CRITICAL(&g_dev_persist_status_mux);
+}
+
+static uint32_t dev3_clear_pending_take_() {
+  portENTER_CRITICAL(&g_dev_persist_status_mux);
+  const uint32_t pending = g_dev3_clear_pending;
+  g_dev3_clear_pending = 0;
+  portEXIT_CRITICAL(&g_dev_persist_status_mux);
+  return pending;
+}
+
+enum Dev3ImportState : uint8_t {
+  DEV3_IMP_NONE = 0, DEV3_IMP_OPEN = 1, DEV3_IMP_FINISHING = 2, DEV3_IMP_DONE = 3, DEV3_IMP_EXPIRED = 4, DEV3_IMP_FAILED = 5,
+};
+struct Dev3ImportStatus {
+  uint32_t written = 0, kept = 0, invalid = 0, span = 0, full = 0, room = 0, stack_free = 0;
+  uint32_t session = 0;
+  int16_t persist_index = -1;
+  int8_t metric_index = -1;
+  uint8_t row = 0;
+  uint8_t state = DEV3_IMP_NONE;
+};
+static constexpr int DEV3_IMPORT_QUEUE = 256;
+static constexpr int DEV3_IMPORT_BATCH = 64;
+static constexpr uint32_t DEV3_IMPORT_IDLE_MS = 60000;
+static Dev3ImportStatus g_dev3_import = {};
+static bool g_dev3_import_reserved = false;
+static bool g_dev3_import_finish = false;
+static uint32_t g_dev3_import_last_ms = 0;
+static HistEntry g_dev3_import_queue[DEV3_IMPORT_QUEUE];
+static uint32_t g_dev3_import_head = 0;
+static uint32_t g_dev3_import_tail = 0;
+static uint8_t g_dev3_import_ended = DEV3_IMP_NONE;
+
+static constexpr const char *dev3_import_state_name_(uint8_t state) {
+  switch (state) {
+    case DEV3_IMP_OPEN: return "open";
+    case DEV3_IMP_FINISHING: return "finishing";
+    case DEV3_IMP_DONE: return "done";
+    case DEV3_IMP_EXPIRED: return "expired";
+    case DEV3_IMP_FAILED: return "failed";
+    default: return "none";
+  }
+}
+
+static Dev3ImportStatus dev3_import_get_(bool *reserved, uint32_t *queued) {
+  portENTER_CRITICAL(&g_dev_persist_status_mux);
+  const Dev3ImportStatus status = g_dev3_import;
+  if (reserved != nullptr) *reserved = g_dev3_import_reserved;
+  if (queued != nullptr) *queued = g_dev3_import_tail - g_dev3_import_head;
+  portEXIT_CRITICAL(&g_dev_persist_status_mux);
+  return status;
+}
+
+static bool dev3_import_reserved_() {
+  bool reserved;
+  dev3_import_get_(&reserved, nullptr);
+  return reserved;
+}
+
+static void dev3_import_open_(int persist_index, int metric_index, int row, uint32_t now_ms) {
+  portENTER_CRITICAL(&g_dev_persist_status_mux);
+  const uint32_t next = g_dev3_import.session + 1;
+  g_dev3_import = Dev3ImportStatus();
+  g_dev3_import.session = next == 0 ? 1 : next;
+  g_dev3_import.persist_index = (int16_t) persist_index;
+  g_dev3_import.metric_index = (int8_t) metric_index;
+  g_dev3_import.row = (uint8_t) row;
+  g_dev3_import.state = DEV3_IMP_OPEN;
+  g_dev3_import_reserved = true;
+  g_dev3_import_finish = false;
+  g_dev3_import_last_ms = now_ms;
+  g_dev3_import_head = g_dev3_import_tail = 0;
+  g_dev3_import_ended = DEV3_IMP_NONE;
+  portEXIT_CRITICAL(&g_dev_persist_status_mux);
+}
+
+static void dev3_import_counts_put_(const Dev3ImportStatus &counts) {
+  portENTER_CRITICAL(&g_dev_persist_status_mux);
+  g_dev3_import.written = counts.written;
+  g_dev3_import.kept = counts.kept;
+  g_dev3_import.invalid = counts.invalid;
+  g_dev3_import.span = counts.span;
+  g_dev3_import.full = counts.full;
+  g_dev3_import.room = counts.room;
+  portEXIT_CRITICAL(&g_dev_persist_status_mux);
+}
+
+static void dev3_import_end_(bool failed, uint32_t stack_free) {
+  portENTER_CRITICAL(&g_dev_persist_status_mux);
+  g_dev3_import.state = failed ? (uint8_t) DEV3_IMP_FAILED : g_dev3_import_ended;
+  g_dev3_import.stack_free = stack_free;
+  g_dev3_import_head = g_dev3_import_tail = 0;
+  g_dev3_import_finish = false;
+  g_dev3_import_ended = DEV3_IMP_NONE;
+  g_dev3_import_reserved = false;
+  portEXIT_CRITICAL(&g_dev_persist_status_mux);
+}
+
+static const char *dev3_import_uint_(const char *s, uint32_t *result) {
+  uint32_t value = 0;
+  int digits = 0;
+  while (*s >= '0' && *s <= '9') {
+    const uint32_t digit = (uint32_t) (*s - '0');
+    if (++digits > 10 || value > (UINT32_MAX - digit) / 10) return nullptr;
+    value = 10 * value + digit;
+    s++;
+  }
+  *result = value;
+  return digits == 0 ? nullptr : s;
+}
+
+static uint32_t dev3_import_session_of_(const char *s, const char **rest) {
+  *rest = nullptr;
+  uint32_t number = 0;
+  const char *end = dev3_import_uint_(s, &number);
+  if (end == nullptr || number == 0 || (*end != '/' && *end != '\0')) return 0;
+  if (*end == '/') *rest = end + 1;
+  return number;
+}
+
+static const char *dev3_import_point_(const char *s, HistEntry *point) {
+  uint32_t epoch;
+  const char *end = dev3_import_uint_(s, &epoch);
+  if (end == nullptr || *end != ',') return nullptr;
+  const char *value = end + 1;
+  float parsed = NAN;
+  if (*value != ';' && *value != '\0') {
+    if (std::isspace((unsigned char) *value)) return nullptr;
+    char *after;
+    parsed = std::strtof(value, &after);
+    if (after == value || !std::isfinite(parsed) || (*after != ';' && *after != '\0')) return nullptr;
+    value = after;
+  }
+  *point = {epoch, parsed};
+  return *value == ';' ? value + 1 : value;
+}
+
+static int dev3_import_parse_(const char *data) {
+  int count = 0;
+  HistEntry point;
+  while (*data != '\0') {
+    data = dev3_import_point_(data, &point);
+    if (data == nullptr || ++count > DEV3_IMPORT_QUEUE) return -1;
+  }
+  return count > 0 ? count : -1;
+}
+
+enum Dev3ImportPush : uint8_t { DEV3_PUSH_QUEUED = 0, DEV3_PUSH_BAD = 1, DEV3_PUSH_NONE = 2, DEV3_PUSH_FULL = 3 };
+
+// Called only under the status mux.
+static bool dev3_import_matches_(uint32_t session) {
+  return session != 0 && session == g_dev3_import.session && g_dev3_import_ended == DEV3_IMP_NONE;
+}
+
+static uint8_t dev3_import_push_(uint32_t session, const char *data, uint32_t now_ms, int *queued) {
+  *queued = 0;
+  const int count = dev3_import_parse_(data);
+  if (count < 0) return DEV3_PUSH_BAD;
+  portENTER_CRITICAL(&g_dev_persist_status_mux);
+  if (!dev3_import_matches_(session) || g_dev3_import.state != DEV3_IMP_OPEN) {
+    portEXIT_CRITICAL(&g_dev_persist_status_mux);
+    return DEV3_PUSH_NONE;
+  }
+  g_dev3_import_last_ms = now_ms;
+  const uint32_t tail = g_dev3_import_tail;
+  const uint32_t used = tail - g_dev3_import_head;
+  portEXIT_CRITICAL(&g_dev_persist_status_mux);
+  if (used + (uint32_t) count > DEV3_IMPORT_QUEUE) return DEV3_PUSH_FULL;
+
+  // Only the HTTP task writes these unpublished slots. The worker reads up to the published tail.
+  for (int i = 0; i < count; i++) {
+    data = dev3_import_point_(data, &g_dev3_import_queue[(tail + i) % DEV3_IMPORT_QUEUE]);
+  }
+  portENTER_CRITICAL(&g_dev_persist_status_mux);
+  const bool open = dev3_import_matches_(session) && g_dev3_import.state == DEV3_IMP_OPEN;
+  if (open) g_dev3_import_tail = tail + count;
+  portEXIT_CRITICAL(&g_dev_persist_status_mux);
+  if (!open) return DEV3_PUSH_NONE;
+  *queued = count;
+  return DEV3_PUSH_QUEUED;
+}
+
+static bool dev3_import_finish_(uint32_t session) {
+  portENTER_CRITICAL(&g_dev_persist_status_mux);
+  const bool active = dev3_import_matches_(session) &&
+                      (g_dev3_import.state == DEV3_IMP_OPEN || g_dev3_import.state == DEV3_IMP_FINISHING);
+  if (active) {
+    g_dev3_import.state = DEV3_IMP_FINISHING;
+    g_dev3_import_finish = true;
+  }
+  portEXIT_CRITICAL(&g_dev_persist_status_mux);
+  return active;
+}
+
+static int dev3_import_take_(HistEntry *out, int max, bool *ended) {
+  portENTER_CRITICAL(&g_dev_persist_status_mux);
+  const uint32_t now_ms = (uint32_t) (esp_timer_get_time() / 1000);
+  const int queued = (int) (g_dev3_import_tail - g_dev3_import_head);
+  const int count = queued < max ? queued : max;
+  for (int i = 0; i < count; i++) {
+    out[i] = g_dev3_import_queue[g_dev3_import_head++ % DEV3_IMPORT_QUEUE];
+  }
+  if (count == 0 && g_dev3_import_ended == DEV3_IMP_NONE) {
+    if (g_dev3_import_finish) g_dev3_import_ended = DEV3_IMP_DONE;
+    else if (now_ms - g_dev3_import_last_ms >= DEV3_IMPORT_IDLE_MS) g_dev3_import_ended = DEV3_IMP_EXPIRED;
+  }
+  *ended = g_dev3_import_ended != DEV3_IMP_NONE;
+  portEXIT_CRITICAL(&g_dev_persist_status_mux);
+  return count;
+}
+
+enum Dev3CountState : uint8_t { DEV3_CNT_NONE = 0, DEV3_CNT_SCHEDULED = 1, DEV3_CNT_RUNNING = 2, DEV3_CNT_DONE = 3, DEV3_CNT_FAILED = 4 };
+struct Dev3KeyCount {
+  uint32_t d3 = 0, ds = 0, dm = 0, m3 = 0, finished_epoch = 0, stack_free = 0;
+  int16_t persist_index = -1;
+  uint8_t state = DEV3_CNT_NONE;
+};
+static Dev3KeyCount g_dev3_keys = {};
+
+static constexpr const char *dev3_count_state_name_(uint8_t state) {
+  switch (state) {
+    case DEV3_CNT_SCHEDULED: return "scheduled";
+    case DEV3_CNT_RUNNING: return "running";
+    case DEV3_CNT_DONE: return "done";
+    case DEV3_CNT_FAILED: return "failed";
+    default: return "none";
+  }
+}
+
+static Dev3KeyCount dev3_keys_get_() {
+  portENTER_CRITICAL(&g_dev_persist_status_mux);
+  const Dev3KeyCount count = g_dev3_keys;
+  portEXIT_CRITICAL(&g_dev_persist_status_mux);
+  return count;
+}
+
+static void dev3_keys_put_(const Dev3KeyCount &count) {
+  portENTER_CRITICAL(&g_dev_persist_status_mux);
+  g_dev3_keys = count;
+  portEXIT_CRITICAL(&g_dev_persist_status_mux);
+}
 
 static constexpr bool dev3_delete_view_ok_(int persist_index, uint8_t view) {
   if (persist_index == DEV3_DELETE_ALL) return view != DEV3_VIEW_WAITING && view != DEV3_VIEW_RUNNING;
@@ -2881,11 +3150,16 @@ static int dev3_delete_owner_(nvs_handle_t handle, const char *key, uint32_t mag
   return std::strcmp(meta.device_id, id) == 0 ? 1 : -1;
 }
 
-static constexpr int DEV3_DELETE_BATCH = 32;
+static constexpr int DEV3_DELETE_BATCH = 128;
 static bool dev3_delete_class_(nvs_handle_t handle, const char *meta3, int cls, uint16_t *erased, uint16_t *failed) {
+  NvsKey *keys = new (std::nothrow) NvsKey[DEV3_DELETE_BATCH];
+  if (keys == nullptr) {
+    ++*failed;
+    return false;
+  }
+  bool ok = true;
   size_t calls = 0;
   while (true) {
-    NvsKey keys[DEV3_DELETE_BATCH];
     int count = 0;
     nvs_iterator_t iterator = nullptr;
     esp_err_t err = nvs_entry_find_in_handle(handle, NVS_TYPE_ANY, &iterator);
@@ -2901,8 +3175,11 @@ static bool dev3_delete_class_(nvs_handle_t handle, const char *meta3, int cls, 
       err = nvs_entry_next(&iterator);
     }
     nvs_release_iterator(iterator);
-    if (err != ESP_OK && err != ESP_ERR_NVS_NOT_FOUND) return false;
-    if (count == 0) return true;
+    if (err != ESP_OK && err != ESP_ERR_NVS_NOT_FOUND) {
+      ok = false;
+      break;
+    }
+    if (count == 0) break;
 
     bool erase_failed = false;
     for (int i = 0; i < count; ++i) {
@@ -2917,12 +3194,14 @@ static bool dev3_delete_class_(nvs_handle_t handle, const char *meta3, int cls, 
       }
     }
     const esp_err_t commit = nvs_commit(handle);
-    if (erase_failed) return false;
-    if (commit != ESP_OK) {
-      ++*failed;
-      return false;
+    if (erase_failed || commit != ESP_OK) {
+      if (!erase_failed) ++*failed;
+      ok = false;
+      break;
     }
   }
+  delete[] keys;
+  return ok;
 }
 
 static uint8_t dev3_delete_device_(int persist_index, uint16_t *erased, uint16_t *failed) {
@@ -2982,6 +3261,16 @@ struct Dev3Cache {
   bool collision = false;
 };
 
+static constexpr bool dev3_span_ok_(uint32_t oldest, uint32_t newest, uint32_t window) {
+  return (newest > window ? newest : window) - (oldest < window ? oldest : window) < DEV3_KEY_WINDOWS;
+}
+static_assert(dev3_span_ok_(1, 2, 4096), "a span of 4096 windows fits");
+static_assert(!dev3_span_ok_(1, 2, 4097), "a span of 4097 windows does not fit");
+
+static bool dev3_cache_span_ok_(const Dev3Cache &cache, uint32_t window) {
+  return !cache.has_meta || dev3_span_ok_(cache.meta.oldest_window, cache.meta.newest_window, window);
+}
+
 // What one persist cycle of a device, or one batch of the migration, does and counts.
 struct Dev3Work {
   nvs_handle_t handle = 0;
@@ -2991,9 +3280,12 @@ struct Dev3Work {
   uint32_t points = 0;            // points put: new, or of another value
   uint32_t dropped = 0;           // points that a full row refused, or of a row that the device does not persist
   uint32_t invalid = 0;           // points that dev3_epoch_valid_() refuses
+  uint32_t span = 0;              // points the span limit refused
   uint32_t blobs = 0;             // windows and metas written
   bool reserve = false;           // the hourly writer while a migration has not ended: dev3_min_free_() leaves it room
   bool skip_occupied = false;     // the hourly writer: a window whose key holds another window is passed, not a failure
+  bool import = false;            // keep room above the hourly writer's eviction reserve
+  bool import_room_refused = false;
   bool low = false;               // too few free entries, or no room for a write: nothing more is written
   bool failed = false;            // an NVS error, a failed write or a failed compare: nothing more is written
   uint32_t occupied = 0;          // windows whose key holds another window: never overwritten (PLAN-089 (c)), not written
@@ -3022,7 +3314,10 @@ static bool dev3_room_(Dev3Work &work, uint32_t entries) {
     work.failed = true;
     return false;
   }
-  if (stats.free_entries < dev3_min_free_((uint32_t) stats.total_entries, work.reserve) + entries) {
+  const uint32_t min_free = dev3_min_free_((uint32_t) stats.total_entries, work.reserve);
+  const uint32_t reserve = work.import ? DEV3_IMPORT_ROOM : 0;
+  if (stats.free_entries < min_free + reserve + entries) {
+    work.import_room_refused = work.import;
     work.low = true;
     work.failed = true;
     return false;
@@ -3171,6 +3466,88 @@ static void dev3_cache_put_(Dev3Work &work, Dev3Cache &cache, int row, const His
   }
 }
 
+static constexpr uint32_t DEV3_IMPORT_HEADROOM = 64;
+static constexpr uint32_t dev3_import_horizon_(uint32_t now) {
+  return now < HISTORY_VALID_EPOCH_MIN ? 0 :
+      now / DEV3_WINDOW_SECONDS + DEV3_FUTURE_SECONDS / DEV3_WINDOW_SECONDS + DEV3_IMPORT_HEADROOM - (DEV3_KEY_WINDOWS - 1);
+}
+static_assert(dev3_import_horizon_(0) == 0, "an unset clock has no import horizon");
+static_assert(dev3_import_horizon_(HISTORY_VALID_EPOCH_MIN) == HISTORY_VALID_EPOCH_MIN / DEV3_WINDOW_SECONDS + 4 + 64 - 4095,
+              "the import horizon stays 64 windows inside the reader's range");
+
+static bool dev3_import_batch_(Dev3Work &work, int p, Dev3Cache &cache, int row, const HistEntry *points, int count,
+                               Dev3ImportStatus *counts) {
+  work.import = true;
+  work.skip_occupied = true;
+  dev3_cache_init_(&cache, p);
+  if (!dev3_meta_fetch_(work, p, cache)) return false;
+
+  enum Outcome : uint8_t { Pending, Invalid, Span, Kept, Full, Written, Room };
+  Outcome outcome[DEV3_IMPORT_BATCH] = {};
+  for (int i = 0; i < count; i++) {
+    if (!dev3_epoch_valid_(points[i].epoch, work.now)) {
+      outcome[i] = Invalid;
+      counts->invalid++;
+    }
+  }
+  const uint32_t horizon = dev3_import_horizon_(work.now);
+  while (true) {
+    uint32_t window = UINT32_MAX;
+    for (int i = 0; i < count; i++) {
+      if (outcome[i] == Pending && points[i].epoch / DEV3_WINDOW_SECONDS < window) {
+        window = points[i].epoch / DEV3_WINDOW_SECONDS;
+      }
+    }
+    if (window == UINT32_MAX) return true;
+    if (counts->room != 0) {
+      for (int i = 0; i < count; i++) {
+        if (outcome[i] == Pending) counts->room++;
+      }
+      return true;
+    }
+    const bool fits = window >= horizon && dev3_cache_span_ok_(cache, window) &&
+                      dev3_cache_seek_(work, p, cache, window);
+    if (work.failed) return false;
+    for (int i = 0; i < count; i++) {
+      if (outcome[i] != Pending || points[i].epoch / DEV3_WINDOW_SECONDS != window) continue;
+      if (!fits) {
+        outcome[i] = Span;
+        continue;
+      }
+      int earlier = 0;
+      while (earlier < i && points[earlier].epoch != points[i].epoch) earlier++;
+      if (earlier < i) {
+        outcome[i] = outcome[earlier];
+        continue;
+      }
+      const HistEntry &point = points[i];
+      const int put = dev3_row_put_(cache.win.data[row], &cache.win.header.counts[row], DEV3_POINTS, point.epoch,
+                                   point.value, false);
+      outcome[i] = put < 0 ? Full : put == 0 ? Kept : Written;
+      if (put > 0) cache.dirty = true;
+    }
+    const bool flushed = !fits || dev3_cache_flush_(work, p, cache);
+    if (!flushed && !work.import_room_refused) return false;
+    for (int i = 0; i < count; i++) {
+      if (points[i].epoch / DEV3_WINDOW_SECONDS != window || outcome[i] == Invalid) continue;
+      if (!flushed) {
+        int earlier = 0;
+        while (earlier < i && points[earlier].epoch != points[i].epoch) earlier++;
+        if (earlier < i) outcome[i] = outcome[earlier];
+        else if (outcome[i] == Written || counts->room != 0) outcome[i] = Room;
+      }
+      switch (outcome[i]) {
+        case Span: counts->span++; break;
+        case Kept: counts->kept++; break;
+        case Full: counts->full++; break;
+        case Written: counts->written++; break;
+        case Room: counts->room++; break;
+        default: break;
+      }
+    }
+  }
+}
+
 // The lowest window, not below `from`, of a point of the device's RAM rows that the persist path takes at the clock `now`;
 // UINT32_MAX for none.
 static uint32_t dev3_ram_next_window_(const Dev3Cache &cache, uint32_t now, uint32_t from) {
@@ -3294,6 +3671,17 @@ static uint8_t persist_device_v3_(nvs_handle_t handle, int p, uint32_t now, bool
     // Each window that changes gets its meta first (dev3_cache_flush_()): a new device, a lower or a higher window. A window
     // whose key holds another window is passed and counted; the newer windows are still written.
     while (window != UINT32_MAX) {
+      if (!dev3_cache_span_ok_(*cache, window)) {
+        for (int k = 0; k < cache->metric_count && k < DEV3_METRICS; k++) {
+          const HistoryBuffer *row = dev_row_buffer_(cache->device_index, k);
+          for (int i = 0; row != nullptr && i < row->count(); i++) {
+            const uint32_t epoch = row->at_logical(i).epoch;
+            if (epoch / DEV3_WINDOW_SECONDS == window && dev3_epoch_valid_(epoch, now)) work.span++;
+          }
+        }
+        window = dev3_ram_next_window_(*cache, now, window + 1);
+        continue;
+      }
       if (!dev3_cache_seek_(work, p, *cache, window)) {
         if (work.failed) break;
         window = dev3_ram_next_window_(*cache, now, window + 1);
@@ -3319,6 +3707,7 @@ static uint8_t persist_device_v3_(nvs_handle_t handle, int p, uint32_t now, bool
   status.last_result = result;
   status.rejected += work.invalid + work.dropped + work.occupied;   // R11 re-audit, Gemini F-13: occupied counts too
   status.evicted += evicted;
+  status.span += work.span;
   if (cache->has_meta && !cache->collision) {
     status.has_meta = true;
     status.oldest_window = cache->meta.oldest_window;
@@ -3342,11 +3731,7 @@ static void dev3_persist_cycle_(uint32_t now) {
   if (PERSIST_DEVICE_COUNT == 0) return;
   auto all = [](uint8_t result) {
     for (int i = 0; i < PERSIST_DEVICE_COUNT; i++) {
-      Dev3Status status = dev3_status_get_(i);
-      status.last_result = result;
-      if (result == DEV3_BUSY) status.writes_skipped++;
-      else status.writes_failed++;
-      dev3_status_put_(i, status);
+      dev3_status_result_(i, result);
     }
   };
   if (!dev3_lock_(0)) {
@@ -3376,12 +3761,25 @@ static void dev3_persist_cycle_(uint32_t now) {
     return;
   }
   const bool migration_open = dev3_migration_open_();
+  const uint32_t pending = dev3_clear_pending_take_();
+  const bool clear_all = (pending & DEV3_CLEAR_PENDING_ALL) != 0;
+  if (clear_all) dev3_delete_clear_ram_(DEV3_DELETE_ALL);
   unsigned written = 0;
   unsigned skipped = 0;
   unsigned failed = 0;
   for (int i = 0; i < PERSIST_DEVICE_COUNT; i++) {
     maybe_yield_nvs_scan_(i);
     dev3_feed_watchdog_();
+    if (clear_all || (pending & dev3_clear_pending_bit_(i))) {
+      if (!clear_all) dev3_delete_clear_ram_(i);
+      dev3_status_result_(i, DEV3_BUSY);
+      DeviceWindowMeta meta;
+      if (dev3_meta_load_(handle, PERSIST_DEVICE_IDS[i], &meta) == 1) {
+        dev3_status_range_(i, meta.oldest_window, meta.newest_window);
+      }
+      skipped++;
+      continue;
+    }
     const uint8_t result = persist_device_v3_(handle, i, now, migration_open, cache, verify);
     if (result == DEV3_OK) written++;
     else if (result == DEV3_UNCHANGED || result == DEV3_EMPTY || result == DEV3_NVS_LOW) skipped++;
@@ -3697,6 +4095,12 @@ static bool dev3_put_batch_(Dev3Work &work, int p, Dev3Cache &cache, const Dev3P
       if (w >= from && w < window) window = w;
     }
     if (window == UINT32_MAX) break;
+    if (!dev3_cache_span_ok_(cache, window)) {
+      for (int i = 0; i < count; i++) {
+        if (points[i].entry.epoch / DEV3_WINDOW_SECONDS == window) work.span++;
+      }
+      break;
+    }
     if (!dev3_cache_seek_(work, p, cache, window)) return false;
     for (int i = 0; i < count; i++) {
       if (points[i].entry.epoch / DEV3_WINDOW_SECONDS == window) dev3_cache_put_(work, cache, points[i].row, points[i].entry, replace);
@@ -3711,10 +4115,11 @@ static bool dev3_put_batch_(Dev3Work &work, int p, Dev3Cache &cache, const Dev3P
 // The end of a batch, or of the first pass: false when a point did not go to v3, or after a failure. The counts of what
 // stopped the run go to *state, in RAM, for /api/storage-stats.
 static bool dev3_batch_ok_(const Dev3Work &work, MigrationState *state) {
-  if (!work.failed && work.dropped == 0 && work.invalid == 0 && work.occupied == 0) return true;
+  if (!work.failed && work.dropped == 0 && work.invalid == 0 && work.occupied == 0 && work.span == 0) return true;
   state->dropped += work.dropped;
   state->invalid += work.invalid;
   state->occupied += work.occupied;
+  state->span += work.span;
   ESP_LOGE(TAG, "V3 migration stopped: %u points refused by a full row or without a row, %u windows whose key holds another "
            "window, %u not valid%s", (unsigned) work.dropped, (unsigned) work.occupied, (unsigned) work.invalid,
            work.failed ? ", or an NVS call, a compare or a collision" : "");
@@ -4033,9 +4438,22 @@ static bool dev3_migrate_old_end_(nvs_handle_t handle, uint32_t now, Dev3Cache *
       if (read < 0) work.failed = true;   // nothing of this batch is erased
       if (read < 0 || absent) continue;
       have[batch] = read == 1;
-      if (read == 1) converted++;
-      else unreadable++;
       slots[batch++] = slot;
+    }
+    if (batch > 0 && !work.failed) {
+      const int fit = dev3_batch_fit_(snapshots, have, batch);
+      if (fit <= 0) {
+        if (fit == 0) state->no_room++;
+        work.failed = true;
+      } else if (fit < batch) {
+        batch = fit;
+        const int offset = (newest + PERSIST_SLOTS - slots[fit - 1]) % PERSIST_SLOTS;
+        n = offset + 1;
+      }
+      for (int i = 0; i < batch; i++) {
+        if (have[i]) converted++;
+        else unreadable++;
+      }
     }
     dev3_put_old_(work, cache, snapshots, have, batch, points, false);
     const bool ok = dev3_batch_ok_(work, state);
@@ -4097,6 +4515,7 @@ static bool dev3_migrate_run_(uint32_t now) {
   state.dropped = 0;   // what stopped the last run, not this one
   state.invalid = 0;
   state.occupied = 0;
+  state.span = 0;
   if (ok) ok = dev3_mig_save_(handle, state);
   // "failed" is published only at the end of the run: the hourly tick starts the next run when it reads it.
   dev3_mig_publish_(state, DEV3_VIEW_RUNNING);
@@ -4136,11 +4555,7 @@ static bool dev3_migrate_run_(uint32_t now) {
     for (int p = 0; p < PERSIST_DEVICE_COUNT; p++) {
       DeviceWindowMeta meta;
       if (dev3_meta_load_(handle, PERSIST_DEVICE_IDS[p], &meta) != 1) continue;
-      Dev3Status status = dev3_status_get_(p);
-      status.has_meta = true;
-      status.oldest_window = meta.oldest_window;
-      status.newest_window = meta.newest_window;
-      dev3_status_put_(p, status);
+      dev3_status_range_(p, meta.oldest_window, meta.newest_window);
     }
     dev3_unlock_();
   }
@@ -4556,6 +4971,7 @@ static bool dev3_delete_ram_on_loop_(int persist_index) {
     uint32_t claim = number;
     if (!s_delete_ram_claim.compare_exchange_strong(claim, 0)) return;
     dev3_delete_clear_ram_(persist_index);
+    dev3_clear_pending_mark_(persist_index, false);
     s_delete_ram_done.store(number);
   });
   for (int i = 0; i < 300 && s_delete_ram_done.load() != number; ++i) {
@@ -4563,7 +4979,10 @@ static bool dev3_delete_ram_on_loop_(int persist_index) {
   }
   if (s_delete_ram_done.load() == number) return true;
   uint32_t claim = number;
-  if (s_delete_ram_claim.compare_exchange_strong(claim, 0)) return false;
+  if (s_delete_ram_claim.compare_exchange_strong(claim, 0)) {
+    dev3_clear_pending_mark_(persist_index, true);
+    return false;
+  }
   while (s_delete_ram_done.load() != number) vTaskDelay(pdMS_TO_TICKS(10));
   return true;
 }
@@ -4575,6 +4994,7 @@ static void delete_data_task_(void *arg) {
   if (!dev3_lock_(portMAX_DELAY)) {
     status.state = DEV3_DEL_FAILED;
     status.finished_epoch = dev3_clock_();
+    status.stack_free = (uint32_t) (uxTaskGetStackHighWaterMark(nullptr) * sizeof(StackType_t));
     dev3_delete_put_(status, false);
     vTaskDelete(nullptr);
     return;
@@ -4592,31 +5012,56 @@ static void delete_data_task_(void *arg) {
   if (clear_ram && !dev3_delete_ram_on_loop_(persist_index)) status.state = DEV3_DEL_FAILED;
   dev3_store_changed_();
   status.finished_epoch = dev3_clock_();
+  status.stack_free = (uint32_t) (uxTaskGetStackHighWaterMark(nullptr) * sizeof(StackType_t));
   dev3_delete_put_(status, false);
   dev3_unlock_();
   vTaskDelete(nullptr);
 }
 
-static uint8_t dev3_delete_admit_(int persist_index) {
-  if (persist_index != DEV3_DELETE_ALL && (persist_index < 0 || persist_index >= PERSIST_DEVICE_COUNT)) {
+static uint8_t dev3_admit_(int persist_index, int metric_index, int row) {
+  const bool importing = metric_index >= 0;
+  if ((importing || persist_index != DEV3_DELETE_ALL) && (persist_index < 0 || persist_index >= PERSIST_DEVICE_COUNT)) {
     return DEV3_ADMIT_UNKNOWN;
   }
+  if (importing && dev3_clock_() == 0) return DEV3_ADMIT_CLOCK;
+  if (dev3_delete_reserved_()) return DEV3_ADMIT_RESERVED;
+  if (dev3_import_reserved_()) return DEV3_ADMIT_IMPORTING;
   if (!dev3_lock_(0)) return DEV3_ADMIT_LOCKED;
   uint8_t view = DEV3_VIEW_NONE;
   dev3_mig_get_(&view);
   uint8_t result = DEV3_ADMIT_OK;
   if (!g_dev3_mig_known || !dev3_delete_view_ok_(persist_index, view)) {
     result = DEV3_ADMIT_MIGRATION;
-  } else if (dev3_delete_reserved_()) {
-    result = DEV3_ADMIT_RESERVED;
   } else {
-    Dev3DeleteStatus status;
-    status.persist_index = persist_index;
-    status.state = DEV3_DEL_SCHEDULED;
-    dev3_delete_put_(status, true);
+    portENTER_CRITICAL(&g_dev_persist_status_mux);
+    if (g_dev3_delete_reserved) {
+      result = DEV3_ADMIT_RESERVED;
+    } else if (g_dev3_import_reserved) {
+      result = DEV3_ADMIT_IMPORTING;
+    } else if (importing) {
+      g_dev3_import_reserved = true;
+    } else {
+      g_dev3_delete = Dev3DeleteStatus();
+      g_dev3_delete.persist_index = persist_index;
+      g_dev3_delete.state = DEV3_DEL_SCHEDULED;
+      g_dev3_delete_reserved = true;
+    }
+    portEXIT_CRITICAL(&g_dev_persist_status_mux);
+    if (result == DEV3_ADMIT_OK && importing) {
+      dev3_import_open_(persist_index, metric_index, row, (uint32_t) (esp_timer_get_time() / 1000));
+    }
   }
   dev3_unlock_();
   return result;
+}
+
+static uint8_t dev3_delete_admit_(int persist_index) {
+  return dev3_admit_(persist_index, -1, 0);
+}
+
+static uint8_t dev3_import_admit_(int persist_index, int metric_index, int row) {
+  if (metric_index < 0) return DEV3_ADMIT_UNKNOWN;
+  return dev3_admit_(persist_index, metric_index, row);
 }
 
 static void schedule_delete_data_(int persist_index) {
@@ -4628,6 +5073,131 @@ static void schedule_delete_data_(int persist_index) {
     status.state = DEV3_DEL_FAILED;
     status.finished_epoch = dev3_clock_();
     dev3_delete_put_(status, false);
+  }
+}
+
+static void dev3_import_task_(void *) {
+  auto *cache = new (std::nothrow) Dev3Cache();
+  auto *verify = new (std::nothrow) DeviceWindow();
+  bool failed = cache == nullptr || verify == nullptr;
+  Dev3ImportStatus status = dev3_import_get_(nullptr, nullptr);
+  const int p = status.persist_index;
+  bool ended = false;
+  while (!failed && !ended) {
+    HistEntry points[DEV3_IMPORT_BATCH];
+    const int count = dev3_import_take_(points, DEV3_IMPORT_BATCH, &ended);
+    if (count == 0) {
+      if (!ended) vTaskDelay(pdMS_TO_TICKS(50));
+      continue;
+    }
+    if (!dev3_lock_(portMAX_DELAY)) {
+      failed = true;
+      break;
+    }
+    dev3_store_changed_();
+    Dev3Work work;
+    const esp_err_t err = nvs_open_from_partition(HISTORY_PARTITION_LABEL, HISTORY_NAMESPACE, NVS_READWRITE, &work.handle);
+    failed = err != ESP_OK;
+    if (!failed) {
+      work.now = dev3_clock_();
+      work.verify = verify;
+      failed = !dev3_import_batch_(work, p, *cache, status.row, points, count, &status);
+      if (cache->has_meta) dev3_status_range_(p, cache->meta.oldest_window, cache->meta.newest_window);
+      nvs_close(work.handle);
+    }
+    dev3_store_changed_();
+    dev3_unlock_();
+    dev3_import_counts_put_(status);
+  }
+  const uint32_t stack_free = (uint32_t) (uxTaskGetStackHighWaterMark(nullptr) * sizeof(StackType_t));
+  dev3_import_end_(failed, stack_free);
+  delete verify;
+  delete cache;
+  vTaskDelete(nullptr);
+}
+
+static void schedule_import_() {
+  if (xTaskCreate(dev3_import_task_, "hist_import", 8192, nullptr, 1, nullptr) != pdPASS) {
+    dev3_import_end_(true, 0);
+  }
+}
+
+enum Dev3CountAdmit : uint8_t { DEV3_COUNT_OK = 0, DEV3_COUNT_LOCKED = 1, DEV3_COUNT_BUSY = 2 };
+
+static bool dev3_count_active_(uint8_t state) {
+  return state == DEV3_CNT_SCHEDULED || state == DEV3_CNT_RUNNING;
+}
+
+static uint8_t dev3_count_admit_(int persist_index) {
+  if (dev3_count_active_(dev3_keys_get_().state)) return DEV3_COUNT_BUSY;
+  if (!dev3_lock_(0)) return DEV3_COUNT_LOCKED;
+  uint8_t view;
+  dev3_mig_get_(&view);
+  uint8_t result = DEV3_COUNT_OK;
+  if (view == DEV3_VIEW_WAITING || view == DEV3_VIEW_RUNNING) {
+    result = DEV3_COUNT_LOCKED;
+  } else if (dev3_count_active_(dev3_keys_get_().state)) {
+    result = DEV3_COUNT_BUSY;
+  } else {
+    Dev3KeyCount count;
+    count.persist_index = persist_index;
+    count.state = DEV3_CNT_SCHEDULED;
+    dev3_keys_put_(count);
+  }
+  dev3_unlock_();
+  return result;
+}
+
+static void dev3_key_count_task_(void *arg) {
+  const int p = (int) (intptr_t) arg;
+  Dev3KeyCount count;
+  count.persist_index = p;
+  esp_err_t err = ESP_FAIL;
+  if (dev3_lock_(portMAX_DELAY)) {
+    count.state = DEV3_CNT_RUNNING;
+    dev3_keys_put_(count);
+    const NvsKey key = device3_meta_key_(PERSIST_DEVICE_IDS[p]);
+    nvs_handle_t handle;
+    err = nvs_open_from_partition(HISTORY_PARTITION_LABEL, HISTORY_NAMESPACE, NVS_READONLY, &handle);
+    if (err == ESP_OK) {
+      size_t reads = 0;
+      nvs_iterator_t iterator = nullptr;
+      err = nvs_entry_find_in_handle(handle, NVS_TYPE_ANY, &iterator);
+      while (err == ESP_OK) {
+        nvs_entry_info_t info;
+        err = nvs_entry_info(iterator, &info);
+        maybe_yield_nvs_scan_(++reads);
+        if (err != ESP_OK) {
+          if (err == ESP_ERR_NVS_NOT_FOUND) err = ESP_FAIL;
+          break;
+        }
+        switch (dev3_delete_key_class_(info.key, key.s)) {
+          case 1: count.d3++; break;
+          case 2: count.ds++; break;
+          case 3: count.dm++; break;
+          case 4: count.m3++; break;
+        }
+        err = nvs_entry_next(&iterator);
+      }
+      nvs_release_iterator(iterator);
+      nvs_close(handle);
+    }
+    dev3_unlock_();
+  }
+  count.state = err == ESP_ERR_NVS_NOT_FOUND || err == ESP_OK ? DEV3_CNT_DONE : DEV3_CNT_FAILED;
+  count.finished_epoch = dev3_clock_();
+  count.stack_free = (uint32_t) (uxTaskGetStackHighWaterMark(nullptr) * sizeof(StackType_t));
+  dev3_keys_put_(count);
+  vTaskDelete(nullptr);
+}
+
+static void schedule_key_count_(int persist_index) {
+  if (xTaskCreate(dev3_key_count_task_, "hist_keys", 8192, (void *) (intptr_t) persist_index, 1, nullptr) != pdPASS) {
+    Dev3KeyCount count;
+    count.persist_index = persist_index;
+    count.state = DEV3_CNT_FAILED;
+    count.finished_epoch = dev3_clock_();
+    dev3_keys_put_(count);
   }
 }
 
@@ -4653,6 +5223,10 @@ static void dev3_migration_task_(void *) {
 static void schedule_history_migration_(bool retry) {
   if (!dev3_lock_(retry ? 0 : portMAX_DELAY)) return;
   if (dev3_delete_reserved_()) {
+    dev3_unlock_();
+    return;
+  }
+  if (dev3_import_reserved_() || dev3_count_active_(dev3_keys_get_().state)) {
     dev3_unlock_();
     return;
   }
@@ -5992,8 +6566,6 @@ static void start_aggregator_task() {
 // ═══════════════════════════════════════════════════════════════════
 // HistoryWebHandler — custom endpoints on ESPHome web server
 // ═══════════════════════════════════════════════════════════════════
-static volatile bool s_import_ready = false;
-
 #if AGGREGATOR_ENABLED
 static constexpr int MAX_PROBE_COOLDOWN = MAX_SATELLITES;
 static uint32_t s_last_probe_fail_epoch[MAX_PROBE_COOLDOWN] = {};
@@ -6020,11 +6592,9 @@ class HistoryWebHandler : public AsyncWebHandler {
 
   bool is_post_or_options_route_(const char *p) const {
     if (is_management_post_route_(p)) return true;
-    if (strcmp(p, "/api/import/begin") == 0) return true;
-    if (strncmp(p, "/api/import/begin/single/", sizeof("/api/import/begin/single/") - 1) == 0) return true;
+    if (strncmp(p, "/api/import/begin/", 18) == 0) return strncmp(p + 18, "single/", 7) != 0;
     if (strncmp(p, "/api/import/d/", sizeof("/api/import/d/") - 1) == 0) return true;
-    if (strncmp(p, "/api/import/w/", sizeof("/api/import/w/") - 1) == 0) return true;
-    if (strcmp(p, "/api/import/finish") == 0) return true;
+    if (strncmp(p, "/api/import/finish/", sizeof("/api/import/finish/") - 1) == 0) return true;
 #if AGGREGATOR_ENABLED
     // DELETE routes also need OPTIONS for CORS preflight
     if (strncmp(p, "/api/aggregator/satellite/", sizeof("/api/aggregator/satellite/") - 1) == 0) return true;
@@ -6117,30 +6687,16 @@ class HistoryWebHandler : public AsyncWebHandler {
         handle_delete_data_(request);
         return;
       }
-      if (strcmp(p, "/api/import/begin") == 0) {
-        handle_import_begin_(request, false, -1);
-        return;
-      }
-      if (strncmp(p, "/api/import/begin/single/", 25) == 0) {
-        const char *sid = p + 25;
-        int idx = resolve_import_sensor_index_(sid);
-        if (idx < 0) {
-          send_json_error_(request, 400, "Unknown sensor ID in import path");
-          return;
-        }
-        handle_import_begin_(request, true, idx);
+      if (strncmp(p, "/api/import/begin/", 18) == 0) {
+        handle_import_begin_(request, p + 18);
         return;
       }
       if (strncmp(p, "/api/import/d/", 14) == 0) {
-        handle_import_data_(request, p + 14, false);
+        handle_import_data_(request, p + 14);
         return;
       }
-      if (strncmp(p, "/api/import/w/", 14) == 0) {
-        handle_import_data_(request, p + 14, true);
-        return;
-      }
-      if (strcmp(p, "/api/import/finish") == 0) {
-        handle_import_finish_(request);
+      if (strncmp(p, "/api/import/finish/", 19) == 0) {
+        handle_import_finish_(request, p + 19);
         return;
       }
 #if AGGREGATOR_ENABLED
@@ -6224,11 +6780,7 @@ class HistoryWebHandler : public AsyncWebHandler {
       return;
     }
     if (strcmp(p, "/api/import/status") == 0) {
-      const bool ready = import_active_ && s_import_ready && !import_prepare_active_;
-      std::string body = ready ? "{\"ready\":true}" : "{\"ready\":false}";
-      auto *resp = request->beginResponse(200, "application/json", body);
-      add_common_headers_(resp);
-      request->send(resp);
+      handle_import_status_(request);
       return;
     }
     if (strcmp(p, "/api/manifest") == 0) {
@@ -6275,20 +6827,6 @@ class HistoryWebHandler : public AsyncWebHandler {
   std::string firmware_version_;
   mutable uint8_t failed_auth_count_{0};
   mutable int64_t lockout_until_ms_{0};
-
-  // ── Import state ──────────────────────────────────────────────
-  mutable bool import_active_{false};
-  mutable uint16_t import_segments_written_{0};
-  mutable HistoryMeta import_meta_;
-  mutable SegmentSnapshot *import_snapshot_{nullptr};
-  mutable volatile bool import_prepare_active_{false};
-
-  // ── Single-sensor import state ────────────────────────────────
-  mutable bool import_single_mode_{false};
-  mutable int import_target_sensor_{-1};
-  struct EpochSlotEntry { uint32_t hour_epoch; uint16_t slot; };
-  mutable EpochSlotEntry *import_epoch_map_{nullptr};
-  mutable uint16_t import_epoch_map_size_{0};
 
   static int64_t now_ms_() {
     return esp_timer_get_time() / 1000;
@@ -6825,6 +7363,7 @@ class HistoryWebHandler : public AsyncWebHandler {
       case DEV3_ADMIT_LOCKED: send_json_error_(request, 409, "History store busy", 30); break;
       case DEV3_ADMIT_MIGRATION: send_json_error_(request, 409, "Migration not done"); break;
       case DEV3_ADMIT_RESERVED: send_json_error_(request, 409, "Delete already in progress"); break;
+      case DEV3_ADMIT_IMPORTING: send_json_error_(request, 409, "Import in progress"); break;
       default: send_json_error_(request, 500, "Delete not admitted"); break;
     }
     return true;
@@ -6858,602 +7397,135 @@ class HistoryWebHandler : public AsyncWebHandler {
   }
 
 
-  // ── Import v1/v2 handlers ──────────────────────────────────────
-  //
-  //   POST /api/import/begin                  — multi: clear history, allocate buffer
-  //   POST /api/import/begin/single/<sensor>  — single: build epoch map, allocate buffer (no erase)
-  //   POST /api/import/d/<data>               — add data points (no NVS write)
-  //   POST /api/import/w/<data>               — add data points AND write segment to NVS
-  //   POST /api/import/finish                 — finalize metadata, restore RAM, free buffers
-  //
-  //   Data is encoded in the URL path as semicolon-delimited lines:
-  //     sensor_id,series,epoch,value  (series is "temp" or "hum")
-  //   The URL path is always preserved by all proxies including Cloudflare.
-  //   /d/ adds data to the in-memory snapshot without writing.
-  //   /w/ adds data then commits the snapshot to NVS (use for last batch of each segment).
-  //
-  //   Multi-sensor mode: erases all history, writes new segments sequentially.
-  //   Single-sensor mode: preserves other sensors' data, merges into existing
-  //   segments where they share the same hour epoch, creates new segments otherwise.
-
-  int resolve_import_sensor_index_(const char *sensor_id) const {
-    if (sensor_id == nullptr || sensor_id[0] == '\0') return -1;
-    for (int i = 0; i < NUM_DEVICES; i++) {
-      if (strcmp(devices[i].id, sensor_id) == 0) return i;
-    }
-    return -1;
-  }
-
-  int find_epoch_slot_(uint32_t hour_epoch) const {
-    for (int i = 0; i < import_epoch_map_size_; i++) {
-      if (import_epoch_map_[i].hour_epoch == hour_epoch) return (int) import_epoch_map_[i].slot;
-    }
-    return -1;
-  }
-
-  uint32_t get_snapshot_hour_epoch_(int sensor_idx) const {
-    if (import_snapshot_ == nullptr || sensor_idx < 0) return 0;
-    uint32_t min_epoch = UINT32_MAX;
-    for (int n = 0; n < import_snapshot_->temp_counts[sensor_idx]; n++) {
-      uint32_t e = import_snapshot_->temp[sensor_idx][n].epoch;
-      if (e > 0 && e < min_epoch) min_epoch = e;
-    }
-    for (int n = 0; n < import_snapshot_->hum_counts[sensor_idx]; n++) {
-      uint32_t e = import_snapshot_->hum[sensor_idx][n].epoch;
-      if (e > 0 && e < min_epoch) min_epoch = e;
-    }
-    return (min_epoch == UINT32_MAX) ? 0 : (min_epoch - (min_epoch % 3600));
-  }
-
-  // Recalculate snapshot header first/last epoch from all sensor data.
-  void recalculate_snapshot_epochs_(SegmentSnapshot *snap) const {
-    uint32_t first = UINT32_MAX, last = 0;
-    for (int i = 0; i < NUM_SENSORS; i++) {
-      for (int n = 0; n < snap->temp_counts[i]; n++) {
-        uint32_t e = snap->temp[i][n].epoch;
-        if (e > 0 && e < first) first = e;
-        if (e > last) last = e;
-      }
-      for (int n = 0; n < snap->hum_counts[i]; n++) {
-        uint32_t e = snap->hum[i][n].epoch;
-        if (e > 0 && e < first) first = e;
-        if (e > last) last = e;
-      }
-    }
-    snap->header.first_epoch = (first == UINT32_MAX) ? 0 : first;
-    snap->header.last_epoch = last;
-  }
-
-  bool build_import_epoch_map_() {
-    import_epoch_map_ = new (std::nothrow) EpochSlotEntry[PERSIST_SLOTS];
-    if (import_epoch_map_ == nullptr) {
-      ESP_LOGE(TAG, "Failed to allocate epoch-to-slot map (%u bytes)",
-               (unsigned)(PERSIST_SLOTS * sizeof(EpochSlotEntry)));
-      return false;
-    }
-    import_epoch_map_size_ = 0;
-
-    nvs_handle_t handle;
-    if (!open_history_nvs_(&handle, NVS_READONLY)) {
-      delete[] import_epoch_map_;
-      import_epoch_map_ = nullptr;
-      return false;
-    }
-
-    HistoryMeta meta;
-    if (!load_history_meta_(handle, &meta) || meta.valid_segments == 0) {
-      nvs_close(handle);
-      import_meta_ = meta;  // Use existing (possibly empty) meta as starting point.
-      return true;
-    }
-
-    import_meta_ = meta;
-
-    SegmentSnapshot *temp = allocate_snapshot_();
-    if (temp == nullptr) {
-      nvs_close(handle);
-      return false;
-    }
-
-    int oldest_slot = (meta.next_slot + PERSIST_SLOTS - meta.valid_segments) % PERSIST_SLOTS;
-    for (int i = 0; i < meta.valid_segments; i++) {
-      maybe_yield_nvs_scan_(i);  // BUG-043: yield every 4 blobs to avoid HTTP task starvation
-      int slot = (oldest_slot + i) % PERSIST_SLOTS;
-      if (load_snapshot_from_handle_(handle, slot, temp)) {
-        uint32_t hour_epoch = 0;
-        if (temp->header.first_epoch > 0) {
-          hour_epoch = temp->header.first_epoch - (temp->header.first_epoch % 3600);
-        }
-        if (hour_epoch > 0 && import_epoch_map_size_ < PERSIST_SLOTS) {
-          import_epoch_map_[import_epoch_map_size_].hour_epoch = hour_epoch;
-          import_epoch_map_[import_epoch_map_size_].slot = (uint16_t) slot;
-          import_epoch_map_size_++;
-        }
-      }
-    }
-
-    delete temp;
-    nvs_close(handle);
-    ESP_LOGI(TAG, "Built epoch map: %u entries from %u valid segments",
-             (unsigned) import_epoch_map_size_, (unsigned) meta.valid_segments);
-    return true;
-  }
-
-  void cleanup_import_state_() {
-    import_active_ = false;
-    import_single_mode_ = false;
-    import_target_sensor_ = -1;
-    import_prepare_active_ = false;
-    s_import_ready = false;
-    if (import_snapshot_ != nullptr) {
-      delete import_snapshot_;
-      import_snapshot_ = nullptr;
-    }
-    if (import_epoch_map_ != nullptr) {
-      delete[] import_epoch_map_;
-      import_epoch_map_ = nullptr;
-    }
-    import_epoch_map_size_ = 0;
-  }
-
-  void finalize_import_snapshot_header_(uint32_t now_epoch) {
-    if (import_snapshot_ == nullptr) return;
-    recalculate_snapshot_epochs_(import_snapshot_);
-    import_snapshot_->header.magic = HISTORY_META_MAGIC;
-    import_snapshot_->header.version = HISTORY_META_VERSION;
-    import_snapshot_->header.num_sensors = NUM_SENSORS;
-    import_snapshot_->header.points_per_series = HISTORY_POINTS_PER_SERIES;
-    import_snapshot_->header.points_per_segment = PERSIST_POINTS_PER_SEGMENT;
-    import_snapshot_->header.saved_at_epoch = now_epoch > 0 ? now_epoch
-        : import_snapshot_->header.last_epoch;
-  }
-
-  static void import_epoch_map_task_(void *arg) {
-    auto *handler = static_cast<HistoryWebHandler*>(arg);
-    if (handler == nullptr) {
-      s_import_ready = false;
-      vTaskDelete(nullptr);
-      return;
-    }
-
-    if (!handler->build_import_epoch_map_()) {
-      handler->cleanup_import_state_();
-      handler->import_prepare_active_ = false;
-      s_import_ready = false;
-      ESP_LOGE(TAG, "Failed to build segment index for merge");
-      vTaskDelete(nullptr);
-      return;
-    }
-
-    handler->import_prepare_active_ = false;
-    s_import_ready = true;
-    ESP_LOGI(TAG, "Import epoch map ready");
-    vTaskDelete(nullptr);
-  }
-
-  // import_snapshot_ (~6,710 B = sizeof(SegmentSnapshot)) is allocated on first call
-  // to handle_import_begin_() and held until cleanup_import_state_() is called. If the
-  // import session is abandoned (browser closed), this allocation is held until the
-  // next /api/import/begin call or a reboot. This is accepted behaviour — the
-  // allocation is bounded and a single session at a time is the expected pattern.
-  // See Docs/decisions/SEC-ADR-001-residual-vulnerabilities.md RV-05 for rationale.
-  void handle_import_begin_(AsyncWebServerRequest *request,
-                            bool single_mode, int target_sensor) {
+  void handle_import_begin_(AsyncWebServerRequest *request, const char *path) const {
     if (!authenticate_management_(request)) return;
-
-    if (!HISTORY_IMPORT_AVAILABLE) {
-      send_json_error_(request, 409, "Import is not available in this firmware version");
-      return;
-    }
-
-    if (import_prepare_active_) {
-      send_json_error_(request, 409, "Import preparation already in progress");
-      return;
-    }
-
-    // Clean up any leftover import state.
-    cleanup_import_state_();
-    s_import_ready = false;
-
-    import_single_mode_ = single_mode;
-    import_target_sensor_ = target_sensor;
-
-    if (!single_mode) {
-      // Multi-sensor mode: erase all history (original behavior).
-      bool ok = clear_persisted_history_();
-      if (!ok) {
-        send_json_error_(request, 500, "Failed to clear history partition");
-        return;
-      }
-      import_meta_ = default_history_meta_();
-    }
-
-    import_snapshot_ = allocate_snapshot_();
-    if (import_snapshot_ == nullptr) {
-      cleanup_import_state_();
-      send_json_error_(request, 500, "Failed to allocate import buffer");
-      return;
-    }
-    std::memset(import_snapshot_, 0, sizeof(SegmentSnapshot));
-
-    import_active_ = true;
-    import_segments_written_ = 0;
-
-    if (single_mode) {
-      import_prepare_active_ = true;
-      BaseType_t created = xTaskCreate(import_epoch_map_task_, "imp_epoch",
-                                       8192, (void*)this, 5, nullptr);
-      if (created != pdPASS) {
-        import_prepare_active_ = false;
-        cleanup_import_state_();
-        std::string err = "{\"ok\":false,\"message\":\"Failed to create import task\"}";
-        auto *resp = request->beginResponse(500, "application/json", err.c_str());
-        add_common_headers_(resp);
-        request->send(resp);
-        return;
-      }
-      ESP_LOGI(TAG, "Import begun (single-sensor: %s) - epoch map queued",
-               devices[target_sensor].id);
-    } else {
-      s_import_ready = true;
-      ESP_LOGI(TAG, "Import begun (multi) - history partition cleared");
-    }
-
-    std::string body = "{\"ok\":true,\"status\":\"queued\"}";
-    auto *resp = request->beginResponse(200, "application/json", body.c_str());
-    add_common_headers_(resp);
-    request->send(resp);
-  }
-
-  void handle_import_data_(AsyncWebServerRequest *request,
-                           const char *path_data, bool do_write) {
-    if (!authenticate_management_(request)) return;
-
-    if (!s_import_ready) {
-      send_json_error_(request, 409, "Import not ready - poll /api/import/status");
-      return;
-    }
-
-    if (!import_active_ || import_snapshot_ == nullptr) {
-      send_json_error_(request, 409, "No import in progress. Call /api/import/begin first.");
-      return;
-    }
-
-    if (path_data == nullptr || path_data[0] == '\0') {
-      send_json_error_(request, 400, "No data in URL path");
-      return;
-    }
-
-    const char *d_param = path_data;
-
-    // Get current epoch for validation.
-    uint32_t now_epoch = 0;
-    {
-      time_t t = ::time(nullptr);
-      if (t > 1700000000) now_epoch = (uint32_t) t;
-    }
-
-    int accepted = 0;
-    int rejected = 0;
-
-    // Parse semicolon-delimited data lines from header.
-    // Each line: sensor_id,series,epoch,value
-    const char *pos = d_param;
-    while (pos != nullptr && *pos != '\0') {
-      // Extract one line (until ; or end).
-      char line[80] = {};
-      const char *sep = pos;
-      while (*sep != '\0' && *sep != ';') sep++;
-      size_t line_len = sep - pos;
-      if (line_len >= sizeof(line)) line_len = sizeof(line) - 1;
-      std::memcpy(line, pos, line_len);
-      line[line_len] = '\0';
-
-      // Advance past separator.
-      if (*sep == ';') pos = sep + 1;
-      else pos = sep;  // Stop at end.
-
-      // Skip empty lines.
-      if (line[0] == '\0') continue;
-
-      // Parse: sensor_id,series,epoch,value
-      char sid[32] = {};
-      char ser[8] = {};
-      unsigned int epoch = 0;
-      float value = 0.0f;
-      int parsed = sscanf(line, "%31[^,],%7[^,],%u,%f", sid, ser, &epoch, &value);
-
-      if (parsed < 3) { rejected++; continue; }
-
-      // Resolve sensor index.
-      int sensor_idx = -1;
-      for (int i = 0; i < NUM_DEVICES; i++) {
-        if (strcmp(devices[i].id, sid) == 0) { sensor_idx = i; break; }
-      }
-      if (sensor_idx < 0) { rejected++; continue; }
-
-      // Validate epoch.
-      if (epoch == 0 || (now_epoch > 0 && epoch > now_epoch + 86400)) {
-        rejected++; continue;
-      }
-
-      // Determine series.
-      bool is_temp = (strcmp(ser, "temp") == 0);
-      bool is_hum = (strcmp(ser, "hum") == 0);
-      if (!is_temp && !is_hum) { rejected++; continue; }
-
-      // Validate value ranges.
-      if (parsed >= 4) {
-        if (is_temp && (value < -50.0f || value > 80.0f)) { rejected++; continue; }
-        if (is_hum && (value < 0.0f || value > 100.0f)) { rejected++; continue; }
-      }
-
-      // Place into snapshot.
-      float store_value = (parsed >= 4) ? value : NAN;
-      if (is_temp) {
-        int idx = import_snapshot_->temp_counts[sensor_idx];
-        if (idx < PERSIST_POINTS_PER_SEGMENT) {
-          import_snapshot_->temp[sensor_idx][idx] = {epoch, store_value};
-          import_snapshot_->temp_counts[sensor_idx]++;
-          accepted++;
-        } else { rejected++; }
-      } else {
-        int idx = import_snapshot_->hum_counts[sensor_idx];
-        if (idx < PERSIST_POINTS_PER_SEGMENT) {
-          import_snapshot_->hum[sensor_idx][idx] = {epoch, store_value};
-          import_snapshot_->hum_counts[sensor_idx]++;
-          accepted++;
-        } else { rejected++; }
-      }
-    }
-
-    // If write flag is set, commit this snapshot to NVS.
-    int slot_written = -1;
-    if (do_write && accepted > 0) {
-
-      if (import_single_mode_ && import_target_sensor_ >= 0) {
-        // ── Single-sensor merge write ──
-        uint32_t hour_epoch = get_snapshot_hour_epoch_(import_target_sensor_);
-        int existing_slot = (hour_epoch > 0) ? find_epoch_slot_(hour_epoch) : -1;
-
-        nvs_handle_t handle;
-        if (open_history_nvs_(&handle, NVS_READWRITE)) {
-          if (existing_slot >= 0) {
-            // Merge into existing segment: read, overlay target sensor, write back.
-            SegmentSnapshot *existing = allocate_snapshot_();
-            if (existing != nullptr) {
-              if (load_snapshot_from_handle_(handle, existing_slot, existing)) {
-                int si = import_target_sensor_;
-                existing->temp_counts[si] = import_snapshot_->temp_counts[si];
-                existing->hum_counts[si] = import_snapshot_->hum_counts[si];
-                std::memcpy(existing->temp[si], import_snapshot_->temp[si],
-                            sizeof(existing->temp[si]));
-                std::memcpy(existing->hum[si], import_snapshot_->hum[si],
-                            sizeof(existing->hum[si]));
-                recalculate_snapshot_epochs_(existing);
-                existing->header.saved_at_epoch = now_epoch > 0 ? now_epoch
-                    : existing->header.last_epoch;
-
-                char key[12];
-                make_segment_key_(existing_slot, key, sizeof(key));
-                esp_err_t err = nvs_set_blob(handle, key, existing, sizeof(*existing));
-                if (err == ESP_OK) {
-                  nvs_commit(handle);
-                  import_segments_written_++;
-                  slot_written = existing_slot;
-                  if (existing->header.last_epoch > import_meta_.last_persist_epoch) {
-                    import_meta_.last_persist_epoch = existing->header.last_epoch;
-                  }
-                }
-              }
-              delete existing;
-            }
-          } else {
-            // New segment — no existing data at this hour. Write to next_slot.
-            finalize_import_snapshot_header_(now_epoch);
-            int slot = import_meta_.next_slot % PERSIST_SLOTS;
-            char key[12];
-            make_segment_key_(slot, key, sizeof(key));
-            esp_err_t err = nvs_set_blob(handle, key, import_snapshot_,
-                                          sizeof(*import_snapshot_));
-            if (err == ESP_OK) {
-              nvs_commit(handle);
-              import_meta_.last_written_slot = slot;
-              import_meta_.next_slot = (slot + 1) % PERSIST_SLOTS;
-              if (import_meta_.valid_segments < PERSIST_SLOTS) import_meta_.valid_segments++;
-              import_meta_.last_persist_epoch = import_snapshot_->header.last_epoch;
-              import_segments_written_++;
-              slot_written = slot;
-              // Add to epoch map so subsequent segments at this hour can merge.
-              if (hour_epoch > 0 && import_epoch_map_ != nullptr
-                  && import_epoch_map_size_ < PERSIST_SLOTS) {
-                import_epoch_map_[import_epoch_map_size_].hour_epoch = hour_epoch;
-                import_epoch_map_[import_epoch_map_size_].slot = (uint16_t) slot;
-                import_epoch_map_size_++;
-              }
-            }
-          }
-          nvs_close(handle);
-        }
-
-      } else {
-        // ── Multi-sensor write (original behavior) ──
-        finalize_import_snapshot_header_(now_epoch);
-
-        nvs_handle_t handle;
-        if (open_history_nvs_(&handle, NVS_READWRITE)) {
-          int slot = import_meta_.next_slot % PERSIST_SLOTS;
-          char key[12];
-          make_segment_key_(slot, key, sizeof(key));
-
-          esp_err_t err = nvs_set_blob(handle, key, import_snapshot_,
-                                        sizeof(*import_snapshot_));
-          if (err == ESP_OK) {
-            nvs_commit(handle);
-            import_meta_.last_written_slot = slot;
-            import_meta_.next_slot = (slot + 1) % PERSIST_SLOTS;
-            if (import_meta_.valid_segments < PERSIST_SLOTS) import_meta_.valid_segments++;
-            import_meta_.last_persist_epoch = import_snapshot_->header.last_epoch;
-            import_segments_written_++;
-            slot_written = slot;
-          }
-          nvs_close(handle);
-        }
-      }
-
-      // Clear snapshot for next segment.
-      std::memset(import_snapshot_, 0, sizeof(SegmentSnapshot));
-    }
-
-    // Send response.
-    auto *resp = request->beginResponseStream("application/json");
-    add_common_headers_(resp);
-    char num[64];
-    resp->print("{\"ok\":true,");
-    snprintf(num, sizeof(num), "\"accepted\":%d,\"rejected\":%d", accepted, rejected);
-    resp->print(num);
-    if (slot_written >= 0) {
-      snprintf(num, sizeof(num), ",\"slot\":%d", slot_written);
-      resp->print(num);
-    }
-    resp->print("}");
-    request->send(resp);
-  }
-
-  void handle_import_finish_(AsyncWebServerRequest *request) {
-    if (!authenticate_management_(request)) return;
-
-    if (import_prepare_active_) {
-      send_json_error_(request, 409, "Import preparation in progress - poll /api/import/status");
-      return;
-    }
-
-    if (!import_active_) {
-      send_json_error_(request, 409, "No import in progress");
-      return;
-    }
-
-    uint16_t segs = import_segments_written_;
-    bool was_single = import_single_mode_;
-
-    // Free working buffers (snapshot, epoch map).
-    if (import_snapshot_ != nullptr) {
-      delete import_snapshot_;
-      import_snapshot_ = nullptr;
-    }
-    if (import_epoch_map_ != nullptr) {
-      delete[] import_epoch_map_;
-      import_epoch_map_ = nullptr;
-    }
-    import_epoch_map_size_ = 0;
-
-    if (segs == 0) {
-      import_active_ = false;
-      import_single_mode_ = false;
-      import_target_sensor_ = -1;
-      import_prepare_active_ = false;
-      s_import_ready = false;
-      auto *resp = request->beginResponseStream("application/json");
-      add_common_headers_(resp);
-      resp->print("{\"ok\":true,\"segments_written\":0,\"message\":\"Import finished with no segments\"}");
-      request->send(resp);
-      return;
-    }
-
-    // Save the accumulated metadata to NVS.
-    nvs_handle_t handle;
-    if (!open_history_nvs_(&handle, NVS_READWRITE)) {
-      import_active_ = false;
-      import_single_mode_ = false;
-      import_target_sensor_ = -1;
-      import_prepare_active_ = false;
-      s_import_ready = false;
-      send_json_error_(request, 500, "Failed to open NVS to finalize metadata");
-      return;
-    }
-    bool meta_ok = save_history_meta_(handle, import_meta_);
-    nvs_close(handle);
-
-    if (!meta_ok) {
-      import_active_ = false;
-      import_single_mode_ = false;
-      import_target_sensor_ = -1;
-      import_prepare_active_ = false;
-      s_import_ready = false;
-      send_json_error_(request, 500, "Failed to write import metadata");
-      return;
-    }
-
-    // Restore newest segments into RAM so charts work immediately.
-    restore_from_nvs();
-
-    import_active_ = false;
-    import_single_mode_ = false;
-    import_target_sensor_ = -1;
-    import_prepare_active_ = false;
-    s_import_ready = false;
-
-    auto *resp = request->beginResponseStream("application/json");
-    add_common_headers_(resp);
-    char num[64];
-    resp->print("{\"ok\":true,");
-    snprintf(num, sizeof(num), "\"segments_written\":%u,", (unsigned) segs);
-    resp->print(num);
-    if (was_single) {
-      resp->print("\"mode\":\"single\",");
-    }
-    resp->print("\"message\":\"Import complete, history restored to RAM\"}");
-    request->send(resp);
-    ESP_LOGI(TAG, "Import finished (%s) — %u segments written, RAM restored",
-             was_single ? "single-sensor merge" : "multi-sensor replace",
-             (unsigned) segs);
-  }
-
-
-  void handle_device_key_count_(AsyncWebServerRequest *request, const std::string &device_id) const {
-    if (!authenticate_management_(request)) return;
-    const int persist_index = dev3_persist_index_of_(device_id.c_str());
-    if (persist_index < 0) {
+    const char *slash = strchr(path, '/');
+    const size_t size = slash != nullptr ? (size_t) (slash - path) : strlen(path);
+    if (size > DEVICE_ID_MAX_LEN) {
       send_json_error_(request, 404, "Unknown device");
       return;
     }
-    if (!dev3_lock_(0)) { send_json_error_(request, 409, "History store busy", 30); return; }
-    const char *id = PERSIST_DEVICE_IDS[persist_index];
-    const NvsKey meta3 = device3_meta_key_(id);
-    unsigned counts[5] = {};
-    nvs_handle_t handle;
-    esp_err_t err = nvs_open_from_partition(HISTORY_PARTITION_LABEL, HISTORY_NAMESPACE, NVS_READONLY, &handle);
-    if (err == ESP_OK) {
-      size_t reads = 0;
-      nvs_iterator_t iterator = nullptr;
-      err = nvs_entry_find_in_handle(handle, NVS_TYPE_ANY, &iterator);
-      while (err == ESP_OK) {
-        nvs_entry_info_t info;
-        err = nvs_entry_info(iterator, &info);
-        maybe_yield_nvs_scan_(++reads);
-        if (err != ESP_OK) break;
-        ++counts[dev3_delete_key_class_(info.key, meta3.s)];
-        err = nvs_entry_next(&iterator);
-      }
-      nvs_release_iterator(iterator);
-      nvs_close(handle);
-    }
-    dev3_unlock_();
-    if (err != ESP_ERR_NVS_NOT_FOUND && err != ESP_OK) {
-      send_json_error_(request, 500, "NVS read failed");
+    char id[DEVICE_ID_MAX_LEN + 1];
+    memcpy(id, path, size);
+    id[size] = '\0';
+    const int p = dev3_persist_index_of_(id);
+    if (p < 0) {
+      send_json_error_(request, 404, "Unknown device");
       return;
     }
+    const int device_index = find_device_index_(PERSIST_DEVICE_IDS[p]);
+    const char *key = slash != nullptr ? slash + 1 : "";
+    int metric_index = -1;
+    if (device_index >= 0) {
+      for (int m = 0; m < devices[device_index].metric_count; m++) {
+        if (strcmp(key, devices[device_index].metric_defs[m].key) == 0) {
+          metric_index = m;
+          break;
+        }
+      }
+    }
+    const int row = dev3_row_of_metric_(device_index, metric_index);
+    if (row < 0 || row >= PERSIST_METRIC_COUNTS[p]) {
+      send_json_error_(request, 404, "Unknown metric");
+      return;
+    }
+    switch (dev3_import_admit_(p, metric_index, row)) {
+      case DEV3_ADMIT_OK: break;
+      case DEV3_ADMIT_CLOCK: send_json_error_(request, 409, "Clock not set"); return;
+      case DEV3_ADMIT_RESERVED: send_json_error_(request, 409, "Delete in progress"); return;
+      case DEV3_ADMIT_IMPORTING: send_json_error_(request, 409, "Import in progress"); return;
+      case DEV3_ADMIT_LOCKED: send_json_error_(request, 409, "History store busy", 30); return;
+      case DEV3_ADMIT_MIGRATION: send_json_error_(request, 409, "Migration not done"); return;
+      default: send_json_error_(request, 404, "Unknown device"); return;
+    }
+    const Dev3ImportStatus status = dev3_import_get_(nullptr, nullptr);
+    char body[160];
+    snprintf(body, sizeof(body), "{\"ok\":true,\"device_id\":\"%s\",\"metric\":\"%s\",\"state\":\"open\",\"session\":%u}",
+             id, key, (unsigned) status.session);
+    auto *resp = request->beginResponse(202, "application/json", std::string(body));
+    add_common_headers_(resp);
+    request->send(resp);
+    schedule_import_();
+  }
 
-    httpd_req_t *raw_req = static_cast<httpd_req_t *>(*request);
-    httpd_resp_set_type(raw_req, "application/json");
-    httpd_resp_set_hdr(raw_req, "Cache-Control", "no-store");
-    char chunk[160];
-    int chunk_pos = snprintf(chunk, sizeof(chunk),
-                             "{\"ok\":true,\"device\":\"%s\",\"d3\":%u,\"ds\":%u,\"dm\":%u,\"m3\":%u,\"total\":%u}",
-                             id, counts[1], counts[2], counts[3], counts[4],
-                             counts[1] + counts[2] + counts[3] + counts[4]);
-    err = flush_chunk_buffer_(raw_req, chunk, &chunk_pos);
-    finalize_chunked_response_(raw_req, "Device key count", err);
+  void handle_import_data_(AsyncWebServerRequest *request, const char *path) const {
+    if (!authenticate_management_(request)) return;
+    const char *data = nullptr;
+    const uint32_t session = dev3_import_session_of_(path, &data);
+    if (data == nullptr) {
+      // A malformed session number still has a data component to validate.
+      const char *slash = strchr(path, '/');
+      data = slash != nullptr ? slash + 1 : "";
+    }
+    int queued = 0;
+    switch (dev3_import_push_(session, data, (uint32_t) now_ms_(), &queued)) {
+      case DEV3_PUSH_BAD: send_json_error_(request, 400, "Bad data"); return;
+      case DEV3_PUSH_NONE: send_json_error_(request, 409, "No import"); return;
+      case DEV3_PUSH_FULL: send_json_error_(request, 409, "Import queue full", 1); return;
+      default: break;
+    }
+    char body[64];
+    snprintf(body, sizeof(body), "{\"ok\":true,\"queued\":%d}", queued);
+    auto *resp = request->beginResponse(200, "application/json", std::string(body));
+    add_common_headers_(resp);
+    request->send(resp);
+  }
+
+  void handle_import_finish_(AsyncWebServerRequest *request, const char *path) const {
+    if (!authenticate_management_(request)) return;
+    const char *rest = nullptr;
+    const uint32_t session = dev3_import_session_of_(path, &rest);
+    if (rest != nullptr || !dev3_import_finish_(session)) {
+      send_json_error_(request, 409, "No import");
+      return;
+    }
+    auto *resp = request->beginResponse(202, "application/json", "{\"ok\":true,\"state\":\"finishing\"}");
+    add_common_headers_(resp);
+    request->send(resp);
+  }
+
+  void handle_import_status_(AsyncWebServerRequest *request) const {
+    uint32_t queued;
+    const Dev3ImportStatus status = dev3_import_get_(nullptr, &queued);
+    const char *id = "";
+    const char *key = "";
+    if (status.persist_index >= 0 && status.persist_index < PERSIST_DEVICE_COUNT) {
+      id = PERSIST_DEVICE_IDS[status.persist_index];
+      const int device_index = find_device_index_(id);
+      if (device_index >= 0 && status.metric_index >= 0 && status.metric_index < devices[device_index].metric_count) {
+        key = devices[device_index].metric_defs[status.metric_index].key;
+      }
+    }
+    char body[384];
+    snprintf(body, sizeof(body), "{\"state\":\"%s\",\"device\":\"%s\",\"metric\":\"%s\",\"session\":%u,\"queued\":%u,"
+             "\"written\":%u,\"kept\":%u,\"invalid\":%u,\"span\":%u,\"full\":%u,\"room\":%u,\"stack_free\":%u}",
+             dev3_import_state_name_(status.state), id, key, (unsigned) status.session, (unsigned) queued,
+             (unsigned) status.written, (unsigned) status.kept, (unsigned) status.invalid, (unsigned) status.span,
+             (unsigned) status.full, (unsigned) status.room, (unsigned) status.stack_free);
+    auto *resp = request->beginResponse(200, "application/json", std::string(body));
+    resp->addHeader("Cache-Control", "no-store");
+    add_common_headers_(resp);
+    request->send(resp);
+  }
+
+  void handle_device_key_count_(AsyncWebServerRequest *request, const std::string &device_id) const {
+    if (!authenticate_management_(request)) return;
+    const int p = dev3_persist_index_of_(device_id.c_str());
+    if (p < 0) {
+      send_json_error_(request, 404, "Unknown device");
+      return;
+    }
+    switch (dev3_count_admit_(p)) {
+      case DEV3_COUNT_LOCKED: send_json_error_(request, 409, "History store busy", 30); return;
+      case DEV3_COUNT_BUSY: send_json_error_(request, 409, "Count in progress"); return;
+      default: break;
+    }
+    char body[128];
+    snprintf(body, sizeof(body), "{\"ok\":true,\"device_id\":\"%s\",\"state\":\"scheduled\"}", PERSIST_DEVICE_IDS[p]);
+    auto *resp = request->beginResponse(202, "application/json", std::string(body));
+    add_common_headers_(resp);
+    request->send(resp);
+    schedule_key_count_(p);
   }
 
   void handle_storage_stats_(AsyncWebServerRequest *request) const {
@@ -7629,17 +7701,27 @@ class HistoryWebHandler : public AsyncWebHandler {
              dev3_view_name_(mig_view), (unsigned) mig.old_segments, (unsigned) mig.old_unreadable, (unsigned) mig.no_room);
     append(num);
     snprintf(num, sizeof(num),
-             "\"points\":%u,\"dropped\":%u,\"invalid\":%u,\"occupied\":%u,",
-             (unsigned) mig.points, (unsigned) mig.dropped, (unsigned) mig.invalid, (unsigned) mig.occupied);
+             "\"points\":%u,\"dropped\":%u,\"invalid\":%u,\"occupied\":%u,\"span\":%u,",
+             (unsigned) mig.points, (unsigned) mig.dropped, (unsigned) mig.invalid, (unsigned) mig.occupied, (unsigned) mig.span);
     append(num);
     snprintf(num, sizeof(num), "\"started\":%u,\"finished\":%u},",
              (unsigned) mig.started_epoch, (unsigned) mig.finished_epoch);
     append(num);
     const Dev3DeleteStatus deletion = dev3_delete_get_(nullptr);
     const int p = deletion.persist_index;
-    snprintf(num, sizeof(num), "\"delete\":{\"state\":\"%s\",\"device\":\"%s\",\"erased\":%u,\"failed\":%u,\"finished\":%u},\"devices\":[",
+    snprintf(num, sizeof(num), "\"delete\":{\"state\":\"%s\",\"device\":\"%s\",\"erased\":%u,\"failed\":%u,\"finished\":%u,\"stack_free\":%u},",
              dev3_delete_state_name_(deletion.state), p >= 0 && p < PERSIST_DEVICE_COUNT ? PERSIST_DEVICE_IDS[p] : "*",
-             (unsigned) deletion.erased, (unsigned) deletion.failed, (unsigned) deletion.finished_epoch);
+             (unsigned) deletion.erased, (unsigned) deletion.failed, (unsigned) deletion.finished_epoch,
+             (unsigned) deletion.stack_free);
+    append(num);
+    const Dev3KeyCount keys = dev3_keys_get_();
+    const int counted = keys.persist_index;
+    snprintf(num, sizeof(num), "\"keys\":{\"state\":\"%s\",\"device\":\"%s\",\"d3\":%u,\"ds\":%u,\"dm\":%u,\"m3\":%u,",
+             dev3_count_state_name_(keys.state), counted >= 0 && counted < PERSIST_DEVICE_COUNT ? PERSIST_DEVICE_IDS[counted] : "",
+             (unsigned) keys.d3, (unsigned) keys.ds, (unsigned) keys.dm, (unsigned) keys.m3);
+    append(num);
+    snprintf(num, sizeof(num), "\"total\":%u,\"finished\":%u,\"stack_free\":%u},\"devices\":[",
+             (unsigned) (keys.d3 + keys.ds + keys.dm + keys.m3), (unsigned) keys.finished_epoch, (unsigned) keys.stack_free);
     append(num);
     for (int i = 0; i < PERSIST_DEVICE_COUNT; i++) {
       const Dev3Status st = dev3_status_get_(i);
@@ -7655,9 +7737,9 @@ class HistoryWebHandler : public AsyncWebHandler {
                (unsigned) (st.has_meta ? st.newest_window * DEV3_WINDOW_SECONDS : 0), (unsigned) st.restored);
       append(num);
       snprintf(num, sizeof(num),
-               "\"writes_ok\":%u,\"writes_skipped\":%u,\"writes_failed\":%u,\"rejected\":%u,\"last_ms\":%u}",
+               "\"writes_ok\":%u,\"writes_skipped\":%u,\"writes_failed\":%u,\"rejected\":%u,\"span\":%u,\"last_ms\":%u}",
                (unsigned) st.writes_ok, (unsigned) st.writes_skipped, (unsigned) st.writes_failed,
-               (unsigned) st.rejected, (unsigned) st.last_ms);
+               (unsigned) st.rejected, (unsigned) st.span, (unsigned) st.last_ms);
       append(num);
     }
     append("]}}");
@@ -8583,7 +8665,7 @@ static void register_history_handler(
              i, devices[i].name, devices[i].id);
   }
   ESP_LOGI(TAG, "  management -> POST /api/reboot, POST /api/delete-data (Basic auth)");
-  ESP_LOGI(TAG, "  import     -> POST /api/import/{begin,segment,finish} (Basic auth)");
+  ESP_LOGI(TAG, "  import     -> POST /api/import/{begin/<id>/<metric>,d/<n>/<data>,finish/<n>} (Basic auth); GET /api/import/status");
   ESP_LOGI(TAG, "  storage    -> GET /api/storage-stats");
   ESP_LOGI(TAG, "  status     -> GET /api/status");
   ESP_LOGI(TAG, "  manifest -> GET /api/manifest (v2)");

@@ -39,7 +39,7 @@
 // resolution with fallback to legacy /history/{id}/temp and /history/{id}/hum.
 
 var App = window.App || (window.App = {});
-App.version = 'v7.7.2.3';
+App.version = 'v7.7.3.1';
 App.Config = App.Config || {};
 App.State = App.State || {};
 App.Util = App.Util || {};
@@ -1883,6 +1883,15 @@ function applyStorageStats(data) {
   }
 }
 
+var _deleteInFlight = false;
+
+function setDeleteInFlight(active) {
+  _deleteInFlight = active;
+  document.querySelectorAll('#st-devices button[data-delete-device]').forEach(function(button) {
+    button.disabled = active;
+  });
+}
+
 function renderStorageDevices(v3) {
   var el = document.getElementById('st-devices');
   if (!el) return;
@@ -1898,14 +1907,19 @@ function renderStorageDevices(v3) {
       return '<td>' + escHtml(String(value)) + '</td>';
     });
     return '<tr>' + cells.join('') + '<td><button type="button" data-delete-device="' +
-      escAttr(device.id) + '">Delete</button></td></tr>';
+      escAttr(device.id) + '"' + (_deleteInFlight ? ' disabled' : '') + '>Delete</button></td></tr>';
   });
   el.innerHTML = '<table><thead><tr><th>Device</th><th>Stored range</th><th>Result</th>' +
     '<th>Evicted</th><th>Action</th></tr></thead><tbody>' + rows.join('') + '</tbody></table>';
 }
 
 function deleteDeviceHistory(deviceId) {
-  if (!confirm('Delete stored history for ' + deviceId + '?')) return;
+  if (_deleteInFlight) return;
+  setDeleteInFlight(true);
+  if (!confirm('Delete stored history for ' + deviceId + '?')) {
+    setDeleteInFlight(false);
+    return;
+  }
   var auth = isAuthenticated() ? Promise.resolve(true) : requestAuth('history deletion');
   return auth.then(function(granted) {
     if (!granted || !isAuthenticated()) {
@@ -1923,6 +1937,8 @@ function deleteDeviceHistory(deviceId) {
     });
   }).catch(function(err) {
     document.getElementById('st-delete-status').textContent = 'Delete failed: ' + err.message;
+  }).finally(function() {
+    setDeleteInFlight(false);
   });
 }
 
@@ -1942,8 +1958,7 @@ function pollDeleteResult(deviceId, attempt) {
       var statusEl = document.getElementById('st-delete-status');
       if (result.state === 'done') {
         statusEl.textContent = 'Deleted the history of ' + deviceId + ' (' + result.erased + ' keys).';
-        resetHistoryVisuals();
-        return;
+        return reloadDeviceHistory(deviceId);
       }
       if (result.state === 'failed') {
         statusEl.textContent = 'Delete of ' + deviceId + ' failed after ' + result.erased +
@@ -2000,9 +2015,7 @@ function loadStorageStats(attempt) {
 
 var importState = {
   active: false,
-  startedAt: 0,
-  mode: '',        // 'multi' or 'single'
-  targetSensor: '' // sensor ID for single mode
+  startedAt: 0
 };
 var pollingLiveIntervalId = null;
 var pollingDeviceIntervalId = null;
@@ -2364,237 +2377,167 @@ function importHistoryData() {
 function processImportFile(csvText, fileName) {
   var statusEl = document.getElementById('mgmt-status');
   if (statusEl) statusEl.textContent = 'Parsing CSV...';
-
-  var result = parseImportCsv(csvText, fileName);
+  var result = parseImportCsv(csvText);
   if (result.error) {
     if (statusEl) statusEl.textContent = 'Import error: ' + result.error;
     return;
   }
-
-  if (result.points.length === 0) {
-    if (statusEl) statusEl.textContent = 'No valid data points found in file';
+  if (!result.sessions.length) {
+    if (statusEl) statusEl.textContent = 'No importable points found in file';
     return;
   }
 
-  // Build segments from points.
-  var batches = buildImportSegments(result.points);
-
-  // Determine import mode: single-sensor or multi-sensor.
-  var sensorNames = {};
-  result.points.forEach(function(p) { sensorNames[p.sensor] = true; });
-  var sensorIds = Object.keys(sensorNames);
-  var isSingle = (sensorIds.length === 1);
-  var targetSensorId = isSingle ? sensorIds[0] : '';
-
-  var estimate = estimateImportDuration(batches.length);
-  var msg = 'Import ' + result.points.length + ' data points (' + batches.length +
-    ' batches) for sensor(s): ' + sensorIds.join(', ') +
-    '.\nApproximate time: ~' + estimate.label + ' (' + estimate.mode + ').\n\n';
-
-  if (isSingle) {
-    msg += 'This will replace history for ' + targetSensorId + ' only.\n' +
-      'Data from other sensors will be preserved.\nContinue?';
-  } else {
-    msg += 'This will REPLACE ALL existing history. Continue?';
-  }
-
-  if (!confirm(msg)) {
+  var count = result.sessions.reduce(function(total, session) { return total + session.points.length; }, 0);
+  var names = result.sessions.map(function(session) { return session.device + '/' + session.metric; });
+  var message = 'Import ' + count + ' points of ' + fileName + ' in ' + names.length + ' series: ' + names.join(', ') +
+    '.\nPoints the board already holds keep their values; nothing is erased.';
+  if (result.skipped.length) message += '\nSkipped (not stored on this board): ' + result.skipped.join(', ') + '.';
+  if (!confirm(message + '\nContinue?')) {
     if (statusEl) statusEl.textContent = 'Import cancelled';
     return;
   }
-
-  executeImport(batches, statusEl, isSingle ? 'single' : 'multi', targetSensorId);
+  return executeImport(result.sessions, statusEl);
 }
 
-function parseImportCsv(csvText, fileName) {
-  var lines = csvText.split(/\r?\n/).filter(function(l) { return l.trim() !== ''; });
-  if (lines.length < 2) return { error: 'File too short (need header + data)', points: [] };
-
-  var header = lines[0].split(',').map(function(h) { return h.trim().toLowerCase(); });
-  var tsIdx = header.indexOf('timestamp');
-  if (tsIdx < 0) return { error: 'Missing "timestamp" column in header', points: [] };
-
-  // Detect format: single-sensor or merged.
-  var detection = detectImportColumns(header, fileName);
-  if (detection.error) {
-    return { error: detection.error, points: [] };
-  }
-  var sensorColumns = detection.results;
-  if (sensorColumns.length === 0) {
-    return { error: 'Could not find temp_c / humidity_pct columns in header', points: [] };
-  }
-
-  var points = [];
-  var rejected = 0;
-  var now = Math.floor(Date.now() / 1000);
-
-  for (var i = 1; i < lines.length; i++) {
-    var cols = lines[i].split(',');
-    var epochRaw = parseInt(cols[tsIdx], 10);
-    if (!isFinite(epochRaw) || epochRaw < 946684800) { rejected++; continue; }  // Before year 2000
-    if (epochRaw > now + 86400) { rejected++; continue; }  // More than 1 day in future
-
-    for (var s = 0; s < sensorColumns.length; s++) {
-      var sc = sensorColumns[s];
-      var tempStr = (sc.tempIdx >= 0 && sc.tempIdx < cols.length) ? cols[sc.tempIdx].trim() : '';
-      var humStr = (sc.humIdx >= 0 && sc.humIdx < cols.length) ? cols[sc.humIdx].trim() : '';
-
-      var tempVal = parseFloat(tempStr);
-      var humVal = parseFloat(humStr);
-      var hasTemp = isFinite(tempVal) && tempVal > -50 && tempVal < 80;
-      var hasHum = isFinite(humVal) && humVal >= 0 && humVal <= 100;
-
-      if (hasTemp) {
-        points.push({ sensor: sc.sensorId, series: 'temp', epoch: epochRaw, value: tempVal });
+function importStoredSeries(manifest) {
+  var stored = new Map();
+  if (!manifest) return stored;
+  var historyKeys = new Set((manifest.metrics || []).filter(function(metric) {
+    return metric.history === true;
+  }).map(function(metric) { return metric.key; }));
+  (manifest.sensors || []).forEach(function(sensor) {
+    if (sensor.category !== 'environmental' && sensor.category !== 'network') return;
+    (sensor.measurements || []).forEach(function(metric) {
+      if (metric.history === true || historyKeys.has(metric.key)) {
+        stored.set(sensor.id + '/' + metric.key, { device: sensor.id, metric: metric.key });
       }
-      if (hasHum) {
-        points.push({ sensor: sc.sensorId, series: 'hum', epoch: epochRaw, value: humVal });
-      }
-    }
-  }
-
-  // Sort by epoch.
-  points.sort(function(a, b) { return a.epoch - b.epoch; });
-
-  return { points: points, rejected: rejected, error: null };
-}
-
-function estimateImportDuration(batchCount) {
-  var isCloudflarePath = (!IS_FILE_MODE && window.location.protocol === 'https:') || /^https:/i.test(ESP_HOST);
-  var secondsPerBatch = isCloudflarePath ? 1.9 : 1.25;
-  var baseSeconds = isCloudflarePath ? 8 : 6;
-  var totalSeconds = Math.max(8, Math.round(baseSeconds + (batchCount * secondsPerBatch)));
-  return {
-    seconds: totalSeconds,
-    label: formatDurationLabel(totalSeconds),
-    mode: isCloudflarePath ? 'Cloudflare / remote access estimate' : 'LAN / direct access estimate'
-  };
-}
-
-function formatDurationLabel(totalSeconds) {
-  totalSeconds = Math.max(0, Math.round(totalSeconds || 0));
-  var minutes = Math.floor(totalSeconds / 60);
-  var seconds = totalSeconds % 60;
-  if (minutes <= 0) return seconds + ' sec';
-  if (seconds === 0) return minutes + ' min';
-  return minutes + ' min ' + seconds + ' sec';
-}
-
-function detectSensorIdFromImportFileName(fileName) {
-  var knownSensors = (typeof SENSORS !== 'undefined') ? SENSORS : [];
-  var normalized = sensorSlug((fileName || '').replace(/\.[^.]+$/, ''));
-  if (!normalized) return '';
-
-  var candidates = [];
-  for (var si = 0; si < knownSensors.length; si++) {
-    var sensor = knownSensors[si];
-    var checks = [
-      sensorSlug(sensor && sensor.id),
-      sensorSlug(sensor && sensor.name),
-      sensorSlug(getExportSensorPrefix(sensor))
-    ].filter(Boolean);
-
-    for (var ci = 0; ci < checks.length; ci++) {
-      var token = checks[ci];
-      if (normalized.indexOf(token) >= 0) {
-        candidates.push(sensor.id);
-        break;
-      }
-    }
-  }
-
-  if (candidates.length === 1) return candidates[0];
-  return '';
-}
-
-function detectImportColumns(header, fileName) {
-  var results = [];
-
-  // Check for single-sensor legacy format: temp_c, humidity_pct directly.
-  var tempIdx = header.indexOf('temp_c');
-  var humIdx = header.indexOf('humidity_pct');
-  if (tempIdx >= 0 || humIdx >= 0) {
-    // Check if there are prefixed columns too (merged format or new single-sensor export).
-    var hasPrefixed = false;
-    for (var h = 0; h < header.length; h++) {
-      if (header[h].match(/^.+_temp_c$/)) { hasPrefixed = true; break; }
-    }
-
-    if (!hasPrefixed) {
-      var detectedSensorId = detectSensorIdFromImportFileName(fileName);
-      if (!detectedSensorId) {
-        return {
-          results: [],
-          error: 'Legacy single-sensor CSV detected (temp_c/humidity_pct), but the sensor could not be identified from the file name. Re-export from the updated dashboard or rename the file to include the sensor name (for example: outside, office, first_floor).'
-        };
-      }
-      results.push({ sensorId: detectedSensorId, tempIdx: tempIdx, humIdx: humIdx });
-      return { results: results, error: null };
-    }
-  }
-
-  // Check for prefixed format: {prefix}_temp_c, {prefix}_humidity_pct
-  var knownSensors = (typeof SENSORS !== 'undefined') ? SENSORS : [];
-  for (var si = 0; si < knownSensors.length; si++) {
-    var prefix = getExportSensorPrefix(knownSensors[si]).toLowerCase();
-    var ti = header.indexOf(prefix + '_temp_c');
-    var hi = header.indexOf(prefix + '_humidity_pct');
-    if (ti >= 0 || hi >= 0) {
-      results.push({ sensorId: knownSensors[si].id, tempIdx: ti, humIdx: hi });
-    }
-  }
-
-  return { results: results, error: null };
-}
-
-function buildImportSegments(points) {
-  // Group points into 1-hour segments aligned to hour boundaries.
-  // Each segment contains up to 4 points per sensor per series.
-  // Each segment is split into URL-path-safe batches (max ~250 chars of data per batch)
-  // to fit within the ESP32 URL buffer limit (512 bytes with /api/import/d/ prefix).
-  var segmentMap = {};
-
-  points.forEach(function(p) {
-    var hourEpoch = p.epoch - (p.epoch % 3600);
-    if (!segmentMap[hourEpoch]) segmentMap[hourEpoch] = [];
-    segmentMap[hourEpoch].push(p);
-  });
-
-  var hourKeys = Object.keys(segmentMap).map(Number).sort(function(a, b) { return a - b; });
-  var batches = [];
-
-  hourKeys.forEach(function(hourEpoch) {
-    var segPoints = segmentMap[hourEpoch];
-    var counts = {};
-    var lines = [];
-    segPoints.forEach(function(p) {
-      var countKey = p.sensor + ',' + p.series;
-      if (!counts[countKey]) counts[countKey] = 0;
-      if (counts[countKey] >= 4) return;
-      counts[countKey]++;
-      lines.push(p.sensor + ',' + p.series + ',' + p.epoch + ',' + p.value.toFixed(2));
     });
-
-    // Split lines into batches that fit in ~440 chars (leaves room for URL path + params).
-    var currentBatch = [];
-    var currentLen = 0;
-    for (var i = 0; i < lines.length; i++) {
-      var lineLen = lines[i].length + 1;  // +1 for semicolon separator
-      if (currentLen + lineLen > 250 && currentBatch.length > 0) {
-        batches.push({ data: currentBatch.join(';'), pointCount: currentBatch.length, isLast: false });
-        currentBatch = [];
-        currentLen = 0;
-      }
-      currentBatch.push(lines[i]);
-      currentLen += lineLen;
-    }
-    if (currentBatch.length > 0) {
-      // Mark the last batch of this hourly segment with write flag.
-      batches.push({ data: currentBatch.join(';'), pointCount: currentBatch.length, isLast: true });
-    }
   });
+  return stored;
+}
 
-  return batches;
+function resolveImportColumn(column, metricKeys) {
+  if (column.endsWith('_temp_f') || column.endsWith('_dewpoint_c')) return null;
+  var suffix = column.endsWith('_temp_c') ? '_temp_c' : column.endsWith('_humidity_pct') ? '_humidity_pct' : '';
+  if (suffix) {
+    return { device: column.slice(0, -suffix.length), metric: suffix === '_temp_c' ? 'temp' : 'hum' };
+  }
+  var key = metricKeys.find(function(metric) { return column.endsWith('_' + metric); });
+  return key ? { device: column.slice(0, -key.length - 1), metric: key } : null;
+}
+
+function formatImportValue(text) {
+  var value = text.trim();
+  if (value === '') return '';
+  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(value)) return null;
+  var number = Number(value);
+  return Number.isFinite(Math.fround(number)) ? String(number) : null;
+}
+
+function parseImportCsv(csvText) {
+  var lines = csvText.split(/\r?\n/).map(function(line, index) {
+    return { text: line, number: index + 1 };
+  }).filter(function(line) { return line.text.trim() !== ''; });
+  var result = { error: null, sessions: [], skipped: [] };
+  if (lines.length < 2) {
+    result.error = 'File too short (need header + data)';
+    return result;
+  }
+
+  function columns(text) {
+    var fields = [];
+    var start = 0;
+    var quoted = false;
+    for (var i = 0; i < text.length; i++) {
+      if (text[i] === '"') quoted = !quoted;
+      if (text[i] === ',' && !quoted) {
+        fields.push(text.slice(start, i));
+        start = i + 1;
+      }
+    }
+    fields.push(text.slice(start));
+    return fields.map(function(field) {
+      var trimmed = field.trim();
+      if (trimmed.startsWith('"') && trimmed.endsWith('"')) return trimmed.slice(1, -1).replace(/""/g, '"');
+      return trimmed;
+    });
+  }
+
+  var manifest = window._manifest;
+  var stored = importStoredSeries(manifest);
+  var metricKeys = Array.from(new Set(Array.from(stored.values()).map(function(series) { return series.metric; })
+    .concat((manifest && manifest.metrics || []).map(function(metric) { return metric.key; }))));
+  metricKeys.sort(function(a, b) { return b.length - a.length; });
+  var exportIds = new Map();
+  stored.forEach(function(series) { exportIds.set(sensorSlug(series.device), series.device); });
+  var seriesByName = new Map();
+  var skipped = new Set();
+
+  function append(device, metric, epoch, text, allowEmpty) {
+    if (!/^\d{1,10}$/.test(epoch) || Number(epoch) > 4294967295) return;
+    var value = formatImportValue(text);
+    if (value === null || (!allowEmpty && value === '')) return;
+    var name = device + '/' + metric;
+    if (!stored.has(name)) {
+      skipped.add(name);
+      return;
+    }
+    if (!seriesByName.has(name)) seriesByName.set(name, { device: device, metric: metric, points: [] });
+    seriesByName.get(name).points.push([Number(epoch), value]);
+  }
+
+  var header = columns(lines[0].text).map(function(column) { return column.toLowerCase(); });
+  var longFormat = header.join(',') === 'device,metric,epoch,value';
+  if (longFormat) {
+    for (var n = 1; n < lines.length; n++) {
+      var row = columns(lines[n].text);
+      if (row.length !== 4 || !row[0] || !row[1]) {
+        result.error = 'Line ' + lines[n].number + ' is not device,metric,epoch,value';
+        return result;
+      }
+      append(row[0], row[1], row[2], row[3], true);
+    }
+  } else {
+    var timestamp = header.indexOf('timestamp');
+    if (timestamp < 0) {
+      result.error = 'Missing "timestamp" column or a device,metric,epoch,value header';
+      return result;
+    }
+    var wide = header.map(function(column) { return resolveImportColumn(column, metricKeys); });
+    if (!wide.some(function(series) {
+      return series && stored.has(exportIds.get(series.device) + '/' + series.metric);
+    })) {
+      result.error = 'No column of a stored metric in the header';
+      return result;
+    }
+    lines.slice(1).forEach(function(line) {
+      var row = columns(line.text);
+      wide.forEach(function(series, index) {
+        if (!series || !row[index] || !row[timestamp]) return;
+        var device = exportIds.get(series.device) || series.device;
+        append(device, series.metric, row[timestamp], row[index], false);
+      });
+    });
+  }
+  result.sessions = Array.from(seriesByName.keys()).sort().map(function(name) { return seriesByName.get(name); });
+  result.skipped = Array.from(skipped).sort();
+  return result;
+}
+
+function buildImportDataPaths(number, points) {
+  var prefix = '/api/import/d/' + number + '/';
+  var paths = [];
+  var path = prefix;
+  points.slice().sort(function(a, b) { return a[0] - b[0]; }).forEach(function(point) {
+    var item = point[0] + ',' + point[1];
+    if (path.length > prefix.length && path.length + 1 + item.length >= 480) {
+      paths.push(path);
+      path = prefix;
+    }
+    path += (path.length === prefix.length ? '' : ';') + item;
+  });
+  if (path.length > prefix.length) paths.push(path);
+  return paths;
 }
 
 function safeJsonResponse(r) {
@@ -2606,187 +2549,144 @@ function safeJsonResponse(r) {
   });
 }
 
-function waitForImportReady(statusEl, targetSensorId) {
-  var maxAttempts = 80;
-  var intervalMs = 250;
-  var attempt = 0;
-
-  function poll() {
-    attempt++;
-    if (statusEl) {
-      var scope = targetSensorId ? (' for ' + targetSensorId) : '';
-      statusEl.textContent = 'Waiting for import readiness' + scope +
-        '... (' + attempt + '/' + maxAttempts + ')';
-    }
-
-    return authFetch(ESP_HOST + '/api/import/status', { cache: 'no-store' })
-      .then(safeJsonResponse)
-      .then(function(data) {
-        if (data && data.ready === true) return;
-        if (attempt >= maxAttempts) {
-          throw new Error('Import not ready in time - poll /api/import/status and retry');
-        }
-        return delay(intervalMs).then(poll);
-      })
-      .catch(function(err) {
-        if (attempt >= maxAttempts) throw err;
-        return delay(intervalMs).then(poll);
-      });
+async function importPost(path) {
+  var controller = new AbortController();
+  var timer = setTimeout(function() { controller.abort(); }, 60000);
+  try {
+    var response = await authFetch(ESP_HOST + path, {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'a=1',
+      signal: controller.signal
+    });
+    var body = await response.json().catch(function() { return null; });
+    if (!body || typeof body !== 'object' || Array.isArray(body)) body = null;
+    return {
+      ok: response.ok,
+      status: response.status,
+      body: body,
+      message: (body && body.message) || 'HTTP ' + response.status
+    };
+  } finally {
+    clearTimeout(timer);
   }
-
-  return poll();
 }
 
-function executeImport(batches, statusEl, importMode, targetSensorId) {
+async function importPostData(path, statusEl, attempt) {
+  var result = await importPost(path);
+  if (result.status === 409 && result.message === 'Import queue full' && attempt < 300) {
+    if (statusEl) statusEl.textContent = 'Import queue full; sending the request again...';
+    await delay(1000);
+    return importPostData(path, statusEl, attempt + 1);
+  }
+  if (!result.ok) throw new Error(result.message);
+  if (!result.body) throw new Error('data request: a malformed answer (not JSON)');
+  return result.body;
+}
+
+async function waitImportStatus(session, number, attempt) {
+  for (var poll = attempt; poll < 600; poll++) {
+    await delay(1000);
+    var status = await authFetch(ESP_HOST + '/api/import/status', { cache: 'no-store' })
+      .then(safeJsonResponse).catch(function() { return null; });
+    if (status && status.device === session.device && status.metric === session.metric && status.session === number &&
+        (status.state === 'done' || status.state === 'failed' || status.state === 'expired')) return status;
+  }
+  throw new Error('no result after 10 minutes');
+}
+
+async function runImportSession(session, idx, total, statusEl) {
+  var series = session.device + '/' + session.metric;
+  var progress = series + ' (' + (idx + 1) + '/' + total + ')';
+  if (statusEl) statusEl.textContent = 'Importing ' + progress + '...';
+
+  function stop(message) {
+    var error = new Error(message);
+    error.stopImport = true;
+    throw error;
+  }
+
+  function unknown(phase, message) {
+    stop(series + ': the outcome of the ' + phase + ' is unknown (' + message +
+      '): it was not sent again, and no later session was sent');
+  }
+
+  async function postOnce(path, phase) {
+    var result;
+    try { result = await importPost(path); }
+    catch (error) { unknown(phase, error.message); }
+    if (!result.ok) {
+      if (phase === 'begin' && result.status === 409 && result.message === 'Clock not set') stop(result.message);
+      throw new Error(result.message);
+    }
+    if (!result.body) unknown(phase, 'a malformed answer (not JSON)');
+    return result.body;
+  }
+
+  var begin = await postOnce('/api/import/begin/' + encodeURIComponent(session.device) + '/' +
+    encodeURIComponent(session.metric), 'begin');
+  var number = begin.session;
+  if (!Number.isInteger(number) || number < 1 || number > 4294967295) {
+    unknown('begin', 'a malformed answer (session ' + String(number) + ' is not a number from 1 to 4294967295)');
+  }
+  var paths = buildImportDataPaths(number, session.points);
+  for (var i = 0; i < paths.length; i++) {
+    if (statusEl) statusEl.textContent = 'Importing ' + progress + ': request ' + (i + 1) + ' / ' + paths.length + '...';
+    await importPostData(paths[i], statusEl, 0);
+  }
+  if (statusEl) statusEl.textContent = 'Finishing ' + series + '...';
+  await postOnce('/api/import/finish/' + number, 'finish');
+  return waitImportStatus(session, number, 0);
+}
+
+async function executeImport(sessions, statusEl) {
   if (isImportActive()) {
     if (statusEl) statusEl.textContent = 'Import already in progress...';
     return;
   }
-
-  var isSingle = (importMode === 'single');
+  importState.active = true;
   if (statusEl) statusEl.textContent = 'Authenticating...';
-
-  requestAuth('history import').then(function() {
+  var suspended = false;
+  try {
+    await requestAuth('history import');
     if (!isAuthenticated()) {
       if (statusEl) statusEl.textContent = 'Import cancelled';
       return;
     }
-
-    var pacing = {
-      pauseBeforeBeginMs: 250,
-      dataBatchGapMs: 120,
-      writeBatchGapMs: 320,
-      postFinishReloadDelayMs: 500
-    };
-
-    importState.mode = importMode || 'multi';
-    importState.targetSensor = targetSensorId || '';
     suspendDashboardNetworkActivity(statusEl);
-
-    var beginUrl = ESP_HOST + '/api/import/begin';
-    if (isSingle && targetSensorId) {
-      beginUrl = ESP_HOST + '/api/import/begin/single/' + encodeURIComponent(targetSensorId);
+    suspended = true;
+    var parts = [];
+    var allDone = true;
+    for (var i = 0; i < sessions.length; i++) {
+      var session = sessions[i];
+      var series = session.device + '/' + session.metric;
+      try {
+        var status = await runImportSession(session, i, sessions.length, statusEl);
+        if (status.state !== 'done') allDone = false;
+        parts.push(series + ' ' + status.state + ' (written ' + status.written + ', kept ' + status.kept +
+          ', invalid ' + status.invalid + ', span ' + status.span + ', full ' + status.full + ', room ' + status.room + ')');
+      } catch (error) {
+        if (error.stopImport) throw error;
+        allDone = false;
+        parts.push(series + ' failed: ' + error.message);
+      }
     }
-    var beginStatusText = isSingle
-      ? 'Preparing single-sensor import for ' + targetSensorId + '...'
-      : 'Clearing history for import...';
-
-    return delay(pacing.pauseBeforeBeginMs)
-      .then(function() {
-        if (statusEl) statusEl.textContent = beginStatusText;
-        return importFetchJsonWithRetry(
-          beginUrl,
-          {
-            method: 'POST',
-            cache: 'no-store',
-            headers: {
-              'Content-Type': 'application/x-www-form-urlencoded'
-            },
-            body: 'a=1'
-          },
-          'begin',
-          statusEl
-        );
-      })
-      .then(function(data) {
-        if (!data.ok) throw new Error(data.message || 'Begin failed');
-
-        var runBatches = function() {
-          var totalAccepted = 0;
-          var totalRejected = 0;
-
-          var estimate = estimateImportDuration(batches.length);
-          return batches.reduce(function(chain, batch, idx) {
-            return chain.then(function() {
-              if (statusEl) {
-                var remainingBatches = Math.max(0, batches.length - (idx + 1));
-                var remainingSeconds = Math.round((estimate.seconds / Math.max(1, batches.length)) * remainingBatches);
-                statusEl.textContent = 'Importing batch ' + (idx + 1) + ' / ' + batches.length +
-                  ' (' + batch.pointCount + ' points, ~' + formatDurationLabel(remainingSeconds) + ' left)...';
-              }
-
-              var pathPrefix = batch.isLast ? '/api/import/w/' : '/api/import/d/';
-              return importFetchJsonWithRetry(
-                ESP_HOST + pathPrefix + batch.data,
-                {
-                  method: 'POST',
-                  cache: 'no-store',
-                  headers: {
-                    'Content-Type': 'application/x-www-form-urlencoded'
-                  },
-                  body: 'a=1'
-                },
-                'batch ' + (idx + 1) + ' of ' + batches.length,
-                statusEl
-              )
-              .then(function(result) {
-                if (!result.ok) throw new Error(result.message || 'Data write failed at batch ' + (idx + 1));
-                totalAccepted += (result.accepted || 0);
-                totalRejected += (result.rejected || 0);
-                return delay(batch.isLast ? pacing.writeBatchGapMs : pacing.dataBatchGapMs);
-              });
-            });
-          }, Promise.resolve()).then(function() {
-            return { accepted: totalAccepted, rejected: totalRejected };
-          });
-        };
-
-        if (!isSingle) return runBatches();
-        return waitForImportReady(statusEl, targetSensorId).then(runBatches);
-      })
-      .then(function(totals) {
-        if (statusEl) statusEl.textContent = 'Finalizing import...';
-        return importFetchJsonWithRetry(
-          ESP_HOST + '/api/import/finish',
-          {
-            method: 'POST',
-            cache: 'no-store',
-            headers: {
-              'Content-Type': 'application/x-www-form-urlencoded'
-            },
-            body: 'a=1'
-          },
-          'finish',
-          statusEl
-        )
-        .then(function(data) {
-          if (!data.ok) throw new Error(data.message || 'Finish failed');
-          var msg = 'Import complete: ' + data.segments_written + ' segments, ' +
-            totals.accepted + ' accepted';
-          if (totals.rejected > 0) msg += ', ' + totals.rejected + ' rejected';
-          if (statusEl) statusEl.textContent = msg + ' \u2714';
-          resetHistoryVisuals();
-          return delay(pacing.postFinishReloadDelayMs).then(function() {
-            resumeDashboardNetworkActivity();
-            loadHistory();
-            loadStorageStats().catch(function(){});
-          });
-        });
-      })
-      .catch(function(err) {
-        if (statusEl) statusEl.textContent = 'Import failed: ' + err.message;
-        throw err;
-      })
-      .then(function(result) {
-        if (isImportActive()) resumeDashboardNetworkActivity();
-        importState.mode = '';
-        importState.targetSensor = '';
-        return result;
-      }, function(err) {
-        if (isImportActive()) resumeDashboardNetworkActivity();
-        importState.mode = '';
-        importState.targetSensor = '';
-        throw err;
-      });
-  }).catch(function(err) {
-    if (err && err.message === 'Authentication cancelled') {
-      if (statusEl) statusEl.textContent = 'Import cancelled';
-      return;
+    if (statusEl) statusEl.textContent = (allDone ? 'Import complete: ' : 'Import finished with errors: ') +
+      parts.join('; ') + (allDone ? ' \u2714' : '');
+  } catch (error) {
+    if (statusEl) statusEl.textContent = error.message === 'Authentication cancelled'
+      ? 'Import cancelled' : 'Import failed: ' + error.message;
+  } finally {
+    if (suspended) {
+      resetHistoryVisuals();
+      resumeDashboardNetworkActivity();
+      loadHistory();
+      loadStorageStats().catch(function() {});
+    } else {
+      importState.active = false;
     }
-    if (statusEl && err && err.message && statusEl.textContent.indexOf('Import failed:') !== 0) {
-      statusEl.textContent = 'Import failed: ' + err.message;
-    }
-  });
+  }
 }
 function updateBadge() {
   var badge = document.getElementById('histBadge'), total = historyPoints + liveAvgPoints;
@@ -3372,6 +3272,74 @@ function parseCompactHistory(text) {
 // the NVS blocking time, compounding the crash risk.
 var _historyInFlight = false;
 
+function storeDeviceHistory(s, series) {
+  var tempPts = [], humPts = [];
+  series.forEach(function(item) {
+    var pts = parseCompactHistory(item.raw);
+    if (item.key === 'temp') tempPts = pts;
+    else if (item.key === 'hum') humPts = pts;
+  });
+
+  ensureHistoryStore(s.id).temp = tempPts;
+  if (tempPts.length > 0) {
+    var last = tempPts[tempPts.length - 1];
+    if (last.y !== null) {
+      var el = document.getElementById('val-' + esc(s.tempAvgId));
+      if (el) {
+        el.textContent = formatMetricValue('temperature', last.y, getMetricDef('temp'));
+        el.classList.remove('waiting');
+      }
+    }
+  }
+  updateMinMax(tempPts, s.id, true);
+
+  ensureHistoryStore(s.id).hum = humPts;
+  if (humPts.length > 0) {
+    var lastH = humPts[humPts.length - 1], elH = document.getElementById('val-' + esc(s.humAvgId));
+    if (elH) {
+      elH.textContent = (lastH.y !== null) ? formatMetricValue('humidity', lastH.y, getMetricDef('hum')) : 'No data';
+      elH.classList.remove('waiting');
+    }
+  }
+  updateMinMax(humPts, s.id, false);
+  var store = ensureHistoryStore(s.id);
+  store.loadedPoints = tempPts.length + humPts.length;
+  return store.loadedPoints;
+}
+
+function reloadDeviceHistory(deviceId) {
+  var sensor = SENSORS.find(function(s) { return s.id === deviceId; });
+  if (!sensor || (sensor.category && sensor.category !== 'environmental')) return Promise.resolve();
+  var store = ensureHistoryStore(deviceId);
+  historyPoints = Math.max(0, historyPoints - (store.loadedPoints || 0));
+  liveAvgPoints = Math.max(0, liveAvgPoints - (store.livePoints || 0));
+  store.temp = [];
+  store.hum = [];
+  store.loadedPoints = 0;
+  store.livePoints = 0;
+  updateMinMax([], deviceId, true);
+  updateMinMax([], deviceId, false);
+
+  function redraw() {
+    totalPoints = historyPoints + liveAvgPoints;
+    document.getElementById('pointCount').textContent = totalPoints + ' data points';
+    if (totalPoints > 0) {
+      updateBadge();
+    } else {
+      var badge = document.getElementById('histBadge');
+      badge.textContent = 'no history yet';
+      badge.classList.add('empty');
+    }
+    applyHistoryRange();
+  }
+
+  redraw();
+  return fetchDeviceHistory(sensor, window._manifest).then(function(series) {
+    historyPoints += storeDeviceHistory(sensor, series);
+    redraw();
+  });
+}
+
 function loadHistory() {
   if (isImportActive()) return Promise.resolve(false);
   if (_historyInFlight) { dlog('History load already in flight — skipping', 'warn'); return Promise.resolve(false); } // BUG-043-cont Fix 3
@@ -3419,38 +3387,7 @@ function loadHistory() {
 
     fetchDeviceHistory(s, window._manifest)
     .then(function(series) {
-      var tempPts = [], humPts = [];
-      series.forEach(function(item) {
-        var pts = parseCompactHistory(item.raw);
-        if (item.key === 'temp') tempPts = pts;
-        else if (item.key === 'hum') humPts = pts;
-      });
-
-      ensureHistoryStore(s.id).temp = tempPts;
-      loaded += tempPts.length;
-      if (tempPts.length > 0) {
-        var last = tempPts[tempPts.length - 1];
-        if (last.y !== null) {
-          var el = document.getElementById('val-' + esc(s.tempAvgId));
-          if (el) {
-            el.textContent = formatMetricValue('temperature', last.y, getMetricDef('temp'));
-            el.classList.remove('waiting');
-          }
-        }
-      }
-      updateMinMax(tempPts, s.id, true);
-
-      ensureHistoryStore(s.id).hum = humPts;
-      loaded += humPts.length;
-      if (humPts.length > 0) {
-        var lastH = humPts[humPts.length - 1], elH = document.getElementById('val-' + esc(s.humAvgId));
-        if (elH) {
-          elH.textContent = (lastH.y !== null) ? formatMetricValue('humidity', lastH.y, getMetricDef('hum')) : 'No data';
-          elH.classList.remove('waiting');
-        }
-      }
-      updateMinMax(humPts, s.id, false);
-
+      loaded += storeDeviceHistory(s, series);
       dlog(s.name + ' history loaded', 'ok');
       sensorIdx++;
       // BUG-043-cont (PR2) Fix C: 500ms inter-sensor pause lets the ESP32-C3 service BLE/WiFi
@@ -3517,6 +3454,7 @@ function handleState(d) {
       var store = ensureHistoryStore(s.id);
       store.temp.push({x: now, y: isGap ? null : v});
       if (store.temp.length > (MAX_HISTORY_RANGE_HOURS * 4 + 32)) store.temp.shift();
+      store.livePoints = (store.livePoints || 0) + 1;
       liveAvgPoints++;
       totalPoints = historyPoints + liveAvgPoints;
       updateBadge();
@@ -3532,6 +3470,7 @@ function handleState(d) {
       var store = ensureHistoryStore(s.id);
       store.hum.push({x: now, y: isGap ? null : v});
       if (store.hum.length > (MAX_HISTORY_RANGE_HOURS * 4 + 32)) store.hum.shift();
+      store.livePoints = (store.livePoints || 0) + 1;
       liveAvgPoints++;
       totalPoints = historyPoints + liveAvgPoints;
       updateBadge();

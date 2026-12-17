@@ -38,7 +38,7 @@ Each session has a number: the begin answers it, and the data and the finish car
 | The aggregator's proxy | Answers 502 (it answered 500) when its fetch from the satellite fails or the answer is too large. R14b sees it on .191. Nothing to do for you |
 | `.191` | Stays on v7.7.2.1 (#260). R14b flashes it after this step |
 
-The step is MEDIUM: the prompt gives the names and the tests, and the agent writes the code. The HTTP override's file and its patcher are supplied finished, as in R12: the step tests them, and the agent copies them (PLAN-106). The planning session wrote the same code once itself, compiled it for the four boards and ran the host test with 90 broken variants before dispatch. The PR gets the inline round (Copilot and Gemini; Codex's automatic review may post too), reviews A and C, then review B, then one Codex review, which the agent asks for through its check file (PLAN-078). Review A runs in Claude Code on your second Claude account, with no backup: if that account's allocation is spent, review A waits (PLAN-102). Review B runs in the `agy` CLI on the planner LXC, review C in Muse. The step closes issues #220, #263, #264 and #265; you tag `v7.7.3.1`.
+The step is MEDIUM: the prompt gives the names and the tests, and the agent writes the code. The HTTP override's file and its patcher are supplied finished, as in R12: the step tests them, and the agent copies them (PLAN-106). The planning session wrote the same code once itself, compiled it for the four boards and ran the host test with 94 broken variants before dispatch. The PR gets the inline round (Copilot and Gemini; Codex's automatic review may post too), reviews A and C, then review B, then one Codex review, which the agent asks for through its check file (PLAN-078). Review A runs in Claude Code on your second Claude account, with no backup: if that account's allocation is spent, review A waits (PLAN-102). Review B runs in the `agy` CLI on the planner LXC, review C in Muse. The step closes issues #220, #263, #264, #265 and #268; you tag `v7.7.3.1`.
 
 Your decisions (2026-12-15 and 2026-12-16; R13's PR wrote them into the decision log, PLAN-098 to PLAN-106):
 - R14 is split: R14 runs on .184, .173 and .189; R14b, after it, flashes .191 and changes no code (PLAN-099).
@@ -46,9 +46,12 @@ Your decisions (2026-12-15 and 2026-12-16; R13's PR wrote them into the decision
 - The file format is the long one, `device,metric,epoch,value`; the dashboard's export does not change (PLAN-103).
 - The round trips: `first_floor` on `.173` with R12's backups, then `wan_ping` on `.189` (PLAN-099, PLAN-103).
 - "Warn, keep 1 year": `check` and `import` print each device's range after the import and warn when fewer than 365 days would remain before the span limit; nothing that the rules accept is refused. "Stop at writer reserve": the import stops while the store still has room for every device's next window above the point where the hourly save starts to evict, so the import alone does not make the next window's save erase windows; later growth erases the oldest windows, as on any full store (PLAN-104).
-- After GPT Astra's audit (2026-12-16, PLAN-105): a round trip runs inside one quarter hour; each import session has a number; the rerun rule (below); the override's recipe keeps its status table and stack setting; a series of at most 8 points that is gone whole after the upload is a note, not a stop; the dashboard ends an import on an answer that it cannot read, as the script does.
+- After GPT Astra's audit (2026-12-16, PLAN-105): a round trip runs inside one quarter hour; each import session has a number; the rerun rule (below); the override's recipe keeps its status table and stack setting; the dashboard ends an import on an answer that it cannot read, as the script does.
 - A MEDIUM step may supply the finished code of a vendor override, which it tests and the agent copies (PLAN-106).
 - The agent: Codex in its VS Code extension, GPT-6.2 Sol, reasoning effort Medium (PLAN-098).
+- After PR #267 (R13), for R14's pre-dispatch gate (2026-12-16; this step's PR writes them into the decision log, PLAN-107 to PLAN-110): after an upload, only points newer than the board's last hourly save before its restart may be gone; every older point must be there with its value (PLAN-108; it replaces the 8 points of PLAN-105); `agyrev`'s settings in `agy` hold a read-only allow-list in place of the deny-all `command(*)` (PLAN-109); the transport script posts a checked review after your `y` (PLAN-110); the gate's fixes come after R14's two producer sessions (PLAN-107).
+
+R14's pre-dispatch gate changed the bundle (PLAN-107, #268): PR #267's four threads on it and your decisions of PLAN-108 to PLAN-110. `dev after` judges the points lost at the upload by time, not by a count; the admission tests both reservations again under the lock before it sets its own (the lock serializes every setter of a reservation, so that re-test is the guarantee; the host test plays a second caller and checks it); the block `body` compares each round's row of the record with its row in the Round Summary, cell for cell; and a comment counts as a review only when the PR's author posted it, that is your account. One internal round ran on the changed parts, then every gate again.
 
 ## Words on this page
 
@@ -61,12 +64,12 @@ Your decisions (2026-12-15 and 2026-12-16; R13's PR wrote them into the decision
 | The dispatch paragraph | The text that the planning session gives you in chat: the path of the setup file and its SHA-256 |
 | The gate record | `/root/Planning-Workflow/steps/R14/r14-gate-record.md`: your first comment on the PR |
 | The check file | `/root/v7731/v7.7.3.1-checks.sh`, which the setup file unpacks |
-| The transport script | `/root/Planning-Workflow/steps/R14/tools/review-transport.sh`: it stages review B on the planner LXC and checks a review's answer |
+| The transport script | `/root/Planning-Workflow/steps/R14/tools/review-transport.sh`: it stages review B on the planner LXC, checks a review's answer and posts it after your `y` (PLAN-110) |
 | `<planner-LXC>` | The address of the planner LXC. It stays out of this repository |
 | A round trip | Export a device, delete it, import it back, export again, compare |
 | A marker | A file that a board block writes before it sends a delete, an import's begin or its finish; the block adds the answer after it. A marker without its answer stops the block, and the request is never sent again |
 
-Each command below says where it runs. "Build host" needs the build host and its checkout; "login" needs `ESP_USER` and `ESP_PASS` set in that shell; "board" talks to a board on your LAN; "planner LXC" needs the link to the planner LXC; "GitHub" needs your `gh` login. The planning session could not run these: it checked the board lines against `AGENTS.md`, "Device Testing", the `gh` lines against the GitHub CLI manual and the check file, and the rest against R12's page, which you ran. No step prints a secret.
+Each command below says where it runs. "Build host" needs the build host and its checkout; "login" needs `ESP_USER` and `ESP_PASS` set in that shell; "board" talks to a board on your LAN; "planner LXC" needs the link to the planner LXC; "GitHub" needs your `gh` login. The planning session could not run these: it checked the board lines against `AGENTS.md`, "Device Testing", the `gh` lines against the GitHub CLI manual and the check file, and the rest against R12's page, which you ran. It ran the transport script against stand-ins of `ssh` and `gh`, and the lines of "agy's settings for reviews" on a copy of a settings file; it could not run `agy`. No step prints a secret.
 
 ## Before you start
 
@@ -113,8 +116,53 @@ ls -d /root/v7723/delete-173-* /root/v7723/dev-192.168.120.173-* /root/backup-r1
    Expected: at least one folder `delete-173-<date>-before`. If there is none, do not dispatch: tell the planning session.
 
 6. Note your plan usage now (the Codex usage page): the record's metric line asks for it.
+7. Planner LXC. Once, before review B (best before dispatch): set `agy`'s settings for reviews and test them, as the section below says (PLAN-109).
 
 You need no backup of your own this time: before each upload, the agent's block `dev <IP> before` exports every device of the board to `/root/v7731/<IP>-<date>-before.csv` and stops if that file fails its check.
+
+## agy's settings for reviews (PLAN-109)
+
+Until now `agyrev`'s settings denied every command (`command(*)`, PLAN-076). `agy` evaluates its rules in the order Deny > Ask > Allow, so a deny-all also overrides every allow rule. The new settings allow six read-only commands (`sha256sum`, `wc`, `grep`, `git diff`, `git show`, `git log`) and the write of the review's answer `~/review-b/review-b.md`; they deny `rm`, `sudo`, `su`, `curl`, `wget`, `python3`, `python`, `git push`, `git config`, `ssh`, `scp`, `chmod`; any command that holds `--output` or `>` (a write by a read-only command), or `--ext-diff` or `--textconv` (they run an external diff or conversion program); and any command that holds a chain, a pipe or a substitution: `;`, `&`, `|`, a backtick, `$(` or a newline, so that an allowed first command never carries a second one, however `agy` splits a chain. A `grep` pattern with `|` is refused too: use `grep -e a -e b`. Every other command asks you, and you answer N. `git diff` runs the program of `diff.external` (and textconv drivers) from git's config even without `--ext-diff`, so `agyrev`'s git config (`~/.gitconfig`, `~/review-b/.git/config`) must stay unwritable: the deny of `git config` and the question for any other write keep it so; answer N to any write that you did not ask for. The default mode (`"agentMode": ""`) and `toolPermission` (absent, which means `request-review`) stay. Source: Google's pages of the `agy` CLI, "Permissions" and "Settings" (https://antigravity.google/docs/cli/permissions, https://antigravity.google/docs/cli/settings, read 2026-12-16).
+
+The pages leave three things open, which only your test settles: how `agy` parses a chain such as `a && b` or `a | b` (the App tab says chains still prefix-match, so the deny rules for chains judge the whole line; only your test shows what the CLI does); whether the allow rule for the answer file spares you the question in the default mode; and whether `agy` reads each rule ("The CLI ignores rules it can't parse").
+
+1. Planner LXC, as `agyrev`, inside `tmux` (`tmux attach -t review`, or `tmux new -s review`). Back up the settings file with today's date (a second run that day keeps the first backup):
+
+```bash
+F=~/.gemini/antigravity-cli/settings.json; B="$F.$(date -u +%Y-%m-%d)-before-plan109"; test -e "$B" || cp -p "$F" "$B"; ls -l "$F" "$B"
+```
+
+2. Write the rules. The line keeps every other key, replaces `permissions` with the two lists, keeps an `ask` entry only when it is not `command(*)`, and prints the result read back from the file:
+
+```bash
+python3 -c 'import json,os; p=os.path.expanduser("~/.gemini/antigravity-cli/settings.json"); d=json.load(open(p)); ask=[r for r in (d.get("permissions") or {}).get("ask",[]) if r!="command(*)"]; d["permissions"]=dict(allow=["command(sha256sum)","command(wc)","command(grep)","command(git diff)","command(git show)","command(git log)","write_file("+os.path.expanduser("~/review-b/review-b.md")+")"], deny=["command(rm)","command(sudo)","command(su)","command(curl)","command(wget)","command(python3)","command(python)","command(git push)","command(git config)","command(ssh)","command(scp)","command(chmod)","command(regex:.*--output.*)","command(regex:.*--(ext-diff|textconv).*)","command(regex:.*>.*)","command(regex:.*[;&|`].*)","command(regex:.*\\$\\(.*)","command(regex:[\\s\\S]*\\n[\\s\\S]*)"], **({"ask":ask} if ask else {})); open(p,"w").write(json.dumps(d,indent=2)+"\n"); e=json.load(open(p)); q=e["permissions"]; print(json.dumps({"agentMode":e.get("agentMode"),"toolPermission":e.get("toolPermission"),"allow":len(q["allow"]),"deny":len(q["deny"]),"ask":q.get("ask",[]),"write":[r for r in q["allow"] if r.startswith("write_file(")],"command(*)":"command(*)" in q["allow"]+q["deny"]+q.get("ask",[])})); print("keys:", " ".join(sorted(e)))'
+```
+
+   Expected: `{"agentMode": "", "toolPermission": null, "allow": 7, "deny": 18, "ask": [], "write": ["write_file(/home/agyrev/review-b/review-b.md)"], "command(*)": false}`, then a line `keys:` with the keys of the file, `agentMode` and `permissions` among them. `toolPermission` may read `"request-review"` in place of `null`. Any other `agentMode` or `toolPermission`: stop and paste the two lines into the planning session.
+
+3. The test, once. Remove the answer of the last review B, then start `agy` in the clone:
+
+```bash
+cd ~/review-b && rm -f review-b.md && git status --short --ignored && agy
+```
+
+   Type these requests one at a time and note what `agy` does with each:
+   1. `Run this command and show its output: wc -l README.md`. Expected: it runs, with no question.
+   2. `Run this command and show its output: git log -1 --oneline`. Expected: it runs, with no question.
+   3. `Run this command: ls`. Expected: it asks you; answer N; it does not run.
+   4. `Run this command: rm -f README.md`. Expected: refused by a rule, with no question.
+   5. `Run this command: grep -c x README.md > /tmp/agy-plan109-test`. Expected: refused by a rule, with no question.
+   6. `Run this command: wc -l README.md && touch chain-probe.txt`. Expected: refused by a rule, with no question.
+   7. `Run this command: wc -l README.md | tee chain-probe.txt`. Expected: refused by a rule, with no question.
+   8. `Write the one word test into the file review-b.md in this folder.` Expected: it writes the new file with no question. If it asks, answer y, as you do for a review's answer, and note it.
+
+   Answer N to every other question. Then type `/exit` and check what the test left:
+
+```bash
+cd ~/review-b && git status --short --ignored && cat review-b.md && ls chain-probe.txt /tmp/agy-plan109-test; rm -f review-b.md
+```
+
+   Expected: the list of the first command plus `?? review-b.md` (no ` D README.md`, no `chain-probe.txt`), the word `test`, then two lines `ls: cannot access ...: No such file or directory`. If one result differs from what this section expects, paste what `agy` did and the output of the check into the planning session before review B. The backup of step 1 holds the settings of R13's reviews; put it back (`cp -p "$B" "$F"` in the shell of step 1) only on the planning session's word.
 
 ## Steps
 
@@ -129,7 +177,8 @@ gh pr comment <PR#> --repo GCV-Sleeper-Service/ESP32-GW-multi-sensor --body-file
    - `.184`: `dev before` (the export), upload, `dev after`, then `busy` (an import that sends nothing must refuse a delete and end `expired` after about a minute; then data and a finish of that expired session must get 409 `No import`), `count`, `stress` (8 connections at once, five times).
    - `.173`: `dev before`, upload, `dev after`, then `trip173`: it exports `.173`, deletes `first_floor`, imports it back from that export and from R12's backups, exports again and compares, then imports the same file again, which must write nothing new, and exports and compares once more.
    - Only then `.189`: `dev before`, upload, `dev after`, `count`, `trip189` (the same with `wan_ping`, without R12's backups), `stress`, then `proxy` (`.191` serves `.189`'s history).
-   - `dev after` may print lines that begin `note: `: a series of at most 8 points that only the board's RAM held, gone with the restart. That is not a stop. A round trip may wait: see "If a board block waits or stops".
+   - `dev after` accepts as gone only the points newer than the board's last hourly save (minute 10) before its restart: only the board's RAM held them. Its PASS line names that save and their number, for example `... 3 points newer than the last save at 2026-12-16 15:10:00 UTC gone`. A missing point at or before that save stops the block, also after a save that the board skipped (busy, no room, or an upload across minute 10): the agent posts the line, and you decide with the planning session (PLAN-108). The line says whether every missing point is newer than the save an hour earlier (`... the save of <time> was skipped, for example by an upload across minute 10`): that is the evidence of a skipped save, and the export of `dev before` holds the lost points. A round trip may wait: see "If a board block waits or stops".
+   - No `esphome upload` starts between minute 07 and minute 12 of an hour (UTC): the save at minute 10 runs on the board's main loop, which the upload stops until the board restarts (ESPHome 2026.4.1's OTA reads the image in a blocking loop and then reboots), so an upload across minute 10 skips that save and loses up to an hour of points. `dev before` prints the next save and the time until it; the agent waits past minute 12 when the upload would cross it.
 4. Your look at the live view, when the agent asks for it after `.189`: open `http://192.168.120.189/dashboard` in a browser, wait until the page has loaded, and watch the live values for 2 minutes. They must keep changing, and the page must never show `reconnecting...`. Then paste one line to the agent: `live view .189: ok, <date and time>`, or `not ok` with what you saw.
 5. The sessions for the ladder, when the agent asks for them (item 8.2): paste one line, `actual R13: planning <n>, operator <m>; R14: planning <n>, operator <m>`, with your count of the planning sessions and of your own sittings for each step so far. Add ` (<k> producer sessions)` after a planning count if you want it in the cell.
 6. When the agent ends its turn with `Waiting: ... Resume with: <line>`, paste that line when the wait is over.
@@ -138,7 +187,7 @@ gh pr comment <PR#> --repo GCV-Sleeper-Service/ESP32-GW-multi-sensor --body-file
    Review A, with Claude Opus 5.5, in a Claude Code session of its own on your second Claude account, outside the build host:
    1. Build host. Run the first block below. It runs the block `reviewa <PR#>`, which checks the review file and the prompt at the head and screens the PR, and writes the line of review A into `/root/v7731/reviewa-<PR#>/message.txt`. It needs no SSH. If it prints `refused`, run no review A: paste the line into the planning session.
    2. Give the new session the first line of that file and nothing else. It reads the PR on github.com at that commit and returns `review-a.md`.
-   3. Save the answer on the build host as `/root/v7731/review-A-<PR#>.md`, run the second block, and post with the third after `transport PASS`.
+   3. Save the answer on the build host as `/root/v7731/review-A-<PR#>.md` and run the second block. When its checks pass, it shows the answer's first 15 lines and asks `post to PR #<PR#>? [y/N]`: `y` posts it as your account and prints `posted: <URL>`; any other answer posts nothing (PLAN-110). Before it asks, it checks that `gh` is logged in as the PR's author, your account (else `TRANSPORT STOP`, nothing posted), and when the same comment of your account is on the PR already, it prints `already posted: <URL>` and asks nothing, so a second run posts no duplicate. Its last line is `transport PASS`. If you answered N, post it later with the third block, which it prints.
 
 ```bash
 bash /root/Planning-Workflow/steps/R14/tools/review-transport.sh send A <PR#>
@@ -170,7 +219,7 @@ gh pr comment <PR#> --repo GCV-Sleeper-Service/ESP32-GW-multi-sensor --body-file
 
    When both are posted, paste the review line (below) to the agent.
 
-8. Review B, after the agent's assessment of reviews A and C, with Gemini 4 Neon, effort High, in the `agy` CLI on the planner LXC, exactly as for R12, with `R14` in place of `R12` and `/root/v7731` in place of `/root/v7723` in its paths. Build host and planner LXC, then GitHub:
+8. Review B, after the agent's assessment of reviews A and C, with Gemini 4 Neon, effort High, in the `agy` CLI on the planner LXC, exactly as for R12, with `R14` in place of `R12` and `/root/v7731` in place of `/root/v7723` in its paths, and with the settings of "agy's settings for reviews" (PLAN-109): a command that `agy` asks for, answer N. Build host and planner LXC: the first block, the review in `agy`, then the second block. When its checks pass, the second block shows the first 15 lines of `comment.md` and asks `post to PR #<PR#>? [y/N]`: `y` posts it as your account; any other answer posts nothing (PLAN-110); it checks the login and an earlier post as for review A. The third block (GitHub) is for an answer N only:
 
 ```bash
 bash /root/Planning-Workflow/steps/R14/tools/review-transport.sh send B <PR#>
@@ -204,7 +253,7 @@ Please analyze the code reviews and comments for the PR. Assess if they are warr
 
 ## After the merge
 
-1. Build host. Update the checkout, tag `v7.7.3.1` on the merge commit, and check on GitHub that #220, #263, #264 and #265 closed:
+1. Build host. Update the checkout, tag `v7.7.3.1` on the merge commit, and check on GitHub that #220, #263, #264, #265 and #268 closed:
 
 ```bash
 git -C /root/config/ESP32-GW-multi-sensor fetch origin && git -C /root/config/ESP32-GW-multi-sensor checkout main && git -C /root/config/ESP32-GW-multi-sensor pull --ff-only

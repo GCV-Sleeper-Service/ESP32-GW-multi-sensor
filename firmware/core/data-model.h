@@ -390,7 +390,7 @@ static constexpr PersistPriority PERSIST_PRIORITIES[PERSIST_DEVICE_ARRAY_LEN] = 
 // <<< SENSOR_MANIFEST:ENTITY_END >>>
 
 // ═══════════════════════════════════════════════════════════════════
-// ── SENSOR COUNT CONFIGURATION GUIDE (v7.7.2.3) ──
+// ── SENSOR COUNT CONFIGURATION GUIDE (v7.7.3.1) ──
 //
 // NUM_ENV_SENSORS = number of environmental (ThermoPro BLE) sensors.
 // Supported environmental sensor counts: 1, 2, 3 (default), 4.
@@ -508,9 +508,6 @@ static constexpr uint32_t DEV3_WINDOW_SECONDS = 21600;  // 6 hours
 static constexpr int DEV3_POINTS = 24;                  // 15-minute points of one window
 static constexpr int DEV3_METRICS = 2;                  // rows of one blob
 static constexpr uint32_t DEV3_KEY_WINDOWS = 4096;      // three hex digits of the window key
-// The CSV import writes the old engine's keys, which v7.7.2.2 no longer reads: it answers 409 until the per-device import
-// of v7.7.3.1 (operator, 2026-12-11).
-static constexpr bool HISTORY_IMPORT_AVAILABLE = false;
 
 // The header of one window blob.
 struct DeviceWindowHeader {
@@ -557,7 +554,7 @@ struct MigrationState {
   uint32_t points = 0;                 // points written to v3: new, or of another value
   uint32_t dropped = 0;                // what stopped the last run: points that a full row refused or without a row in v3
   uint32_t invalid = 0;                // what stopped the last run: points before 2024 or more than a day ahead of the clock
-  uint32_t reserved = 0;
+  uint32_t span = 0;                   // points that the span limit refused in the last run
 };
 
 static_assert(sizeof(HistEntry) == 8, "a point is an epoch and a value");

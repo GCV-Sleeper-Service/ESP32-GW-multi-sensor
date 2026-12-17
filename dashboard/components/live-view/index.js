@@ -60,6 +60,74 @@ function parseCompactHistory(text) {
 // the NVS blocking time, compounding the crash risk.
 var _historyInFlight = false;
 
+function storeDeviceHistory(s, series) {
+  var tempPts = [], humPts = [];
+  series.forEach(function(item) {
+    var pts = parseCompactHistory(item.raw);
+    if (item.key === 'temp') tempPts = pts;
+    else if (item.key === 'hum') humPts = pts;
+  });
+
+  ensureHistoryStore(s.id).temp = tempPts;
+  if (tempPts.length > 0) {
+    var last = tempPts[tempPts.length - 1];
+    if (last.y !== null) {
+      var el = document.getElementById('val-' + esc(s.tempAvgId));
+      if (el) {
+        el.textContent = formatMetricValue('temperature', last.y, getMetricDef('temp'));
+        el.classList.remove('waiting');
+      }
+    }
+  }
+  updateMinMax(tempPts, s.id, true);
+
+  ensureHistoryStore(s.id).hum = humPts;
+  if (humPts.length > 0) {
+    var lastH = humPts[humPts.length - 1], elH = document.getElementById('val-' + esc(s.humAvgId));
+    if (elH) {
+      elH.textContent = (lastH.y !== null) ? formatMetricValue('humidity', lastH.y, getMetricDef('hum')) : 'No data';
+      elH.classList.remove('waiting');
+    }
+  }
+  updateMinMax(humPts, s.id, false);
+  var store = ensureHistoryStore(s.id);
+  store.loadedPoints = tempPts.length + humPts.length;
+  return store.loadedPoints;
+}
+
+function reloadDeviceHistory(deviceId) {
+  var sensor = SENSORS.find(function(s) { return s.id === deviceId; });
+  if (!sensor || (sensor.category && sensor.category !== 'environmental')) return Promise.resolve();
+  var store = ensureHistoryStore(deviceId);
+  historyPoints = Math.max(0, historyPoints - (store.loadedPoints || 0));
+  liveAvgPoints = Math.max(0, liveAvgPoints - (store.livePoints || 0));
+  store.temp = [];
+  store.hum = [];
+  store.loadedPoints = 0;
+  store.livePoints = 0;
+  updateMinMax([], deviceId, true);
+  updateMinMax([], deviceId, false);
+
+  function redraw() {
+    totalPoints = historyPoints + liveAvgPoints;
+    document.getElementById('pointCount').textContent = totalPoints + ' data points';
+    if (totalPoints > 0) {
+      updateBadge();
+    } else {
+      var badge = document.getElementById('histBadge');
+      badge.textContent = 'no history yet';
+      badge.classList.add('empty');
+    }
+    applyHistoryRange();
+  }
+
+  redraw();
+  return fetchDeviceHistory(sensor, window._manifest).then(function(series) {
+    historyPoints += storeDeviceHistory(sensor, series);
+    redraw();
+  });
+}
+
 function loadHistory() {
   if (isImportActive()) return Promise.resolve(false);
   if (_historyInFlight) { dlog('History load already in flight — skipping', 'warn'); return Promise.resolve(false); } // BUG-043-cont Fix 3
@@ -107,38 +175,7 @@ function loadHistory() {
 
     fetchDeviceHistory(s, window._manifest)
     .then(function(series) {
-      var tempPts = [], humPts = [];
-      series.forEach(function(item) {
-        var pts = parseCompactHistory(item.raw);
-        if (item.key === 'temp') tempPts = pts;
-        else if (item.key === 'hum') humPts = pts;
-      });
-
-      ensureHistoryStore(s.id).temp = tempPts;
-      loaded += tempPts.length;
-      if (tempPts.length > 0) {
-        var last = tempPts[tempPts.length - 1];
-        if (last.y !== null) {
-          var el = document.getElementById('val-' + esc(s.tempAvgId));
-          if (el) {
-            el.textContent = formatMetricValue('temperature', last.y, getMetricDef('temp'));
-            el.classList.remove('waiting');
-          }
-        }
-      }
-      updateMinMax(tempPts, s.id, true);
-
-      ensureHistoryStore(s.id).hum = humPts;
-      loaded += humPts.length;
-      if (humPts.length > 0) {
-        var lastH = humPts[humPts.length - 1], elH = document.getElementById('val-' + esc(s.humAvgId));
-        if (elH) {
-          elH.textContent = (lastH.y !== null) ? formatMetricValue('humidity', lastH.y, getMetricDef('hum')) : 'No data';
-          elH.classList.remove('waiting');
-        }
-      }
-      updateMinMax(humPts, s.id, false);
-
+      loaded += storeDeviceHistory(s, series);
       dlog(s.name + ' history loaded', 'ok');
       sensorIdx++;
       // BUG-043-cont (PR2) Fix C: 500ms inter-sensor pause lets the ESP32-C3 service BLE/WiFi
@@ -205,6 +242,7 @@ function handleState(d) {
       var store = ensureHistoryStore(s.id);
       store.temp.push({x: now, y: isGap ? null : v});
       if (store.temp.length > (MAX_HISTORY_RANGE_HOURS * 4 + 32)) store.temp.shift();
+      store.livePoints = (store.livePoints || 0) + 1;
       liveAvgPoints++;
       totalPoints = historyPoints + liveAvgPoints;
       updateBadge();
@@ -220,6 +258,7 @@ function handleState(d) {
       var store = ensureHistoryStore(s.id);
       store.hum.push({x: now, y: isGap ? null : v});
       if (store.hum.length > (MAX_HISTORY_RANGE_HOURS * 4 + 32)) store.hum.shift();
+      store.livePoints = (store.livePoints || 0) + 1;
       liveAvgPoints++;
       totalPoints = historyPoints + liveAvgPoints;
       updateBadge();
