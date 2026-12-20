@@ -356,8 +356,8 @@ class HistoryWebHandler : public AsyncWebHandler {
     if (status_code == 401) {
       resp->addHeader("WWW-Authenticate", "Basic realm=\"ESP32 Gateway Management\"");
     }
+    char retry_after_buf[16];
     if (retry_after_sec > 0) {
-      char retry_after_buf[16];
       snprintf(retry_after_buf, sizeof(retry_after_buf), "%u", static_cast<unsigned>(retry_after_sec));
       resp->addHeader("Retry-After", retry_after_buf);
     }
@@ -468,8 +468,7 @@ class HistoryWebHandler : public AsyncWebHandler {
   void handle_api_v2_live_(AsyncWebServerRequest *request) const {
     auto *resp = request->beginResponseStream("application/json");
     add_common_headers_(resp);
-    resp->print("{\"timestamp\":");
-    resp->print((unsigned long)::time(nullptr));
+    resp->printf("{\"timestamp\":%lu", static_cast<unsigned long>(::time(nullptr)));
     resp->print(",\"devices\":{");
     for (int d = 0; d < NUM_DEVICES; d++) {
       if (d > 0) resp->print(",");

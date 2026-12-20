@@ -299,7 +299,6 @@ sensor:
       on_value:
         then:
           - lambda: |-
-              devices[0].add_sample(0, x);
               devices[0].mark_seen(::time(nullptr));
               auto now = id(sntp_time).now();
               if (now.is_valid()) {
@@ -308,6 +307,7 @@ sensor:
                 id(last_seen_office).publish_state(seen_buf);
               }
               if (!isnan(x) && x > -50.0f && x < 80.0f) {
+                devices[0].add_sample(0, x);
                 float f = x * 9.0f / 5.0f + 32.0f;
                 char buf[32];
                 snprintf(buf, sizeof(buf), "%.1f \xC2\xB0" "C / %.1f \xC2\xB0" "F", x, f);
@@ -320,7 +320,6 @@ sensor:
       on_value:
         then:
           - lambda: |-
-              devices[0].add_sample(1, x);
               devices[0].mark_seen(::time(nullptr));
               auto now = id(sntp_time).now();
               if (now.is_valid()) {
@@ -329,6 +328,7 @@ sensor:
                 id(last_seen_office).publish_state(seen_buf);
               }
               if (!isnan(x) && x >= 0.0f && x <= 100.0f) {
+                devices[0].add_sample(1, x);
                 char buf[16];
                 snprintf(buf, sizeof(buf), "%.1f %%", x);
                 id(cur_hum_office).publish_state(buf);
@@ -362,7 +362,6 @@ sensor:
       on_value:
         then:
           - lambda: |-
-              devices[1].add_sample(0, x);
               devices[1].mark_seen(::time(nullptr));
               auto now = id(sntp_time).now();
               if (now.is_valid()) {
@@ -371,6 +370,7 @@ sensor:
                 id(last_seen_first_floor).publish_state(seen_buf);
               }
               if (!isnan(x) && x > -50.0f && x < 80.0f) {
+                devices[1].add_sample(0, x);
                 float f = x * 9.0f / 5.0f + 32.0f;
                 char buf[32];
                 snprintf(buf, sizeof(buf), "%.1f \xC2\xB0" "C / %.1f \xC2\xB0" "F", x, f);
@@ -383,7 +383,6 @@ sensor:
       on_value:
         then:
           - lambda: |-
-              devices[1].add_sample(1, x);
               devices[1].mark_seen(::time(nullptr));
               auto now = id(sntp_time).now();
               if (now.is_valid()) {
@@ -392,6 +391,7 @@ sensor:
                 id(last_seen_first_floor).publish_state(seen_buf);
               }
               if (!isnan(x) && x >= 0.0f && x <= 100.0f) {
+                devices[1].add_sample(1, x);
                 char buf[16];
                 snprintf(buf, sizeof(buf), "%.1f %%", x);
                 id(cur_hum_first_floor).publish_state(buf);
@@ -425,7 +425,6 @@ sensor:
       on_value:
         then:
           - lambda: |-
-              devices[2].add_sample(0, x);
               devices[2].mark_seen(::time(nullptr));
               auto now = id(sntp_time).now();
               if (now.is_valid()) {
@@ -434,6 +433,7 @@ sensor:
                 id(last_seen_outside).publish_state(seen_buf);
               }
               if (!isnan(x) && x > -50.0f && x < 80.0f) {
+                devices[2].add_sample(0, x);
                 float f = x * 9.0f / 5.0f + 32.0f;
                 char buf[32];
                 snprintf(buf, sizeof(buf), "%.1f \xC2\xB0" "C / %.1f \xC2\xB0" "F", x, f);
@@ -446,7 +446,6 @@ sensor:
       on_value:
         then:
           - lambda: |-
-              devices[2].add_sample(1, x);
               devices[2].mark_seen(::time(nullptr));
               auto now = id(sntp_time).now();
               if (now.is_valid()) {
@@ -455,6 +454,7 @@ sensor:
                 id(last_seen_outside).publish_state(seen_buf);
               }
               if (!isnan(x) && x >= 0.0f && x <= 100.0f) {
+                devices[2].add_sample(1, x);
                 char buf[16];
                 snprintf(buf, sizeof(buf), "%.1f %%", x);
                 id(cur_hum_outside).publish_state(buf);

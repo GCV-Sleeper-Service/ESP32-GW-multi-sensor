@@ -1917,7 +1917,8 @@ struct Dev3Status {
   uint32_t rejected = 0;        // points that the persist path did not take since the boot: not valid, a full row, or a
                                 // window whose key holds another window
   uint32_t evicted = 0;         // windows that the persist path erased for room since the boot (PLAN-089 (c))
-  uint32_t span = 0;            // points the persist path refused at the span limit since boot
+  uint32_t span = 0;            // refusal events at the span limit since boot, not points: each hourly cycle counts every
+                                // RAM point of a refused window again (#275 item 7)
   uint32_t oldest_window = 0;   // from the device's meta, at the boot restore and after each cycle
   uint32_t newest_window = 0;
   uint32_t last_ms = 0;         // the duration of the device's last persist cycle
@@ -2726,6 +2727,12 @@ static_assert(dev3_import_horizon_(0) == 0, "an unset clock has no import horizo
 static_assert(dev3_import_horizon_(HISTORY_VALID_EPOCH_MIN) == HISTORY_VALID_EPOCH_MIN / DEV3_WINDOW_SECONDS + 4 + 64 - 4095,
               "the import horizon stays 64 windows inside the reader's range");
 
+static constexpr uint32_t DEV3_IMPORT_FUTURE_SECONDS = 900;
+static constexpr bool dev3_import_epoch_ok_(uint32_t epoch, uint32_t now) {
+  return now >= HISTORY_VALID_EPOCH_MIN && dev3_epoch_valid_(epoch, now) &&
+         (epoch <= now || epoch - now <= DEV3_IMPORT_FUTURE_SECONDS);
+}
+
 static bool dev3_import_batch_(Dev3Work &work, int p, Dev3Cache &cache, int row, const HistEntry *points, int count,
                                Dev3ImportStatus *counts) {
   work.import = true;
@@ -2736,7 +2743,7 @@ static bool dev3_import_batch_(Dev3Work &work, int p, Dev3Cache &cache, int row,
   enum Outcome : uint8_t { Pending, Invalid, Span, Kept, Full, Written, Room };
   Outcome outcome[DEV3_IMPORT_BATCH] = {};
   for (int i = 0; i < count; i++) {
-    if (!dev3_epoch_valid_(points[i].epoch, work.now)) {
+    if (!dev3_import_epoch_ok_(points[i].epoch, work.now)) {
       outcome[i] = Invalid;
       counts->invalid++;
     }
