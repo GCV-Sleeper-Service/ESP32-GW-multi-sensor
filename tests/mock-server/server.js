@@ -199,7 +199,9 @@ function storedSeries() {
 
 const server = http.createServer(function(req, res) {
   const parsed = url.parse(req.url, true);
-  const pathname = decodeURIComponent(parsed.pathname);
+  const pathname = parsed.pathname.startsWith('/api/import/d/')
+    ? parsed.pathname.replace(/%[0-9a-f]{2}|\+/gi, part => part === '+' ? ' ' : String.fromCharCode(parseInt(part.slice(1), 16)))
+    : decodeURIComponent(parsed.pathname);
 
   if (pathname === '/' || pathname === '/index.html' || pathname === '/dashboard' || pathname === '/dashboard.html') {
     const html = fs.readFileSync(DASHBOARD_HTML, 'utf8');
@@ -361,10 +363,20 @@ const server = http.createServer(function(req, res) {
   }
   // A data request or a finish names the session number of its begin; another number, or none open: 409 No import.
   const importOpen = (n) => mockImport.state === 'open' && n === String(mockImport.session);
-  const importData = pathname.match(/^\/api\/import\/d\/([^/]*)\/(.*)$/);
+  const importData = pathname.match(/^\/api\/import\/d\/([^/]*)\/(.*)$/s);
   if (importData && req.method === 'POST') {
     const items = importData[2].split(';');
-    if (!items.every(item => /^\d+,(-?\d+(\.\d+)?)?$/.test(item))) return json(res, { ok: false, message: 'Bad data', status: 400 }, 400);
+    if (items.length > 1 && items[items.length - 1] === '') items.pop();
+    const validPoint = (item) => {
+      const match = item.match(/^(\d{1,10}),(.*)$/s);
+      if (!match || Number(match[1]) > 4294967295) return false;
+      const value = match[2];
+      return value === '' || (value === value.trim() && /^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/.test(value)
+        && Number.isFinite(Math.fround(Number(value))));
+    };
+    if (items.length > 256 || !items.every(validPoint)) {
+      return json(res, { ok: false, message: 'Bad data', status: 400 }, 400);
+    }
     if (!importOpen(importData[1])) return json(res, { ok: false, message: 'No import', status: 409 }, 409);
     mockImport.queued += items.length;
     mockImport.written += items.length;
