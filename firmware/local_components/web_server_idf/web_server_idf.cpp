@@ -541,10 +541,26 @@ void AsyncResponseStream::printf(const char *fmt, ...) {
 }
 
 #ifdef USE_WEBSERVER
+// PATCH7-BEGIN: #276 the list of new event streams
+// PATCHED: #276 — sessions_ belongs to the main loop alone. handleRequest() runs on the httpd task: it puts a new stream
+// here, under the mutex, and AsyncEventSource::loop() moves it into sessions_. One event source per server, as in Patch 4.
+static Mutex &stream_new_mutex() {  // PATCHED: #276 — built at its first use, on a task, not at static initialisation
+  static Mutex mutex;
+  return mutex;
+}
+static std::vector<AsyncEventSourceResponse *> s_stream_new;   // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static std::atomic<bool> s_stream_new_any{false};
+// PATCH7-END: #276 the list of new event streams
 AsyncEventSource::~AsyncEventSource() {
   for (auto *ses : this->sessions_) {
     delete ses;  // NOLINT(cppcoreguidelines-owning-memory)
   }
+  // PATCH7-BEGIN: #276 the new streams that the main loop never took
+  for (auto *ses : s_stream_new) {
+    delete ses;  // NOLINT(cppcoreguidelines-owning-memory) PATCHED: #276
+  }
+  s_stream_new.clear();
+  // PATCH7-END: #276 the new streams that the main loop never took
 }
 
 void AsyncEventSource::handleRequest(AsyncWebServerRequest *request) {
@@ -553,7 +569,13 @@ void AsyncEventSource::handleRequest(AsyncWebServerRequest *request) {
   if (this->on_connect_) {
     this->on_connect_(rsp);
   }
-  this->sessions_.push_back(rsp);
+  // PATCH7-BEGIN: #276 a new stream goes to the list of new streams
+  {
+    LockGuard guard{stream_new_mutex()};  // PATCHED: #276 — the main loop moves it into sessions_
+    s_stream_new.push_back(rsp);
+    s_stream_new_any.store(true);
+  }
+  // PATCH7-END: #276 a new stream goes to the list of new streams
   // Wake up WebServer::loop() to drain deferred event queues for this client.
   // Safe from httpd task context via the pending_enable_loop_ flag.
   this->web_server_->enable_loop_soon_any_context();
@@ -576,12 +598,19 @@ static constexpr uint32_t STREAM_LRU_LOST_MS = 1000;
 static httpd_handle_t s_stream_lru_hd = nullptr;
 static int s_stream_lru_fd[STREAM_LRU_MAX] = {};
 static void *s_stream_lru_ctx[STREAM_LRU_MAX] = {};
+static bool s_stream_lru_close[STREAM_LRU_MAX] = {};  // PATCHED: #276 (Patch 7) — a stuck stream: shut its socket down
 static int s_stream_lru_n = 0;
 static std::atomic<uint32_t> s_stream_lru_pending{0};  // the number of the queued item, 0 for none
 static void stream_lru_refresh(void *arg) {
   for (int i = 0; i < s_stream_lru_n; i++) {
     if (httpd_sess_get_ctx(s_stream_lru_hd, s_stream_lru_fd[i]) == s_stream_lru_ctx[i]) {
-      httpd_sess_update_lru_counter(s_stream_lru_hd, s_stream_lru_fd[i]);
+      if (s_stream_lru_close[i]) {
+        // PATCHED: #276 (Patch 7) — the socket still belongs to this stream's session, and this is the httpd task: after
+        // the shutdown httpd's own loop reads the end of the connection, deletes the session and calls destroy().
+        shutdown(s_stream_lru_fd[i], SHUT_RDWR);
+      } else {
+        httpd_sess_update_lru_counter(s_stream_lru_hd, s_stream_lru_fd[i]);
+      }
     }
   }
   uint32_t mine = (uint32_t) (uintptr_t) arg;
@@ -603,6 +632,8 @@ bool AsyncEventSource::loop() {
       s_stream_lru_hd = ses->hd_;
       s_stream_lru_fd[n] = fd;
       s_stream_lru_ctx[n] = ses;
+      // PATCHED: #276 (Patch 7) — a stuck stream: the item shuts its socket down instead of the LRU refresh
+      s_stream_lru_close[n] = ses->consecutive_send_failures_ >= AsyncEventSourceResponse::MAX_CONSECUTIVE_SEND_FAILURES;
       n++;
     }
     if (n > 0) s_stream_lru_n = n;
@@ -616,6 +647,16 @@ bool AsyncEventSource::loop() {
     }
   }
   // PATCH4-END: BUG-084 an open event stream counts as used
+  // PATCH7-BEGIN: #276 the main loop takes the new streams
+  if (s_stream_new_any.load()) {  // PATCHED: #276 — only this loop writes sessions_
+    LockGuard guard{stream_new_mutex()};
+    for (auto *ses : s_stream_new) {
+      this->sessions_.push_back(ses);
+    }
+    s_stream_new.clear();
+    s_stream_new_any.store(false);
+  }
+  // PATCH7-END: #276 the main loop takes the new streams
   // Clean up dead sessions safely
   // This follows the ESP-IDF pattern where free_ctx marks resources as dead
   // and the main loop handles the actual cleanup to avoid race conditions
@@ -623,12 +664,24 @@ bool AsyncEventSource::loop() {
     auto *ses = this->sessions_[i];
     // If the session has a dead socket (marked by destroy callback)
     if (ses->fd_.load() == 0) {
+      // PATCH7-BEGIN: #276 no delete while a work item can name the stream
+      if (s_stream_lru_pending.load() != 0) {  // PATCHED: #276 — its address stays taken until that item ran
+        ++i;
+        continue;
+      }
+      // PATCH7-END: #276 no delete while a work item can name the stream
       ESP_LOGD(TAG, "Removing dead event source session");
       delete ses;  // NOLINT(cppcoreguidelines-owning-memory)
       // Remove by swapping with last element (O(1) removal, order doesn't matter for sessions)
       this->sessions_[i] = this->sessions_.back();
       this->sessions_.pop_back();
     } else {
+      // PATCH7-BEGIN: #276 a stuck stream sends nothing more
+      if (ses->consecutive_send_failures_ >= AsyncEventSourceResponse::MAX_CONSECUTIVE_SEND_FAILURES) {
+        ++i;  // PATCHED: #276 — it waits for httpd to close its socket (stream_lru_refresh) and to call destroy()
+        continue;
+      }
+      // PATCH7-END: #276 a stuck stream sends nothing more
       ses->loop();
       ++i;
     }
@@ -638,6 +691,10 @@ bool AsyncEventSource::loop() {
 
 void AsyncEventSource::try_send_nodefer(const char *message, const char *event, uint32_t id, uint32_t reconnect) {
   for (auto *ses : this->sessions_) {
+    // PATCH7-BEGIN: #276 no event for a stuck stream
+    if (ses->consecutive_send_failures_ >= AsyncEventSourceResponse::MAX_CONSECUTIVE_SEND_FAILURES)
+      continue;  // PATCHED: #276
+    // PATCH7-END: #276 no event for a stuck stream
     if (ses->fd_.load() != 0) {  // Skip dead sessions
       ses->try_send_nodefer(message, event, id, reconnect);
     }
@@ -650,6 +707,10 @@ void AsyncEventSource::deferrable_send_state(void *source, const char *event_typ
   if (this->empty())
     return;
   for (auto *ses : this->sessions_) {
+    // PATCH7-BEGIN: #276 no state for a stuck stream
+    if (ses->consecutive_send_failures_ >= AsyncEventSourceResponse::MAX_CONSECUTIVE_SEND_FAILURES)
+      continue;  // PATCHED: #276
+    // PATCH7-END: #276 no state for a stuck stream
     if (ses->fd_.load() != 0) {  // Skip dead sessions
       ses->deferrable_send_state(source, event_type, message_generator);
     }
@@ -770,9 +831,12 @@ void AsyncEventSourceResponse::process_buffer_() {
     this->consecutive_send_failures_++;
     if (this->consecutive_send_failures_ >= MAX_CONSECUTIVE_SEND_FAILURES) {
       // Too many failures, connection is likely dead
-      ESP_LOGW(TAG, "Closing stuck EventSource connection after %" PRIu16 " failed sends",
+      // PATCH7-BEGIN: #276 a stuck stream keeps its fd_
+      ESP_LOGW(TAG, "Stuck EventSource connection after %" PRIu16 " failed sends; shutting it down on the httpd task",
                this->consecutive_send_failures_);
-      this->fd_.store(0);  // Mark for cleanup
+      // PATCHED: #276 — only destroy() clears fd_: the object stays httpd's session context until httpd frees the session.
+      // The count that reached its limit marks the stream as stuck; Patch 4's work item shuts its socket down.
+      // PATCH7-END: #276 a stuck stream keeps its fd_
       this->deferred_queue_.clear();
     }
     return;
