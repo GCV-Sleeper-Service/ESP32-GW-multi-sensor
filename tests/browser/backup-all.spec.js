@@ -19,6 +19,13 @@ const { loadDashboard, stopDashboardNetwork } = require('./test-helpers');
 const ROOT = path.join(__dirname, '..', '..');
 const FIXTURES = path.join(ROOT, 'tests', 'fixtures');
 const MANIFEST = JSON.parse(fs.readFileSync(path.join(FIXTURES, 'manifest.json'), 'utf8'));
+// A history file as the mock server serves it: from tests/fixtures/variants/<FIXTURE_SET>/ when the job sets one (the CI job
+// browser-tests (3sensor) does), else, or when that folder lacks the file, from tests/fixtures/, as loadFixture() of
+// tests/mock-server/server.js reads it (PR #319).
+function servedFixture(name) {
+  const primary = path.join(FIXTURES, 'variants', process.env.FIXTURE_SET || '', name);
+  return fs.readFileSync(process.env.FIXTURE_SET && fs.existsSync(primary) ? primary : path.join(FIXTURES, name), 'utf8');
+}
 // A login made for this run only, never a fixed one (R12 external round, H8).
 const TEST_USER = 'test-' + crypto.randomBytes(4).toString('hex');
 const TEST_PASS = crypto.randomBytes(12).toString('hex');
@@ -240,11 +247,11 @@ test.describe('v7.7.3.2 Backup (all devices): the script\'s long format', () => 
       'import json, sys; sys.path.insert(0, sys.argv[1]); import history_backup as hb; ' +
       'print(json.dumps([hb.format_value(v) for v in json.load(sys.stdin)]))', path.join(ROOT, 'scripts')],
     { input: JSON.stringify(values), encoding: 'utf8' }));
-    const filled = SERIES.filter(s => fs.readFileSync(path.join(FIXTURES, `history-${s.replace('/', '-')}.csv`), 'utf8').trim());
+    const filled = SERIES.filter(s => servedFixture(`history-${s.replace('/', '-')}.csv`).trim());
     expect(log.filter(p => p.startsWith('/api/import/begin/'))).toEqual(filled.map(s => '/api/import/begin/' + s));
     filled.forEach((s, i) => {
       const want = new Map();
-      const rows = fs.readFileSync(path.join(FIXTURES, `history-${s.replace('/', '-')}.csv`), 'utf8').split('\n')
+      const rows = servedFixture(`history-${s.replace('/', '-')}.csv`).split('\n')
         .filter(Boolean).map(line => line.split(','));
       const forms = textForm(rows.map(([, value]) => value));
       rows.forEach(([epoch], k) => { if (!want.has(Number(epoch))) want.set(Number(epoch), forms[k]); });

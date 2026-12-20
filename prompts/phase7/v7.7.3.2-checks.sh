@@ -125,7 +125,7 @@ b8953352da5e02ea6bbbcd616cecd19122fa2700002d0909a46c874bf0beb9d6 tests/host/t16_
 e099a960be15e3d8fd2b141a793ae59f8333aa4934baf57539a3f77d08a30c71 tests/scripts/test_history_backup.py
 6679b7989426545357c4cd0ea3651b7c56090a754b925087c8ac9c7bda8cd033 tests/browser/import-long.spec.js
 17de03ecd80d3c9f6245c28ce02bd9bd2c2853d67b1b34ca1cc37843a37990ce tests/browser/storage-delete.spec.js
-5903c976e61390e022b47d84570b8a6c1c33dbd07b0e621e41b5dd362c4540d9 tests/browser/backup-all.spec.js
+8a5d60d7af52a4d97165b92771c090315966f257876ebc971aac122bf304759e tests/browser/backup-all.spec.js
 0455713affdc7860556998ca6d13c9135cad0a02428e3089b6f9db4d34834e11 tests/mock-server/t16_mock_grammar.js
 056e72d6730f914c5181a7c5f24052a3873fdf092c3b4291ed24fcb2bb33636b tests/fixtures/import-grammar.tsv"   # the supplied files: <SHA-256> <path>, one per line
 NCOPY=33

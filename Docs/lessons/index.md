@@ -215,4 +215,5 @@ This index lists every BUG and LESSON-OPS entry and its domain file location.
 | LESSON-OPS-126 | operations.md |
 | LESSON-OPS-127 | operations.md |
 | LESSON-OPS-128 | firmware.md |
+| <LESSON-ID> | operations.md |
 | LESSON-SEC-001 | build-pipeline.md |
