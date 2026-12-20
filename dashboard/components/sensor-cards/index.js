@@ -262,6 +262,7 @@ function buildExportButtons() {
     bar.innerHTML += '<button class="export-btn" data-export-sensor="' + s.id + '" data-export-name="' + escAttr(s.name) + '">' + s.name + '</button>';
   });
   bar.innerHTML += '<button class="export-btn" data-export-all="1" style="background:rgba(52,211,153,.1);color:#34d399;border-color:rgba(52,211,153,.3)">Export All</button>';
+  bar.innerHTML += '<button class="export-btn" data-export-backup="1">Backup (all devices)</button>';
 }
 
 // ╔════════════════════════════════════════════════════════════════╗

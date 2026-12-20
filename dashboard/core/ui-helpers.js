@@ -233,6 +233,11 @@ function bindEvents() {
       exportAllCSV();
       return;
     }
+    var backupBtn = event.target.closest('[data-export-backup]');
+    if (backupBtn) {
+      backupAllDevices();
+      return;
+    }
 
     var toggleHdr = event.target.closest('[data-toggle-target]');
     if (toggleHdr) {
