@@ -128,7 +128,7 @@ for (each_item) {
 
 Without the break guard, the reserve() cap is cosmetic - the string grows unbounded and the board crashes during reallocation.
 
-### <LESSON-ID>: Capture a time-bound device observation before the next operation can change it (v7.7.3.2)
+### LESSON-OPS-135: Capture a time-bound device observation before the next operation can change it (v7.7.3.2)
 
 Capture a time-bound device observation before the next operation can change the result, or preserve the independent evidence needed to qualify a later reading.
 
