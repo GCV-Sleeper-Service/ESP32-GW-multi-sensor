@@ -199,9 +199,10 @@ function storedSeries() {
 
 const server = http.createServer(function(req, res) {
   const parsed = url.parse(req.url, true);
-  const pathname = parsed.pathname.startsWith('/api/import/d/')
-    ? parsed.pathname.replace(/%[0-9a-f]{2}|\+/gi, part => part === '+' ? ' ' : String.fromCharCode(parseInt(part.slice(1), 16)))
-    : decodeURIComponent(parsed.pathname);
+  // The firmware decodes the URI once before it checks the import data prefix.
+  const boardPathname = parsed.pathname.replace(/%[0-9a-f]{2}|\+/gi,
+    part => part === '+' ? ' ' : String.fromCharCode(parseInt(part.slice(1), 16)));
+  const pathname = boardPathname.startsWith('/api/import/d/') ? boardPathname : decodeURIComponent(parsed.pathname);
 
   if (pathname === '/' || pathname === '/index.html' || pathname === '/dashboard' || pathname === '/dashboard.html') {
     const html = fs.readFileSync(DASHBOARD_HTML, 'utf8');

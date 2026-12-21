@@ -54,6 +54,15 @@ screen of r16-pr319-browser-count-stop.md: PASS
 screen PASS at 4997453104aeeabb0648dfcbae33aa4134bd6dea
 screen PASS at b8ab455cd1be24c6505a707aa5e3e4e5268e3e64
 screen of r16-pr319-browser-fixture-stop.md: PASS
+screen PASS at f66467cada2f10ecccc94df6a86f1462472692ec
+screen of r16-pr319-body.md: PASS
+screen of r16-pr319-gemini-review.md: PASS
+screen PASS at eb41dc47b31e8d9738d6d475a130c32855570628
+screen of r16-o1-import-thread.md: PASS
+screen of r16-o1-lesson-thread.md: PASS
+screen of r16-o1-ping-thread.md: PASS
+screen of r16-pr319-body.md: PASS
+screen of r16-o1-assessment.md: PASS
 ```
 
 ## Kept evidence lines
@@ -300,6 +309,22 @@ the three supplied browser specs passed on firefox: 42 tests
 the whole browser suite passed on chromium
 CHECKPOINT B PASS
 ```
+
+### Inline round evidence
+
+`body 319` printed `body PASS` after the Inline Round Summary update and before the inline assessment was posted.
+
+The [seven-job PR matrix on f66467c](https://github.com/GCV-Sleeper-Service/ESP32-GW-multi-sensor/actions/runs/50669551543) passed on `1sensor`, `2sensor`, `3sensor`, `4sensor`, `aggregator`, `mixed`, and `system`. The separate push-event failure from O1 occurred during browser installation.
+
+The reviewed head `eb41dc4` also passed all seven browser jobs.
+
+- browser-tests (1sensor) — [PASS](https://github.com/GCV-Sleeper-Service/ESP32-GW-multi-sensor/actions/runs/50687586450/job/156407131535)
+- browser-tests (2sensor) — [PASS](https://github.com/GCV-Sleeper-Service/ESP32-GW-multi-sensor/actions/runs/50687586450/job/156407131581)
+- browser-tests (3sensor) — [PASS](https://github.com/GCV-Sleeper-Service/ESP32-GW-multi-sensor/actions/runs/50687586450/job/156407131467)
+- browser-tests (4sensor) — [PASS](https://github.com/GCV-Sleeper-Service/ESP32-GW-multi-sensor/actions/runs/50687586450/job/156407131186)
+- browser-tests (aggregator) — [PASS](https://github.com/GCV-Sleeper-Service/ESP32-GW-multi-sensor/actions/runs/50687586450/job/156407131688)
+- browser-tests (mixed) — [PASS](https://github.com/GCV-Sleeper-Service/ESP32-GW-multi-sensor/actions/runs/50687586450/job/156407131480)
+- browser-tests (system) — [PASS](https://github.com/GCV-Sleeper-Service/ESP32-GW-multi-sensor/actions/runs/50687586450/job/156407131620)
 
 ## Waits
 
