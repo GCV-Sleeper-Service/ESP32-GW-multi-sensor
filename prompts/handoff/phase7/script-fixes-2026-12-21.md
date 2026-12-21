@@ -47,13 +47,13 @@ _The agent pastes here each line that a block kept, verbatim, one per paragraph,
 
 `tests PASS: Ran 97 tests, OK; the supplied test files equal their supplied texts; the generated files are main's`
 
-`ci PASS: CI-PARITY PASS 8 of 8 at 0c3c1892b7d1574d3f43e8724c763a5ddeee1492`
+`ci PASS: CI-PARITY PASS 8 of 8 at 13e0bb4b0e87f3f2d46931bed5bfac34b4ba10a7`
 
 ## §7 Review findings by severity
 
 | Round | Reviewers | Head reviewed | Findings by severity | Disposition |
 |---|---|---|---|---|
-| Inline | Copilot, Gemini | pending | pending | pending |
+| Inline | Copilot, Gemini | `7522df5` | 3 medium comments: satellite normalization and two name-length comments. Automatic Codex: no findings | Normalized satellite ID and URL, shared the name-length constant. The existing CLI guard already prevented the reported loop. Copilot review incomplete |
 | Review A | Claude Opus 5.5 in the agy CLI | pending | pending | pending |
 | Review C | Muse Spark | pending | pending | pending |
 | Review B | Gemini 4 Neon in the agy CLI | pending | pending | pending |
@@ -66,6 +66,14 @@ screen of r16b-ci-checkpoint-321.md: PASS
 screen of r16b-ci-runner-recovery-321.md: PASS
 
 screen PASS at 0c3c1892b7d1574d3f43e8724c763a5ddeee1492
+
+screen PASS at 7522df56f77090d524888579acee5f5126468790
+
+screen of r16b-pr-321-body.md: PASS
+
+screen of r16b-gemini-review-321.md: PASS
+
+screen PASS at 13e0bb4b0e87f3f2d46931bed5bfac34b4ba10a7
 
 The Codex review after review B:
 
@@ -86,16 +94,18 @@ _Each decision that the agent took without the operator, classified helpful, har
 | Producer sessions for this step's prompt (n of N); internal rounds; external rounds (m of M); auditor sessions (PLAN-061) | 1 (planning session 47, which wrote this bundle; LOW has no session budget, PLAN-057); 1 (LOW, contract rule 5.4); 0 of 0 (LOW: no external audit, contract rule 5.3, PLAN-122); 0 |
 | Producer KPIs: tokens, hours, context compactions, plan usage (PLAN-123) | Planning session 47, Claude Code cloud session, model `claude-opus-5-5`, to 20:22 UTC on 2026-12-21: main loop 122,648 output, 441,106 new input, 30,853,753 cache-read tokens, 11.2 h wall, 1.6 h active, 1 context compaction (automatic, at 219,106 tokens); 9 sub-agent runs (U1 to U8; U5 twice) 579,011 output, 5,523,745 new input, 128,629,740 cache-read tokens, 0 compactions; 1 allowance stop (the 5-hour limit, reset 10:10 UTC); plan usage: 2 standard 5-hour allocations (the operator's reading; estimate 150 % to 250 % of one). Tokens from the harness's transcripts (new input = uncached input + cache writes) |
 | Allowance stops; plan usage before and after each session; open deferred HIGH (PLAN-058, PLAN-061) | 0 allowance stops observed. Coding-session plan usage before and after is not shown in the harness. No new deferred HIGH finding. |
-| Fix-cycle commits after the first review round | 0 |
+| Fix-cycle commits after the first review round | 1 (`13e0bb4`) |
 | Defects that escaped the prompt gates into agent execution | 1: the pre-implementation gate checked `python3` but the local CI runner also needed `python`. The operator supplied the host link and the unchanged rerun passed. |
 | Defects that escaped to devices | 0 |
 
 _One line after the table: the summary judgment of the step (process guide §2.5 item 4 (c))._
 
-The script tests and all eight CI parity jobs passed on the implementation head. Review is pending.
+The script tests and all eight CI parity jobs passed on the initial implementation and again after the inline review fixes. Operator reviews A and C are pending.
 
 ## §10 Recommendations and where each was routed
 
 _Each recommendation of the reviews and of the agent, with the place that it goes: a GitHub issue or a row of "Unimplemented Recommendations" in `CURRENT-STATE.md`, no third place (process guide §5.2). Then the candidate lessons of this step, for the operator._
 
-none so far
+The inline review findings were handled in this PR. There are no deferred inline recommendations.
+
+Candidate lesson: preflight the executable names used by workflow steps when local CI parity skips the actions that normally provide them.
