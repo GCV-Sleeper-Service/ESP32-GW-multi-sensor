@@ -500,6 +500,9 @@ def import_history(args):
     board = Board(args.host, args.timeout, auth)
     manifest = board.manifest()
     points = select_device(read_points(args.file, manifest=manifest), args.device)
+    if args.device is not None and not points:
+        print(f'import: FAIL --device {args.device} matches no series in {args.file}')
+        return 1
     ranges, range_error = board_ranges(board)
     check = check_points(args.file, points, ranges, range_error)
     if check:
@@ -571,6 +574,13 @@ def same_value(before, after):
 
 def compare_history(args):
     before = select_device(read_points(args.before), args.device)
+    if args.device is not None and not before:
+        print(f'compare: FAIL --device {args.device} matches no series in {args.before}')
+        return 1
+    total = point_count(before)
+    if not total:
+        print(f'compare: FAIL {args.before} holds no point')
+        return 1
     after = select_device(read_points(args.after), args.device)
     missing = changed = 0
     for (device, metric), series in sorted(before.items()):
@@ -584,7 +594,6 @@ def compare_history(args):
                 changed += 1
                 if changed <= 20:
                     print(f'compare: {device}/{metric} {epoch}: {value or "NaN"} became {other[epoch] or "NaN"}')
-    total = point_count(before)
     if missing or changed:
         print(f'compare: FAIL {missing} missing, {changed} changed of {total} points of {args.before}')
         return 1

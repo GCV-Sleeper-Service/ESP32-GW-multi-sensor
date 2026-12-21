@@ -20,7 +20,6 @@
 #   firmware/esp32-c3-multi-sensor.yaml  (header + register_history_handler)
 #   src/gateway_manifest.h               (firmware_version in manifest JSON)
 #   tests/fixtures/manifest.json         (version + firmware_version)
-#   tests/fixtures/api-status.json       (version)
 #   tests/fixtures/variants/*/           (version in all variant fixtures)
 #
 # Generated files updated by generate-header.sh:

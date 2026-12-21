@@ -11,11 +11,12 @@ from sensor_manifest_lib import (
     MIN_SENSORS,
     ManifestError,
     canonicalize_sensors,
+    export_prefix,
+    has_forbidden_text,
     load_manifest,
     normalize_mac,
     save_manifest,
     slugify_name,
-    validate_sensors,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,7 +27,7 @@ RENDERER = ROOT / 'scripts' / 'render_sensor_config.py'
 def print_sensors(sensors):
     print('\nConfigured sensors:')
     for idx, sensor in enumerate(sensors, start=1):
-        print(f'  {idx}. {sensor["name"]:<15} {sensor["mac"]}  [{sensor["id"]}]')
+        print(f'  {idx}. {sensor["name"]:<15} {sensor.get("mac", "-")}  [{sensor["id"]}]')
 
 
 def ask_choice(prompt, valid):
@@ -58,7 +59,7 @@ def remove_sensor_flow(sensors):
     print('\nSelected sensor for removal:')
     print(f'  Name: {target["name"]}')
     print(f'  ID  : {target["id"]}')
-    print(f'  MAC : {target["mac"]}')
+    print(f'  MAC : {target.get("mac", "-")}')
     confirm = input('Type REMOVE to confirm: ').strip()
     if confirm != 'REMOVE':
         print('Aborted.')
@@ -69,8 +70,13 @@ def remove_sensor_flow(sensors):
 def add_sensor_flow(sensors):
     print_history_warning()
     print_sensors(sensors)
+    insert_at = next(
+        (idx for idx, sensor in enumerate(sensors) if sensor.get('adapter', 'thermopro_ble') != 'thermopro_ble'),
+        len(sensors),
+    )
     while True:
-        name = input('\nEnter new sensor name (1-15 chars): ').strip()
+        raw_name = input('\nEnter new sensor name (1-15 chars): ')
+        name = raw_name.strip()
         if not name:
             print('Name cannot be empty.')
             continue
@@ -84,15 +90,20 @@ def add_sensor_flow(sensors):
         if any(s['id'] == new_id for s in sensors):
             print(f'A sensor with id "{new_id}" already exists. Pick a different name.')
             continue
+        if any(s['name'] == name or export_prefix(s['id']) == new_id for s in sensors):
+            print('A sensor with that name or export prefix already exists. Pick a different name.')
+            continue
+        if has_forbidden_text(raw_name):
+            print('Name cannot contain a quote, an apostrophe, a backslash or a control character.')
+            continue
         break
 
     while True:
         mac = normalize_mac(input('Enter MAC address (AA:BB:CC:DD:EE:FF): '))
         try:
-            candidate = sensors + [{'id': new_id, 'name': name, 'mac': mac}]
-            validate_sensors(candidate)
-            candidate = canonicalize_sensors(candidate)
-            mac = candidate[-1]['mac']
+            entry = {'id': new_id, 'name': name, 'mac': mac}
+            candidate = canonicalize_sensors(sensors[:insert_at] + [entry] + sensors[insert_at:])
+            mac = candidate[insert_at]['mac']
             break
         except ManifestError as exc:
             print(exc)
@@ -105,7 +116,7 @@ def add_sensor_flow(sensors):
     if confirm != 'ADD':
         print('Aborted.')
         return None
-    return canonicalize_sensors(sensors + [{'id': new_id, 'name': name, 'mac': mac}])
+    return candidate
 
 
 def print_next_steps(new_count):
