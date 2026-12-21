@@ -63,6 +63,9 @@ screen of r16-o1-lesson-thread.md: PASS
 screen of r16-o1-ping-thread.md: PASS
 screen of r16-pr319-body.md: PASS
 screen of r16-o1-assessment.md: PASS
+screen PASS at f5fb0138ff32700dff1d20de910279dafdee1797
+screen of r16-pr319-body.md: PASS
+screen of r16-pr319-ac-assessment.md: PASS
 ```
 
 ## Kept evidence lines
@@ -325,6 +328,10 @@ The reviewed head `eb41dc4` also passed all seven browser jobs.
 - browser-tests (aggregator) — [PASS](https://github.com/GCV-Sleeper-Service/ESP32-GW-multi-sensor/actions/runs/50687586450/job/156407131688)
 - browser-tests (mixed) — [PASS](https://github.com/GCV-Sleeper-Service/ESP32-GW-multi-sensor/actions/runs/50687586450/job/156407131480)
 - browser-tests (system) — [PASS](https://github.com/GCV-Sleeper-Service/ESP32-GW-multi-sensor/actions/runs/50687586450/job/156407131620)
+
+### Reviews A and C evidence
+
+`body 319` printed `body PASS` after the Reviews A and C update. The [assessment](https://github.com/GCV-Sleeper-Service/ESP32-GW-multi-sensor/pull/319#issuecomment-7903985107) records that result. The [PR browser matrix on f5fb013](https://github.com/GCV-Sleeper-Service/ESP32-GW-multi-sensor/actions/runs/50743217730) passed on `1sensor`, `2sensor`, `3sensor`, `4sensor`, `aggregator`, `mixed`, and `system`.
 
 ## Waits
 
