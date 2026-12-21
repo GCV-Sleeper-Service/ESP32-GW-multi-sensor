@@ -1150,6 +1150,75 @@ class CompareTests(Base):
         self.assertIn('compare: FAIL 1 missing, 1 changed of 3 points', text)
 
 
+class DeviceFilterTests(Base):
+    """#301 (R16b): a --device that matches no series fails with its id; compare fails on a before file without a point."""
+
+    def import_file(self, path, *extra):
+        return run(['import', '--host', self.board.host, '--file', str(path), *extra])
+
+    def two_devices(self, name, office='20.50', first_floor='21.50'):
+        return self.write(name, f'device,metric,epoch,value\noffice,temp,{T0},{office}\n'
+                                f'first_floor,temp,{T0},{first_floor}\n')
+
+    def test_compare_fails_with_the_id_when_device_matches_no_series(self):
+        before, after = self.two_devices('b.csv'), self.two_devices('a.csv', office='20.70')
+        code, text = run(['compare', str(before), str(after), '--device', 'ofice'])
+        self.assertEqual(code, 1, text)
+        self.assertEqual(text.strip().splitlines()[-1], f'compare: FAIL --device ofice matches no series in {before}')
+
+    def test_compare_with_a_partly_matching_device_compares_only_that_device(self):
+        before, after = self.two_devices('b.csv'), self.two_devices('a.csv', office='20.70')
+        code, text = run(['compare', str(before), str(after), '--device', 'first_floor'])
+        self.assertEqual(code, 0, text)
+        self.assertEqual(text.strip().splitlines()[-1],
+                         f'compare: PASS 1 points of {before} are in {after} with the same value')
+        code, text = run(['compare', str(before), str(after), '--device', 'office'])
+        self.assertEqual(code, 1, text)
+        self.assertIn('compare: FAIL 0 missing, 1 changed of 1 points', text)
+
+    def test_compare_fails_when_the_device_is_absent_from_the_after_file(self):
+        before = self.two_devices('b.csv')
+        after = self.write('a.csv', f'device,metric,epoch,value\noffice,temp,{T0},20.50\n')
+        code, text = run(['compare', str(before), str(after), '--device', 'first_floor'])
+        self.assertEqual(code, 1, text)
+        self.assertIn('compare: FAIL 1 missing, 0 changed of 1 points', text)
+
+    def test_compare_fails_with_the_id_on_a_wide_export_whose_columns_carry_a_satellite_prefix(self):
+        wide = self.write('w.csv', f'timestamp,sat_c3_189_office_temp_c\n{T0},20.50\n')
+        code, text = run(['compare', str(wide), str(wide), '--device', 'office'])
+        self.assertEqual(code, 1, text)
+        self.assertEqual(text.strip().splitlines()[-1], f'compare: FAIL --device office matches no series in {wide}')
+
+    def test_compare_fails_on_a_before_file_without_any_point(self):
+        empty = self.write('e.csv', 'device,metric,epoch,value\n')
+        after = self.two_devices('a.csv')
+        code, text = run(['compare', str(empty), str(after)])
+        self.assertEqual(code, 1, text)
+        self.assertEqual(text.strip().splitlines()[-1], f'compare: FAIL {empty} holds no point')
+
+    def test_import_fails_with_the_id_and_posts_nothing_when_device_matches_no_series(self):
+        path = self.two_devices('l.csv')
+        code, text = self.import_file(path, '--device', 'ofice')
+        self.assertEqual(code, 1, text)
+        self.assertEqual(text.strip().splitlines()[-1], f'import: FAIL --device ofice matches no series in {path}')
+        self.assertEqual(self.board.posts(), [])
+
+    def test_import_of_a_file_without_any_point_and_without_device_keeps_exit_0(self):
+        path = self.write('h.csv', 'device,metric,epoch,value\n')
+        code, text = self.import_file(path)
+        self.assertEqual(code, 0, text)
+        self.assertEqual(text.strip().splitlines()[-1], 'import: PASS 0 session(s) done')
+        self.assertEqual(self.board.posts(), [])
+
+    def test_import_of_a_matching_device_whose_every_series_is_skipped_keeps_exit_0(self):
+        path = self.write('s.csv', f'device,metric,epoch,value\noffice,temp,{T0},20.50\nnas01,cpu_pct,{T0},5.00\n')
+        code, text = self.import_file(path, '--device', 'nas01')
+        self.assertEqual(code, 0, text)
+        self.assertIn('nas01/cpu_pct: skipped', text)
+        self.assertEqual(text.strip().splitlines()[-1], 'import: PASS 0 session(s) done')
+        self.assertEqual(self.board.posts(), [])
+
+
 class SourceTextTests(unittest.TestCase):
     def test_source_text_only_no_removed_routes_or_secret_options(self):
         text = SCRIPT.read_text()

@@ -1,0 +1,85 @@
+# Record — R16b: manifest validators and script fixes (2026-12-21)
+
+_The record of step R16b (row 19a of `Docs/plan-of-record.md`; PLAN-121 to PLAN-123; #300, #301, #270, the script part of #271, the decision row of #318). Sections 1 to 5 are a supplied text that planning session 47 wrote on 2026-12-21; the coding agent writes sections 6 to 10._
+
+## §1 Why
+
+The independent audit of `main` `8826d63` found two script defects that R17's check file depends on: the manifest validators of `scripts/sensor_manifest_lib.py` accept manifests that the generator turns into wrong firmware (#300), and `compare` and `import` of `scripts/history_backup.py` end PASS when `--device` matches no series (#301). PLAN-121 put both, with #270 (`scripts/change_sensor_number.py` cannot run) and the script part of #271, into one script-only step before R17, with no firmware, no flash and no version change.
+
+A BLE sensor's place in the generated YAML is its place in the list of BLE sensors (`render_yaml_file()` of `scripts/render_sensor_config.py`), and its slot in the firmware's `devices[]` array is its place in the manifest (`render_entity_block()`); `build_segment_snapshot` of `firmware/core/nvs-persistence.h` reads the first `NUM_SENSORS` slots as the BLE sensors. Both agree only when every BLE sensor comes first, so the validator requires that order (PLAN-122, A3). The ping adapter probes one target (`PING_DEVICE_INDEX`, the first `icmp_ping` device), so a second ping device is refused; probing more than one is a feature after v1.0 (A5). The texts that the generator writes into C and JavaScript literals, and the satellite fields that the aggregator copies into fixed buffers, get the limits of those literals and buffers (C4, C5, A6).
+
+The step is LOW (PLAN-121): one internal round, no external audit. Its reviews are the inline round, review A in the `agy` CLI, review C in Muse Spark, review B in the `agy` CLI and the one Codex request.
+
+## §2 What changes, item by item
+
+| Item | What | Where |
+|---|---|---|
+| (a) | The rules of #300 in `canonicalize_sensors()` and `validate_aggregator_config()`, with fixed messages, and `save_manifest()` | `scripts/sensor_manifest_lib.py` |
+| (b) | Three FAIL lines of #301 in `compare` and `import` | `scripts/history_backup.py` |
+| (c) | #270: the import, a device without a MAC, a new BLE sensor after the last BLE sensor | `scripts/change_sensor_number.py` |
+| (d) | #271, its script part: the hints name `esphome compile` and `timeout 300 esphome upload`; the stale comment goes | `scripts/provision.sh`, `scripts/render_sensor_config.py`, `scripts/bump-version.sh` |
+| (e) | The supplied tests (copied by the block `copy`, run by the block `tests` and, in CI, by the new check `script_tests` of `scripts/preflight.sh`) | `tests/scripts/`, `scripts/preflight.sh` |
+| (f) | The decisions: R16b's design (PLAN-122) and the producer KPIs with the lean retrospective (PLAN-123, #318) | `Docs/decisions/decision-log.md` |
+| (g) | "You are here", row 19's count `planning 3, operator 2`, row 19a, block R16b, one message of the diagram of section 7 (a `;` that GitHub cannot render) and a new line of section 9; the state, the issues and .189's watched row; the estimate and the retrospective in "How a step is produced" | `Docs/plan-of-record.md`, `CURRENT-STATE.md`, `Docs/planner-start-here.md` |
+| (h) | This record, the review file, the operator page, the prompt and the check file | `prompts/handoff/phase7/`, `Docs/operator/R16b-script-fixes.md` |
+
+No firmware, workflow or generated file changes; no board is read or flashed. There is no changelog entry (no version), no session log (not a firmware step, contract rule 7.8), no session handoff and no tag.
+
+## §3 The checks of this PR
+
+- The block `tests`: the supplied test files equal their supplied texts, and `python3 -m unittest discover -s tests/scripts -p 'test_*.py' -v` runs 97 tests and passes; from this PR on, CI runs them through `scripts/preflight.sh` (PLAN-122).
+- The block `ci`: every job that this PR starts in GitHub Actions, run on the committed head with the commands of its workflow, before the first push (8 jobs).
+- The blocks `copy` and `docs`, CHECKPOINT D and the PRE-PR gate, as the prompt says.
+- The blocks `codexask` and `codex`: the one Codex request after the assessment of review B, and the Codex review of the head (PLAN-078).
+
+## §4 R16's close
+
+R16 (PR #319, `c4c1502`, tag `v7.7.3.2`), actual: planning 3, operator 2. After its merge the operator watched .191 and .189 (PLAN-120): in the readings of the day neither had restarted, and .189's `min_free_heap` read 6,660 B on 2026-12-21 at an uptime of 89,553 s (8,088 B before R16), the reading that `CURRENT-STATE.md` now holds: the minimum that R16's stress test set in the same boot at an uptime of 248 s (`Docs/session-log-2026-12-20-v7.7.3.2.md`); it did not fall overnight.
+
+## §5 What runs here for the first time
+
+1. The script tests of `tests/scripts/` as a gate of the check file and, through `scripts/preflight.sh`, of CI.
+2. A CI-parity gate before the first push (the block `ci`), and the coding agent's retrospective comment as the prompt's last item (PLAN-123).
+
+## §6 The kept evidence lines
+
+_The agent pastes here each line that a block kept, verbatim, one per paragraph, in this order: `tests` and `ci`. CHECKPOINT D compares them with the kept files._
+
+pending
+
+## §7 Review findings by severity
+
+| Round | Reviewers | Head reviewed | Findings by severity | Disposition |
+|---|---|---|---|---|
+| Inline | pending | pending | pending | pending |
+| Review A | pending | pending | pending | pending |
+| Review C | pending | pending | pending | pending |
+| Review B | pending | pending | pending | pending |
+| Codex | pending | pending | pending | pending |
+
+_The agent adds each screen line under the table, then the line `The Codex review after review B:` and, on a line of its own below it, the line `codex PASS: ...` as the block `codex` printed it._
+
+## §8 Agent autonomous decisions
+
+_Each decision that the agent took without the operator, classified helpful, harmful or neutral (process guide §2.5 item 4 (b)), or `none`._
+
+pending
+
+## §9 Process metrics
+
+| Metric | Value |
+|---|---|
+| Producer sessions for this step's prompt (n of N); internal rounds; external rounds (m of M); auditor sessions (PLAN-061) | 1 (planning session 47, which wrote this bundle; LOW has no session budget, PLAN-057); 1 (LOW, contract rule 5.4); 0 of 0 (LOW: no external audit, contract rule 5.3, PLAN-122); 0 |
+| Producer KPIs: tokens, hours, context compactions, plan usage (PLAN-123) | Planning session 47, Claude Code cloud session, model `claude-opus-5-5`, to 20:22 UTC on 2026-12-21: main loop 122,648 output, 441,106 new input, 30,853,753 cache-read tokens, 11.2 h wall, 1.6 h active, 1 context compaction (automatic, at 219,106 tokens); 9 sub-agent runs (U1 to U8; U5 twice) 579,011 output, 5,523,745 new input, 128,629,740 cache-read tokens, 0 compactions; 1 allowance stop (the 5-hour limit, reset 10:10 UTC); plan usage: 2 standard 5-hour allocations (the operator's reading; estimate 150 % to 250 % of one). Tokens from the harness's transcripts (new input = uncached input + cache writes) |
+| Allowance stops; plan usage before and after each session; open deferred HIGH (PLAN-058, PLAN-061) | pending |
+| Fix-cycle commits after the first review round | pending |
+| Defects that escaped the prompt gates into agent execution | pending |
+| Defects that escaped to devices | pending |
+
+_One line after the table: the summary judgment of the step (process guide §2.5 item 4 (c))._
+
+## §10 Recommendations and where each was routed
+
+_Each recommendation of the reviews and of the agent, with the place that it goes: a GitHub issue or a row of "Unimplemented Recommendations" in `CURRENT-STATE.md`, no third place (process guide §5.2). Then the candidate lessons of this step, for the operator._
+
+pending
