@@ -9,6 +9,7 @@ from pathlib import Path
 from sensor_manifest_lib import (
     MAX_SENSORS,
     MIN_SENSORS,
+    NAME_MAX_LEN,
     ManifestError,
     canonicalize_sensors,
     export_prefix,
@@ -75,13 +76,13 @@ def add_sensor_flow(sensors):
         len(sensors),
     )
     while True:
-        raw_name = input('\nEnter new sensor name (1-15 chars): ')
+        raw_name = input(f'\nEnter new sensor name (1-{NAME_MAX_LEN} chars): ')
         name = raw_name.strip()
         if not name:
             print('Name cannot be empty.')
             continue
-        if len(name) > 15:
-            print('Name is too long; maximum is 15 characters.')
+        if len(name) > NAME_MAX_LEN:
+            print(f'Name is too long; maximum is {NAME_MAX_LEN} characters.')
             continue
         new_id = slugify_name(name)
         if not new_id:

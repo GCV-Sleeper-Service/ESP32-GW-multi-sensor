@@ -439,6 +439,7 @@ def validate_aggregator_config(config: Dict) -> Dict:
 
     seen_ids: set = set()
     seen_urls: set = set()
+    normalized_satellites = []
     for i, sat in enumerate(satellites, start=1):
         raw_id = sat.get("id") or ""
         sid = raw_id.strip()
@@ -499,8 +500,9 @@ def validate_aggregator_config(config: Dict) -> Dict:
 
         seen_ids.add(sid)
         seen_urls.add(url)
+        normalized_satellites.append({**sat, "id": sid, "base_url": url})
 
-    return config
+    return {**config, "satellites": normalized_satellites}
 
 
 def load_aggregator_config(path: Path) -> Dict | None:
