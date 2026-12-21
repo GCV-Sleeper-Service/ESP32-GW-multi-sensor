@@ -66,6 +66,9 @@ screen of r16-o1-assessment.md: PASS
 screen PASS at f5fb0138ff32700dff1d20de910279dafdee1797
 screen of r16-pr319-body.md: PASS
 screen of r16-pr319-ac-assessment.md: PASS
+screen PASS at 15ce9bde8a2859ed56eb4954bab650c615a88ae1
+screen of r16-pr319-body.md: PASS
+screen of r16-pr319-b-assessment.md: PASS
 ```
 
 ## Kept evidence lines
@@ -332,6 +335,17 @@ The reviewed head `eb41dc4` also passed all seven browser jobs.
 ### Reviews A and C evidence
 
 `body 319` printed `body PASS` after the Reviews A and C update. The [assessment](https://github.com/GCV-Sleeper-Service/ESP32-GW-multi-sensor/pull/319#issuecomment-7903985107) records that result. The [PR browser matrix on f5fb013](https://github.com/GCV-Sleeper-Service/ESP32-GW-multi-sensor/actions/runs/50743217730) passed on `1sensor`, `2sensor`, `3sensor`, `4sensor`, `aggregator`, `mixed`, and `system`.
+
+### Review B and requested Codex evidence
+
+`body 319` printed `body PASS` before posting the [Review B assessment](https://github.com/GCV-Sleeper-Service/ESP32-GW-multi-sensor/pull/319#issuecomment-7904592781). The [PR browser matrix on 15ce9bd](https://github.com/GCV-Sleeper-Service/ESP32-GW-multi-sensor/actions/runs/50747808931) passed on `1sensor`, `2sensor`, `3sensor`, `4sensor`, `aggregator`, `mixed`, and `system`. The requested code review returned a [receipt for 15ce9bd](https://github.com/GCV-Sleeper-Service/ESP32-GW-multi-sensor/pull/319#issuecomment-7904629981).
+
+```text
+codexask PASS: the request is posted on PR #319 once (comment 7904594043), after the assessment of review B; head 15ce9bde8a2859ed56eb4954bab650c615a88ae1
+codex PASS: Codex reviewed 15ce9bde8a2859ed56eb4954bab650c615a88ae1 after the request; findings P0 0, P1 0, P2 0, P3 0
+```
+
+The final evidence commit's screen, PRE-PR, PR body and CI results are recorded in the PR body.
 
 ## Waits
 
