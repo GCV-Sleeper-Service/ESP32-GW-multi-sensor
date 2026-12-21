@@ -38,6 +38,63 @@ function exportAllCSV() {
   });
 }
 
+var _backupInFlight = false;
+
+async function backupAllDevices() {
+  if (_backupInFlight) return;
+  var statusEl = document.getElementById('export-status');
+  if (!window._manifest) {
+    if (statusEl) statusEl.textContent = 'Backup failed: no manifest; reload the page';
+    return;
+  }
+
+  var stored = importStoredSeries(window._manifest);
+  var series = Array.from(stored.keys()).sort();
+  var lines = ['device,metric,epoch,value'];
+  var seriesWritten = 0;
+  var label = '';
+  _backupInFlight = true;
+  try {
+    for (var i = 0; i < series.length; i++) {
+      label = series[i];
+      var entry = stored.get(label);
+      if (statusEl) statusEl.textContent = 'Backup: reading ' + label + ' (' + (i + 1) + '/' + series.length + ')...';
+      var response = await authFetch(ESP_HOST + '/api/v2/history/' + encodeURIComponent(entry.device) + '/' +
+        encodeURIComponent(entry.metric), { cache: 'no-store' });
+      if (response.status !== 200) throw new Error('HTTP ' + response.status);
+      var text = await response.text();
+      var points = new Map();
+      text.split(/\r?\n/).forEach(function(line) {
+        if (line === '') return;
+        var fields = line.split(',');
+        if (fields.length !== 2 || !/^[+-]?\d+$/.test(fields[0].trim())) {
+          throw new Error('expected epoch,value');
+        }
+        var epoch = BigInt(fields[0]);
+        var value = fields[1];
+        if (value.trim().toLowerCase() === 'nan') value = '';
+        if (!points.has(epoch)) points.set(epoch, value);
+      });
+      if (points.size) {
+        seriesWritten++;
+        var epochs = Array.from(points.keys()).sort(function(a, b) { return a < b ? -1 : a > b ? 1 : 0; });
+        epochs.forEach(function(epoch) {
+          lines.push(entry.device + ',' + entry.metric + ',' + epoch + ',' + points.get(epoch));
+        });
+      }
+      if (i + 1 < series.length) await delay(300);
+    }
+    var filename = 'gateway-backup-' + sensorSlug(getExportGatewayHostname()) + '-' + currentExportDateTag() + '.csv';
+    triggerCsvDownload(lines.join('\n') + '\n', filename);
+    if (statusEl) statusEl.textContent = 'Backup ready: ' + (lines.length - 1) + ' points of ' + seriesWritten +
+      ' series in ' + filename + ' \u2714';
+  } catch (error) {
+    if (statusEl) statusEl.textContent = 'Backup failed: ' + label + ': ' + error.message + '; run it again';
+  } finally {
+    _backupInFlight = false;
+  }
+}
+
 
 function resetHistoryVisuals() {
   App.State.resetAvgHistoryStore();
@@ -109,8 +166,13 @@ var _deleteInFlight = false;
 
 function setDeleteInFlight(active) {
   _deleteInFlight = active;
+  updateDeleteButtons();
+}
+
+function updateDeleteButtons() {
+  var disabled = _deleteInFlight || isImportActive();
   document.querySelectorAll('#st-devices button[data-delete-device]').forEach(function(button) {
-    button.disabled = active;
+    button.disabled = disabled;
   });
 }
 
@@ -129,14 +191,14 @@ function renderStorageDevices(v3) {
       return '<td>' + escHtml(String(value)) + '</td>';
     });
     return '<tr>' + cells.join('') + '<td><button type="button" data-delete-device="' +
-      escAttr(device.id) + '"' + (_deleteInFlight ? ' disabled' : '') + '>Delete</button></td></tr>';
+      escAttr(device.id) + '"' + (_deleteInFlight || isImportActive() ? ' disabled' : '') + '>Delete</button></td></tr>';
   });
   el.innerHTML = '<table><thead><tr><th>Device</th><th>Stored range</th><th>Result</th>' +
     '<th>Evicted</th><th>Action</th></tr></thead><tbody>' + rows.join('') + '</tbody></table>';
 }
 
 function deleteDeviceHistory(deviceId) {
-  if (_deleteInFlight) return;
+  if (_deleteInFlight || isImportActive()) return;
   setDeleteInFlight(true);
   if (!confirm('Delete stored history for ' + deviceId + '?')) {
     setDeleteInFlight(false);
@@ -179,8 +241,12 @@ function pollDeleteResult(deviceId, attempt) {
     if (result && result.device === deviceId) {
       var statusEl = document.getElementById('st-delete-status');
       if (result.state === 'done') {
-        statusEl.textContent = 'Deleted the history of ' + deviceId + ' (' + result.erased + ' keys).';
-        return reloadDeviceHistory(deviceId);
+        var deleted = 'Deleted the history of ' + deviceId + ' (' + result.erased + ' keys).';
+        statusEl.textContent = deleted;
+        return Promise.resolve().then(function() { return reloadDeviceHistory(deviceId); }).catch(function(error) {
+          document.getElementById('st-delete-status').textContent =
+            deleted + ' History not reloaded: ' + error.message + '; reload the page.';
+        });
       }
       if (result.state === 'failed') {
         statusEl.textContent = 'Delete of ' + deviceId + ' failed after ' + result.erased +

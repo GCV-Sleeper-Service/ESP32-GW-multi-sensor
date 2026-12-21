@@ -11,7 +11,7 @@ from typing import Dict, List
 
 from sensor_manifest_lib import ManifestError, fixture_manifest, load_aggregator_config, load_board_profile, load_gateway_config, load_manifest, manifest_v2
 
-VERSION = "7.7.3.1"
+VERSION = "7.7.3.2"
 ROOT = Path(__file__).resolve().parents[1]
 GATEWAY_MANIFEST_H_PATH = ROOT / "src" / "gateway_manifest.h"
 AGGREGATOR_CONFIG_H_PATH = ROOT / "src" / "aggregator_config.h"
@@ -407,7 +407,6 @@ def thermopro_block(sensor: Dict[str, str], idx: int) -> str:
      on_value:
        then:
          - lambda: |-
-             devices[{idx}].add_sample(0, x);
              devices[{idx}].mark_seen(::time(nullptr));
              auto now = id(sntp_time).now();
              if (now.is_valid()) {{
@@ -416,6 +415,7 @@ def thermopro_block(sensor: Dict[str, str], idx: int) -> str:
                id(last_seen_{sid}).publish_state(seen_buf);
              }}
              if (!isnan(x) && x > -50.0f && x < 80.0f) {{
+               devices[{idx}].add_sample(0, x);
                float f = x * 9.0f / 5.0f + 32.0f;
                char buf[32];
                snprintf(buf, sizeof(buf), "%.1f \\xC2\\xB0" "C / %.1f \\xC2\\xB0" "F", x, f);
@@ -428,7 +428,6 @@ def thermopro_block(sensor: Dict[str, str], idx: int) -> str:
      on_value:
        then:
          - lambda: |-
-             devices[{idx}].add_sample(1, x);
              devices[{idx}].mark_seen(::time(nullptr));
              auto now = id(sntp_time).now();
              if (now.is_valid()) {{
@@ -437,6 +436,7 @@ def thermopro_block(sensor: Dict[str, str], idx: int) -> str:
                id(last_seen_{sid}).publish_state(seen_buf);
              }}
              if (!isnan(x) && x >= 0.0f && x <= 100.0f) {{
+               devices[{idx}].add_sample(1, x);
                char buf[16];
                snprintf(buf, sizeof(buf), "%.1f %%", x);
                id(cur_hum_{sid}).publish_state(buf);

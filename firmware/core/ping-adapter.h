@@ -1,3 +1,5 @@
+#include <atomic>
+
 // Ping task stack watermark — updated every cycle, read by /api/status.
 // Declared outside #ifdef so web-handler.h can always reference it
 // (reads 0 when ping is not configured — no #ifdef needed in status handler).
@@ -23,10 +25,26 @@ class PingAdapter {
   const char* target_host_ = nullptr;
   SemaphoreHandle_t sem_ = nullptr;
 
-  // Accumulated per-cycle counters (written by callbacks, read after semaphore)
+  // Serialize the session check with the counter update. Keep profile reads and
+  // semaphore operations outside this lock because they may yield.
+  std::atomic<bool> cycle_locked_{false};
+  std::atomic<esp_ping_handle_t> active_session_{nullptr};
+  bool cycle_complete_ = false;
   uint32_t total_time_ms_ = 0;
   uint32_t recv_count_    = 0;
   uint32_t send_count_    = 0;
+
+  void lock_cycle_() {
+    while (cycle_locked_.exchange(true, std::memory_order_acquire)) vTaskDelay(1);
+  }
+
+  void unlock_cycle_() {
+    cycle_locked_.store(false, std::memory_order_release);
+  }
+
+  bool active_session_is_(esp_ping_handle_t hdl) {
+    return active_session_.compare_exchange_strong(hdl, hdl, std::memory_order_relaxed);
+  }
 
   // ── ESP-IDF ping callbacks ──────────────────────────────────────
 
@@ -34,7 +52,9 @@ class PingAdapter {
     uint32_t elapsed_ms = 0;
     esp_ping_get_profile(hdl, ESP_PING_PROF_TIMEGAP, &elapsed_ms, sizeof(elapsed_ms));
     auto* self = static_cast<PingAdapter*>(args);
-    self->total_time_ms_ += elapsed_ms;
+    self->lock_cycle_();
+    if (self->active_session_is_(hdl)) self->total_time_ms_ += elapsed_ms;
+    self->unlock_cycle_();
   }
 
   static void on_ping_timeout_(esp_ping_handle_t /*hdl*/, void* /*args*/) {
@@ -43,9 +63,18 @@ class PingAdapter {
 
   static void on_ping_end_(esp_ping_handle_t hdl, void* args) {
     auto* self = static_cast<PingAdapter*>(args);
-    esp_ping_get_profile(hdl, ESP_PING_PROF_REQUEST, &self->send_count_, sizeof(self->send_count_));
-    esp_ping_get_profile(hdl, ESP_PING_PROF_REPLY,   &self->recv_count_, sizeof(self->recv_count_));
-    xSemaphoreGive(self->sem_);
+    uint32_t sent = 0, received = 0;
+    esp_ping_get_profile(hdl, ESP_PING_PROF_REQUEST, &sent, sizeof(sent));
+    esp_ping_get_profile(hdl, ESP_PING_PROF_REPLY, &received, sizeof(received));
+    self->lock_cycle_();
+    const bool active = self->active_session_is_(hdl);
+    if (active) {
+      self->send_count_ = sent;
+      self->recv_count_ = received;
+      self->cycle_complete_ = true;
+    }
+    self->unlock_cycle_();
+    if (active) xSemaphoreGive(self->sem_);
   }
 
   // ── Main task ──────────────────────────────────────────────────
@@ -81,10 +110,6 @@ class PingAdapter {
       lwip_freeaddrinfo(res);
 
       // ── 3. Configure and run ping session ───────────────────────
-      self->total_time_ms_ = 0;
-      self->recv_count_    = 0;
-      self->send_count_    = 0;
-
       esp_ping_config_t cfg     = ESP_PING_DEFAULT_CONFIG();
       cfg.target_addr            = target_addr;
       cfg.count                  = 3;
@@ -106,9 +131,32 @@ class PingAdapter {
         continue;
       }
 
+      self->lock_cycle_();
+      self->total_time_ms_ = 0;
+      self->recv_count_ = 0;
+      self->send_count_ = 0;
+      self->cycle_complete_ = false;
+      self->active_session_.store(hdl, std::memory_order_relaxed);
+      self->unlock_cycle_();
+      xSemaphoreTake(self->sem_, 0);
       esp_ping_start(hdl);
-      // Wait for on_ping_end_ semaphore (timeout: 3 pings × 3s + 3 × 0.2s ≈ 10s; use 15s)
-      bool completed = (xSemaphoreTake(self->sem_, pdMS_TO_TICKS(15000)) == pdTRUE);
+
+      // A late give can wake the task. Accept completion only from this
+      // session, and keep the original 15 s deadline across wakeups.
+      const TickType_t start = xTaskGetTickCount();
+      const TickType_t timeout = pdMS_TO_TICKS(15000);
+      TickType_t elapsed = 0;
+      bool completed = false;
+      while (elapsed < timeout && xSemaphoreTake(self->sem_, timeout - elapsed) == pdTRUE) {
+        self->lock_cycle_();
+        completed = self->cycle_complete_;
+        self->unlock_cycle_();
+        if (completed) break;
+        elapsed = xTaskGetTickCount() - start;
+      }
+      self->lock_cycle_();
+      self->active_session_.store(nullptr, std::memory_order_relaxed);
+      self->unlock_cycle_();
       esp_ping_stop(hdl);
       esp_ping_delete_session(hdl);
 

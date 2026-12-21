@@ -39,7 +39,7 @@
 // resolution with fallback to legacy /history/{id}/temp and /history/{id}/hum.
 
 var App = window.App || (window.App = {});
-App.version = 'v7.7.3.1';
+App.version = 'v7.7.3.2';
 App.Config = App.Config || {};
 App.State = App.State || {};
 App.Util = App.Util || {};
@@ -1303,6 +1303,11 @@ function bindEvents() {
       exportAllCSV();
       return;
     }
+    var backupBtn = event.target.closest('[data-export-backup]');
+    if (backupBtn) {
+      backupAllDevices();
+      return;
+    }
 
     var toggleHdr = event.target.closest('[data-toggle-target]');
     if (toggleHdr) {
@@ -1816,6 +1821,63 @@ function exportAllCSV() {
   });
 }
 
+var _backupInFlight = false;
+
+async function backupAllDevices() {
+  if (_backupInFlight) return;
+  var statusEl = document.getElementById('export-status');
+  if (!window._manifest) {
+    if (statusEl) statusEl.textContent = 'Backup failed: no manifest; reload the page';
+    return;
+  }
+
+  var stored = importStoredSeries(window._manifest);
+  var series = Array.from(stored.keys()).sort();
+  var lines = ['device,metric,epoch,value'];
+  var seriesWritten = 0;
+  var label = '';
+  _backupInFlight = true;
+  try {
+    for (var i = 0; i < series.length; i++) {
+      label = series[i];
+      var entry = stored.get(label);
+      if (statusEl) statusEl.textContent = 'Backup: reading ' + label + ' (' + (i + 1) + '/' + series.length + ')...';
+      var response = await authFetch(ESP_HOST + '/api/v2/history/' + encodeURIComponent(entry.device) + '/' +
+        encodeURIComponent(entry.metric), { cache: 'no-store' });
+      if (response.status !== 200) throw new Error('HTTP ' + response.status);
+      var text = await response.text();
+      var points = new Map();
+      text.split(/\r?\n/).forEach(function(line) {
+        if (line === '') return;
+        var fields = line.split(',');
+        if (fields.length !== 2 || !/^[+-]?\d+$/.test(fields[0].trim())) {
+          throw new Error('expected epoch,value');
+        }
+        var epoch = BigInt(fields[0]);
+        var value = fields[1];
+        if (value.trim().toLowerCase() === 'nan') value = '';
+        if (!points.has(epoch)) points.set(epoch, value);
+      });
+      if (points.size) {
+        seriesWritten++;
+        var epochs = Array.from(points.keys()).sort(function(a, b) { return a < b ? -1 : a > b ? 1 : 0; });
+        epochs.forEach(function(epoch) {
+          lines.push(entry.device + ',' + entry.metric + ',' + epoch + ',' + points.get(epoch));
+        });
+      }
+      if (i + 1 < series.length) await delay(300);
+    }
+    var filename = 'gateway-backup-' + sensorSlug(getExportGatewayHostname()) + '-' + currentExportDateTag() + '.csv';
+    triggerCsvDownload(lines.join('\n') + '\n', filename);
+    if (statusEl) statusEl.textContent = 'Backup ready: ' + (lines.length - 1) + ' points of ' + seriesWritten +
+      ' series in ' + filename + ' \u2714';
+  } catch (error) {
+    if (statusEl) statusEl.textContent = 'Backup failed: ' + label + ': ' + error.message + '; run it again';
+  } finally {
+    _backupInFlight = false;
+  }
+}
+
 
 function resetHistoryVisuals() {
   App.State.resetAvgHistoryStore();
@@ -1887,8 +1949,13 @@ var _deleteInFlight = false;
 
 function setDeleteInFlight(active) {
   _deleteInFlight = active;
+  updateDeleteButtons();
+}
+
+function updateDeleteButtons() {
+  var disabled = _deleteInFlight || isImportActive();
   document.querySelectorAll('#st-devices button[data-delete-device]').forEach(function(button) {
-    button.disabled = active;
+    button.disabled = disabled;
   });
 }
 
@@ -1907,14 +1974,14 @@ function renderStorageDevices(v3) {
       return '<td>' + escHtml(String(value)) + '</td>';
     });
     return '<tr>' + cells.join('') + '<td><button type="button" data-delete-device="' +
-      escAttr(device.id) + '"' + (_deleteInFlight ? ' disabled' : '') + '>Delete</button></td></tr>';
+      escAttr(device.id) + '"' + (_deleteInFlight || isImportActive() ? ' disabled' : '') + '>Delete</button></td></tr>';
   });
   el.innerHTML = '<table><thead><tr><th>Device</th><th>Stored range</th><th>Result</th>' +
     '<th>Evicted</th><th>Action</th></tr></thead><tbody>' + rows.join('') + '</tbody></table>';
 }
 
 function deleteDeviceHistory(deviceId) {
-  if (_deleteInFlight) return;
+  if (_deleteInFlight || isImportActive()) return;
   setDeleteInFlight(true);
   if (!confirm('Delete stored history for ' + deviceId + '?')) {
     setDeleteInFlight(false);
@@ -1957,8 +2024,12 @@ function pollDeleteResult(deviceId, attempt) {
     if (result && result.device === deviceId) {
       var statusEl = document.getElementById('st-delete-status');
       if (result.state === 'done') {
-        statusEl.textContent = 'Deleted the history of ' + deviceId + ' (' + result.erased + ' keys).';
-        return reloadDeviceHistory(deviceId);
+        var deleted = 'Deleted the history of ' + deviceId + ' (' + result.erased + ' keys).';
+        statusEl.textContent = deleted;
+        return Promise.resolve().then(function() { return reloadDeviceHistory(deviceId); }).catch(function(error) {
+          document.getElementById('st-delete-status').textContent =
+            deleted + ' History not reloaded: ' + error.message + '; reload the page.';
+        });
       }
       if (result.state === 'failed') {
         statusEl.textContent = 'Delete of ' + deviceId + ' failed after ' + result.erased +
@@ -2347,6 +2418,9 @@ function deleteHistoryData() {
 // ═══════════════════════════════════════════════════════════════════
 // Import v1 — CSV import into NVS history
 // ═══════════════════════════════════════════════════════════════════
+var IMPORT_BUSY_WAIT_MS = 30000;
+var IMPORT_IN_PROGRESS_WAIT_MS = 10000;
+
 function importHistoryData() {
   var statusEl = document.getElementById('mgmt-status');
   var fileInput = document.getElementById('importFileInput');
@@ -2361,6 +2435,11 @@ function importHistoryData() {
   fileInput.onchange = function() {
     var file = fileInput.files && fileInput.files[0];
     if (!file) return;
+    if (file.size > 33554432) {
+      if (statusEl) statusEl.textContent = 'Import error: the file is larger than 32 MB (' + file.size +
+        ' bytes); import it with scripts/history_backup.py';
+      return;
+    }
     if (statusEl) statusEl.textContent = 'Reading file...';
     var reader = new FileReader();
     reader.onload = function(e) {
@@ -2389,14 +2468,36 @@ function processImportFile(csvText, fileName) {
 
   var count = result.sessions.reduce(function(total, session) { return total + session.points.length; }, 0);
   var names = result.sessions.map(function(session) { return session.device + '/' + session.metric; });
+  var futureLimit = Math.floor(Date.now() / 1000) + 900;
+  var futureCount = 0;
+  var firstFuture = Infinity;
+  result.sessions.forEach(function(session) {
+    session.points.forEach(function(point) {
+      if (point[0] > futureLimit) {
+        futureCount++;
+        firstFuture = Math.min(firstFuture, point[0]);
+      }
+    });
+  });
   var message = 'Import ' + count + ' points of ' + fileName + ' in ' + names.length + ' series: ' + names.join(', ') +
     '.\nPoints the board already holds keep their values; nothing is erased.';
   if (result.skipped.length) message += '\nSkipped (not stored on this board): ' + result.skipped.join(', ') + '.';
+  var dropped = result.dropped;
+  var droppedMessage = '';
+  if (dropped.epoch || dropped.value || dropped.repeated) {
+    droppedMessage = 'Dropped ' + dropped.epoch + ' point(s) with a malformed epoch, ' + dropped.value +
+      ' with a malformed value, ' + dropped.repeated + ' with a repeated epoch.';
+    message += '\n' + droppedMessage;
+  }
+  if (futureCount) {
+    message += '\n' + futureCount + " point(s) lie more than 900 s ahead of this browser's clock (first: epoch " +
+      firstFuture + '): the board counts them invalid and does not write them.';
+  }
   if (!confirm(message + '\nContinue?')) {
     if (statusEl) statusEl.textContent = 'Import cancelled';
     return;
   }
-  return executeImport(result.sessions, statusEl);
+  return executeImport(result.sessions, statusEl, droppedMessage);
 }
 
 function importStoredSeries(manifest) {
@@ -2430,15 +2531,21 @@ function formatImportValue(text) {
   var value = text.trim();
   if (value === '') return '';
   if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(value)) return null;
-  var number = Number(value);
-  return Number.isFinite(Math.fround(number)) ? String(number) : null;
+  if (!Number.isFinite(Math.fround(Number(value)))) return null;
+  var parts = value.toLowerCase().split('e');
+  var mantissa = parts[0].replace(/^\+/, '');
+  if (mantissa.includes('.')) {
+    mantissa = mantissa.replace(/0+$/, '').replace(/\.$/, '');
+    if (mantissa === '' || mantissa === '-') mantissa += '0';
+  }
+  return parts.length === 1 ? mantissa : mantissa + 'e' + parts[1].replace(/^\+/, '');
 }
 
 function parseImportCsv(csvText) {
   var lines = csvText.split(/\r?\n/).map(function(line, index) {
     return { text: line, number: index + 1 };
   }).filter(function(line) { return line.text.trim() !== ''; });
-  var result = { error: null, sessions: [], skipped: [] };
+  var result = { error: null, sessions: [], skipped: [], dropped: { epoch: 0, value: 0, repeated: 0 } };
   if (lines.length < 2) {
     result.error = 'File too short (need header + data)';
     return result;
@@ -2474,16 +2581,29 @@ function parseImportCsv(csvText) {
   var skipped = new Set();
 
   function append(device, metric, epoch, text, allowEmpty) {
-    if (!/^\d{1,10}$/.test(epoch) || Number(epoch) > 4294967295) return;
+    if (!/^\d{1,10}$/.test(epoch) || Number(epoch) > 4294967295) {
+      result.dropped.epoch++;
+      return;
+    }
+    var epochNumber = Number(epoch);
     var value = formatImportValue(text);
-    if (value === null || (!allowEmpty && value === '')) return;
+    if (value === null || '/api/import/d/4294967295/'.length + String(epochNumber).length + 1 + value.length >= 480) {
+      result.dropped.value++;
+      return;
+    }
+    if (!allowEmpty && value === '') return;
     var name = device + '/' + metric;
     if (!stored.has(name)) {
       skipped.add(name);
       return;
     }
-    if (!seriesByName.has(name)) seriesByName.set(name, { device: device, metric: metric, points: [] });
-    seriesByName.get(name).points.push([Number(epoch), value]);
+    if (!seriesByName.has(name)) seriesByName.set(name, { device: device, metric: metric, points: new Map() });
+    var points = seriesByName.get(name).points;
+    if (points.has(epochNumber)) {
+      result.dropped.repeated++;
+      return;
+    }
+    points.set(epochNumber, value);
   }
 
   var header = columns(lines[0].text).map(function(column) { return column.toLowerCase(); });
@@ -2513,13 +2633,16 @@ function parseImportCsv(csvText) {
     lines.slice(1).forEach(function(line) {
       var row = columns(line.text);
       wide.forEach(function(series, index) {
-        if (!series || !row[index] || !row[timestamp]) return;
+        if (!series || !row[index]) return;
         var device = exportIds.get(series.device) || series.device;
-        append(device, series.metric, row[timestamp], row[index], false);
+        append(device, series.metric, row[timestamp] || '', row[index], false);
       });
     });
   }
-  result.sessions = Array.from(seriesByName.keys()).sort().map(function(name) { return seriesByName.get(name); });
+  result.sessions = Array.from(seriesByName.keys()).sort().map(function(name) {
+    var series = seriesByName.get(name);
+    return { device: series.device, metric: series.metric, points: Array.from(series.points) };
+  });
   result.skipped = Array.from(skipped).sort();
   return result;
 }
@@ -2612,19 +2735,41 @@ async function runImportSession(session, idx, total, statusEl) {
       '): it was not sent again, and no later session was sent');
   }
 
-  async function postOnce(path, phase) {
-    var result;
-    try { result = await importPost(path); }
-    catch (error) { unknown(phase, error.message); }
-    if (!result.ok) {
-      if (phase === 'begin' && result.status === 409 && result.message === 'Clock not set') stop(result.message);
+  async function postControl(path, phase) {
+    var busyRetries = 0;
+    var inProgressRetries = 0;
+    while (true) {
+      var result;
+      try { result = await importPost(path); }
+      catch (error) { unknown(phase, error.message); }
+      if (result.ok) {
+        if (!result.body) unknown(phase, 'a malformed answer (not JSON)');
+        return result.body;
+      }
+      if (phase === 'begin' && result.status === 409) {
+        if (result.message === 'Clock not set') stop(result.message);
+        if (result.message === 'History store busy' && busyRetries < 3) {
+          busyRetries++;
+          if (statusEl) statusEl.textContent = 'Importing ' + series +
+            ': begin answered 409 History store busy; sending it again in 30 s (' + busyRetries + ' of 3)...';
+          await delay(IMPORT_BUSY_WAIT_MS);
+          continue;
+        }
+        if (result.message === 'Import in progress') {
+          if (inProgressRetries === 7) stop(series + ': the board still had another import open after 7 retries ' +
+            '(409 Import in progress); no later session was sent');
+          inProgressRetries++;
+          if (statusEl) statusEl.textContent = 'Importing ' + series +
+            ': begin answered 409 Import in progress; sending it again in 10 s (' + inProgressRetries + ' of 7)...';
+          await delay(IMPORT_IN_PROGRESS_WAIT_MS);
+          continue;
+        }
+      }
       throw new Error(result.message);
     }
-    if (!result.body) unknown(phase, 'a malformed answer (not JSON)');
-    return result.body;
   }
 
-  var begin = await postOnce('/api/import/begin/' + encodeURIComponent(session.device) + '/' +
+  var begin = await postControl('/api/import/begin/' + encodeURIComponent(session.device) + '/' +
     encodeURIComponent(session.metric), 'begin');
   var number = begin.session;
   if (!Number.isInteger(number) || number < 1 || number > 4294967295) {
@@ -2636,16 +2781,17 @@ async function runImportSession(session, idx, total, statusEl) {
     await importPostData(paths[i], statusEl, 0);
   }
   if (statusEl) statusEl.textContent = 'Finishing ' + series + '...';
-  await postOnce('/api/import/finish/' + number, 'finish');
+  await postControl('/api/import/finish/' + number, 'finish');
   return waitImportStatus(session, number, 0);
 }
 
-async function executeImport(sessions, statusEl) {
+async function executeImport(sessions, statusEl, droppedMessage) {
   if (isImportActive()) {
     if (statusEl) statusEl.textContent = 'Import already in progress...';
     return;
   }
   importState.active = true;
+  updateDeleteButtons();
   if (statusEl) statusEl.textContent = 'Authenticating...';
   var suspended = false;
   try {
@@ -2658,33 +2804,52 @@ async function executeImport(sessions, statusEl) {
     suspended = true;
     var parts = [];
     var allDone = true;
+    var stopMessage = '';
+    var totals = { written: 0, kept: 0, invalid: 0, span: 0, full: 0, room: 0 };
+    var counters = Object.keys(totals);
     for (var i = 0; i < sessions.length; i++) {
       var session = sessions[i];
       var series = session.device + '/' + session.metric;
       try {
         var status = await runImportSession(session, i, sessions.length, statusEl);
         if (status.state !== 'done') allDone = false;
-        parts.push(series + ' ' + status.state + ' (written ' + status.written + ', kept ' + status.kept +
-          ', invalid ' + status.invalid + ', span ' + status.span + ', full ' + status.full + ', room ' + status.room + ')');
+        var partCounters = counters.map(function(key) {
+          var value = status[key] || 0;
+          totals[key] += value;
+          return key + ' ' + value;
+        });
+        parts.push(series + ' ' + status.state + ' (' + partCounters.join(', ') + ')');
+        if (status.room > 0) {
+          stopMessage = series + ": the board's history partition is full (room " + status.room +
+            '); no later session was sent.';
+          break;
+        }
       } catch (error) {
         if (error.stopImport) throw error;
         allDone = false;
         parts.push(series + ' failed: ' + error.message);
       }
     }
-    if (statusEl) statusEl.textContent = (allDone ? 'Import complete: ' : 'Import finished with errors: ') +
-      parts.join('; ') + (allDone ? ' \u2714' : '');
+    var hasWarnings = totals.invalid + totals.span + totals.full > 0;
+    var head = 'Import complete: ';
+    if (stopMessage) head = 'Import stopped: ';
+    else if (!allDone) head = 'Import finished with errors: ';
+    else if (hasWarnings) head = 'Import complete with warnings: ';
+    var totalText = counters.map(function(key) { return key + ' ' + totals[key]; }).join(', ');
+    if (statusEl) statusEl.textContent = head + parts.join('; ') + '. Total: ' + totalText + '.' +
+      (droppedMessage ? ' ' + droppedMessage : '') + (stopMessage ? ' ' + stopMessage : '') +
+      (head === 'Import complete: ' ? ' \u2714' : '');
   } catch (error) {
     if (statusEl) statusEl.textContent = error.message === 'Authentication cancelled'
       ? 'Import cancelled' : 'Import failed: ' + error.message;
   } finally {
+    importState.active = false;
+    updateDeleteButtons();
     if (suspended) {
       resetHistoryVisuals();
       resumeDashboardNetworkActivity();
       loadHistory();
       loadStorageStats().catch(function() {});
-    } else {
-      importState.active = false;
     }
   }
 }
@@ -2952,6 +3117,7 @@ function buildExportButtons() {
     bar.innerHTML += '<button class="export-btn" data-export-sensor="' + s.id + '" data-export-name="' + escAttr(s.name) + '">' + s.name + '</button>';
   });
   bar.innerHTML += '<button class="export-btn" data-export-all="1" style="background:rgba(52,211,153,.1);color:#34d399;border-color:rgba(52,211,153,.3)">Export All</button>';
+  bar.innerHTML += '<button class="export-btn" data-export-backup="1">Backup (all devices)</button>';
 }
 
 // ╔════════════════════════════════════════════════════════════════╗

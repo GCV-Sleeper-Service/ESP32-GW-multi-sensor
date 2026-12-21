@@ -109,6 +109,60 @@ if [[ "${1:-}" == "--check" ]]; then
         echo "FAIL: Status lines patch (v7.7.3.1) is missing."
         FAIL=1
     fi
+    # Every case of Patch 6 must set its own status line (#275 item 4): a case whose status line is lost sends 500.
+    if grep -q 'PATCH6-BEGIN' "$TARGET_DIR/web_server_idf.cpp"; then
+        python3 -I - "$TARGET_DIR/web_server_idf.cpp" << 'PYEOF' || FAIL=1
+import sys
+L = open(sys.argv[1], encoding="utf-8").read().split("\n")
+b = [i for i, l in enumerate(L) if "PATCH6-BEGIN" in l][0]
+e = next((i for i in range(b, len(L)) if "PATCH6-END" in L[i]), len(L))
+codes = [(204, '"204 No Content"'), (301, '"301 Moved Permanently"'), (302, '"302 Found"'), (400, 'HTTPD_400'),
+         (401, '"401 Unauthorized"'), (403, '"403 Forbidden"'), (405, '"405 Method Not Allowed"'),
+         (408, '"408 Request Timeout"'), (414, '"414 URI Too Long"'), (429, '"429 Too Many Requests"'),
+         (500, 'HTTPD_500'), (501, '"501 Not Implemented"'), (502, '"502 Bad Gateway"'),
+         (503, '"503 Service Unavailable"')]
+bad = 0
+for code, expr in codes:
+    at = [i for i in range(b, e) if L[i] == "    case %d:" % code]
+    if len(at) != 1 or L[at[0] + 1] != "      status = %s;" % expr:
+        print("FAIL: Status lines patch (v7.7.3.1): case %d does not set status = %s;" % (code, expr))
+        bad = 1
+sys.exit(bad)
+PYEOF
+    fi
+    # Patch 7 (#276): nine blocks, the lines that do its work, and no upstream line that it removes.
+    LOCAL_CPP="$TARGET_DIR/web_server_idf.cpp"
+    if ! grep -q 'PATCH7-BEGIN' "$LOCAL_CPP"; then
+        echo "FAIL: Event stream lifetime patch (#276) is missing."
+        FAIL=1
+    else
+        P7_OK=1
+        P7_BEGIN=$(grep -c 'PATCH7-BEGIN' "$LOCAL_CPP" || true)
+        P7_END=$(grep -c 'PATCH7-END' "$LOCAL_CPP" || true)
+        if [[ "$P7_BEGIN" -ne 9 || "$P7_END" -ne 9 ]]; then
+            echo "FAIL: Event stream lifetime patch (#276): PATCH7-BEGIN $P7_BEGIN, PATCH7-END $P7_END, 9 each expected."
+            P7_OK=0
+        fi
+        for P7_LINE in 's_stream_new.push_back(rsp);' 'shutdown(s_stream_lru_fd[i], SHUT_RDWR);' \
+                       'if (s_stream_lru_pending.load() != 0) {' 's_stream_lru_close[n] = ' \
+                       'shutting it down on the httpd task'; do
+            if ! grep -qF -- "$P7_LINE" "$LOCAL_CPP"; then
+                echo "FAIL: Event stream lifetime patch (#276): the line '$P7_LINE' is missing."
+                P7_OK=0
+            fi
+        done
+        for P7_LINE in 'this->fd_.store(0);' 'this->sessions_.push_back(rsp);'; do
+            if grep -qF -- "$P7_LINE" "$LOCAL_CPP"; then
+                echo "FAIL: Event stream lifetime patch (#276): the upstream line '$P7_LINE' is still present."
+                P7_OK=0
+            fi
+        done
+        if [[ "$P7_OK" -eq 1 ]]; then
+            echo "OK: event stream lifetime patch is applied"
+        else
+            FAIL=1
+        fi
+    fi
     if [[ "$FAIL" -eq 0 ]]; then
         echo "    $TARGET_DIR/web_server_idf.cpp"
 
@@ -122,7 +176,8 @@ if [[ "${1:-}" == "--check" ]]; then
                   -e '/PATCH3-BEGIN/,/PATCH3-END/d' \
                   -e '/PATCH4-BEGIN/,/PATCH4-END/d' \
                   -e '/PATCH5-BEGIN/,/PATCH5-END/d' \
-                  -e '/PATCH6-BEGIN/,/PATCH6-END/d' "$LOCAL") \
+                  -e '/PATCH6-BEGIN/,/PATCH6-END/d' \
+                  -e '/PATCH7-BEGIN/,/PATCH7-END/d' "$LOCAL") \
             "$UPSTREAM" | grep -c '^[<>]' || true)
         if [[ "$DIFF_COUNT" -gt 0 ]]; then
             echo "WARNING: Upstream web_server_idf.cpp has diverged ($DIFF_COUNT line differences)."
@@ -292,12 +347,19 @@ static constexpr uint32_t STREAM_LRU_LOST_MS = 1000;
 static httpd_handle_t s_stream_lru_hd = nullptr;
 static int s_stream_lru_fd[STREAM_LRU_MAX] = {};
 static void *s_stream_lru_ctx[STREAM_LRU_MAX] = {};
+static bool s_stream_lru_close[STREAM_LRU_MAX] = {};  // PATCHED: #276 (Patch 7) — a stuck stream: shut its socket down
 static int s_stream_lru_n = 0;
 static std::atomic<uint32_t> s_stream_lru_pending{0};  // the number of the queued item, 0 for none
 static void stream_lru_refresh(void *arg) {
   for (int i = 0; i < s_stream_lru_n; i++) {
     if (httpd_sess_get_ctx(s_stream_lru_hd, s_stream_lru_fd[i]) == s_stream_lru_ctx[i]) {
-      httpd_sess_update_lru_counter(s_stream_lru_hd, s_stream_lru_fd[i]);
+      if (s_stream_lru_close[i]) {
+        // PATCHED: #276 (Patch 7) — the socket still belongs to this stream's session, and this is the httpd task: after
+        // the shutdown httpd's own loop reads the end of the connection, deletes the session and calls destroy().
+        shutdown(s_stream_lru_fd[i], SHUT_RDWR);
+      } else {
+        httpd_sess_update_lru_counter(s_stream_lru_hd, s_stream_lru_fd[i]);
+      }
     }
   }
   uint32_t mine = (uint32_t) (uintptr_t) arg;
@@ -319,6 +381,8 @@ after = """  // PATCH4-BEGIN: BUG-084 an open event stream counts as used (#224)
       s_stream_lru_hd = ses->hd_;
       s_stream_lru_fd[n] = fd;
       s_stream_lru_ctx[n] = ses;
+      // PATCHED: #276 (Patch 7) — a stuck stream: the item shuts its socket down instead of the LRU refresh
+      s_stream_lru_close[n] = ses->consecutive_send_failures_ >= AsyncEventSourceResponse::MAX_CONSECUTIVE_SEND_FAILURES;
       n++;
     }
     if (n > 0) s_stream_lru_n = n;
@@ -420,14 +484,134 @@ print("Patch 6 (status lines) applied successfully.")
 PYEOF
 fi
 
+# ── Patch 7: event stream lifetime (#276, v7.7.3.2) ───────────────────────────
+# Two defects of upstream's event stream (ESPHome 2026.4.1; fixed upstream in 2026.5.0 and 2026.10.0): handleRequest()
+# appended to sessions_ on the httpd task while the main loop walked it, and the stuck branch set fd_ to 0, so the main
+# loop deleted an object that httpd still held as a session context. Patch 4's strings above carry Patch 7's lines in
+# its two blocks (marked "PATCHED: #276 (Patch 7)").
+if grep -q 'PATCH7-BEGIN' "$CPP_FILE"; then
+    echo "Patch 7 (event stream lifetime) already present — skipping."
+else
+    python3 - "$CPP_FILE" << 'PYEOF'
+import sys
+
+path = sys.argv[1]
+with open(path, 'r') as f:
+    content = f.read()
+
+dtor = """AsyncEventSource::~AsyncEventSource() {
+  for (auto *ses : this->sessions_) {
+    delete ses;  // NOLINT(cppcoreguidelines-owning-memory)
+  }
+"""
+new_list = """// PATCH7-BEGIN: #276 the list of new event streams
+// PATCHED: #276 — sessions_ belongs to the main loop alone. handleRequest() runs on the httpd task: it puts a new stream
+// here, under the mutex, and AsyncEventSource::loop() moves it into sessions_. One event source per server, as in Patch 4.
+static Mutex &stream_new_mutex() {  // PATCHED: #276 — built at its first use, on a task, not at static initialisation
+  static Mutex mutex;
+  return mutex;
+}
+static std::vector<AsyncEventSourceResponse *> s_stream_new;   // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static std::atomic<bool> s_stream_new_any{false};
+// PATCH7-END: #276 the list of new event streams
+"""
+never_taken = """  // PATCH7-BEGIN: #276 the new streams that the main loop never took
+  for (auto *ses : s_stream_new) {
+    delete ses;  // NOLINT(cppcoreguidelines-owning-memory) PATCHED: #276
+  }
+  s_stream_new.clear();
+  // PATCH7-END: #276 the new streams that the main loop never took
+"""
+push = "  this->sessions_.push_back(rsp);\n"
+push_new = """  // PATCH7-BEGIN: #276 a new stream goes to the list of new streams
+  {
+    LockGuard guard{stream_new_mutex()};  // PATCHED: #276 — the main loop moves it into sessions_
+    s_stream_new.push_back(rsp);
+    s_stream_new_any.store(true);
+  }
+  // PATCH7-END: #276 a new stream goes to the list of new streams
+"""
+tick_end = "  // PATCH4-END: BUG-084 an open event stream counts as used\n"
+take = """  // PATCH7-BEGIN: #276 the main loop takes the new streams
+  if (s_stream_new_any.load()) {  // PATCHED: #276 — only this loop writes sessions_
+    LockGuard guard{stream_new_mutex()};
+    for (auto *ses : s_stream_new) {
+      this->sessions_.push_back(ses);
+    }
+    s_stream_new.clear();
+    s_stream_new_any.store(false);
+  }
+  // PATCH7-END: #276 the main loop takes the new streams
+"""
+dead = "    if (ses->fd_.load() == 0) {\n"
+no_delete = """      // PATCH7-BEGIN: #276 no delete while a work item can name the stream
+      if (s_stream_lru_pending.load() != 0) {  // PATCHED: #276 — its address stays taken until that item ran
+        ++i;
+        continue;
+      }
+      // PATCH7-END: #276 no delete while a work item can name the stream
+"""
+live = "    } else {\n      ses->loop();\n"
+no_loop = """    } else {
+      // PATCH7-BEGIN: #276 a stuck stream sends nothing more
+      if (ses->consecutive_send_failures_ >= AsyncEventSourceResponse::MAX_CONSECUTIVE_SEND_FAILURES) {
+        ++i;  // PATCHED: #276 — it waits for httpd to close its socket (stream_lru_refresh) and to call destroy()
+        continue;
+      }
+      // PATCH7-END: #276 a stuck stream sends nothing more
+      ses->loop();
+"""
+nodefer = """void AsyncEventSource::try_send_nodefer(const char *message, const char *event, uint32_t id, uint32_t reconnect) {
+  for (auto *ses : this->sessions_) {
+"""
+no_event = """    // PATCH7-BEGIN: #276 no event for a stuck stream
+    if (ses->consecutive_send_failures_ >= AsyncEventSourceResponse::MAX_CONSECUTIVE_SEND_FAILURES)
+      continue;  // PATCHED: #276
+    // PATCH7-END: #276 no event for a stuck stream
+"""
+state = """  if (this->empty())
+    return;
+  for (auto *ses : this->sessions_) {
+"""
+no_state = """    // PATCH7-BEGIN: #276 no state for a stuck stream
+    if (ses->consecutive_send_failures_ >= AsyncEventSourceResponse::MAX_CONSECUTIVE_SEND_FAILURES)
+      continue;  // PATCHED: #276
+    // PATCH7-END: #276 no state for a stuck stream
+"""
+stuck = """      ESP_LOGW(TAG, "Closing stuck EventSource connection after %" PRIu16 " failed sends",
+               this->consecutive_send_failures_);
+      this->fd_.store(0);  // Mark for cleanup
+"""
+keep_fd = """      // PATCH7-BEGIN: #276 a stuck stream keeps its fd_
+      ESP_LOGW(TAG, "Stuck EventSource connection after %" PRIu16 " failed sends; shutting it down on the httpd task",
+               this->consecutive_send_failures_);
+      // PATCHED: #276 — only destroy() clears fd_: the object stays httpd's session context until httpd frees the session.
+      // The count that reached its limit marks the stream as stuck; Patch 4's work item shuts its socket down.
+      // PATCH7-END: #276 a stuck stream keeps its fd_
+"""
+edits = [(dtor, new_list + dtor + never_taken), (push, push_new), (tick_end, tick_end + take), (dead, dead + no_delete),
+         (live, no_loop), (nodefer, nodefer + no_event), (state, state + no_state), (stuck, keep_fd)]
+for anchor, _ in edits:
+    if content.count(anchor) != 1:
+        print("ERROR: Patch 7: the anchor '%s' is not found once" % anchor.split("\n")[0], file=sys.stderr)
+        sys.exit(1)
+for anchor, text in edits:
+    content = content.replace(anchor, text, 1)
+with open(path, 'w') as f:
+    f.write(content)
+print("Patch 7 (event stream lifetime) applied successfully.")
+PYEOF
+fi
+
 # ── Record metadata ───────────────────────────────────────────────────────────
 ESPHOME_VERSION=$(esphome version 2>/dev/null || echo "unknown")
 cat > "$TARGET_DIR/PATCH_INFO.md" << EOF
 # web_server_idf local component override
 
 ## What
-Six patches to \`web_server_idf.cpp\`: Patches 1 to 3 in \`AsyncWebServer::begin()\`, Patch 4 at
-\`AsyncEventSource::loop()\`, Patches 5 and 6 in the status switch of \`AsyncWebServerRequest::init_response_()\`:
+Seven patches to \`web_server_idf.cpp\`: Patches 1 to 3 in \`AsyncWebServer::begin()\`, Patch 4 at
+\`AsyncEventSource::loop()\`, Patches 5 and 6 in the status switch of \`AsyncWebServerRequest::init_response_()\`, Patch 7 in
+the event stream's \`AsyncEventSource\` and \`AsyncEventSourceResponse\`:
 
 **Patch 1 — Stack size (BUG-076):** \`config.stack_size = 16384\` after \`HTTPD_DEFAULT_CONFIG()\` and after upstream's own
 \`stack_size\` lines that follow it (ESPHome 2026.4.1 adds 256 there), so 16384 is the value that \`httpd_start()\` gets
@@ -444,13 +628,19 @@ PSRAM: C3, C6). Boards with PSRAM keep ESP-IDF's default of 7.
 item with \`httpd_queue_work()\`, on every board; in the httpd task it calls \`httpd_sess_update_lru_counter()\` for each
 open event stream whose socket still belongs to its session (\`httpd_sess_get_ctx()\`). At most one item is queued; an
 item that has not run 1 s after it was queued counts as lost and is queued again (#265 item 3). The file includes
-\`<atomic>\` directly (#265 item 4).
+\`<atomic>\` directly (#265 item 4). Patch 4 as amended by Patch 7: its item also shuts a stuck stream's socket down.
 
 **Patch 5 — 202 Accepted (v7.7.2.3):** \`case 202\` maps to \`"202 Accepted"\`; without it the switch's default sends 500.
 
 **Patch 6 — Status lines (v7.7.3.1):** the cases 204, 301, 302, 400, 401, 403, 405, 408, 414, 429, 500, 501, 502 and
 503, after Patch 5. Upstream's switch knows only 200, 404 and 409, and its default sends 500 for every other code that
 \`firmware/core\` sends.
+
+**Patch 7 — Event stream lifetime (#276):** only \`destroy()\` clears a stream's \`fd_\`. A stuck stream (2,500 failed
+sends) keeps it and sends nothing more; Patch 4's work item, after its session check, calls \`shutdown(fd, SHUT_RDWR)\` on
+its socket, so httpd deletes the session and calls \`destroy()\`, and the main loop deletes no object while a work item is
+queued. \`handleRequest()\` (httpd task) puts a new stream in a list under a mutex, and \`AsyncEventSource::loop()\` moves
+it into \`sessions_\`, which only the main loop reads or writes.
 
 ## Why
 
@@ -487,6 +677,18 @@ after it was queued is queued again, and each item carries its number so that a 
 mark. When the queue refuses such a retry, the mark of the item still queued is restored: the list of streams is never
 rewritten while an accepted item can still read it (v7.7.3.1).
 
+### Patch 7 — Event stream lifetime
+Upstream 2026.4.1 has two defects here (#276). A stream whose peer stops reading reaches 2,500 failed sends; the stuck
+branch then set \`fd_\` to 0 and the main loop deleted the object, which httpd still held as the session's context, so
+when httpd closed the socket later \`destroy()\` wrote to freed memory, and the socket stayed open until then. And
+\`handleRequest()\` appended to \`sessions_\` on the httpd task while the main loop walked the same vector. With Patch 7 the
+object lives until httpd has called \`destroy()\` and no work item can name it, and the httpd task writes only the list of
+new streams. The close rides on Patch 4's item, so a lost or refused item delays it by about a second and nothing leaks.
+Upstream fixed both in ESPHome 2026.5.0 and 2026.10.0, so Patch 7 goes with the upgrade. Two risks stay, both
+upstream's. A send can still reach the descriptor in the short time between IDF's close of the socket and \`destroy()\`
+(upstream closed this in 2026.12.0). \`shutdown()\` can wait up to 20 s on the httpd task when the heap cannot give the
+FIN segment, as the LRU purge's \`close()\` can today.
+
 ## Reference
 - BUG-075, BUG-076 (stack size)
 - LESSON-OPS-100, LESSON-OPS-101 (stack size)
@@ -497,6 +699,7 @@ rewritten while an accepted item can still read it (v7.7.3.1).
 - R12 external round, H1 (202 Accepted), H3 (one work item, session check)
 - Issue #265 items 3 and 4 (a lost work item, \`<atomic>\`; v7.7.3.1)
 - R14 audit, H3 (a refused retry) and M4 (the status lines; v7.7.3.1)
+- Issue #276 (event stream lifetime; v7.7.3.2); upstream ESPHome PRs #15967 (2026.5.0) and #17800 (2026.10.0)
 
 ## Upstream source
 - ESPHome version: ${ESPHOME_VERSION}

@@ -31,6 +31,7 @@ WINDOW_SECONDS = 21600
 WINDOW_LIMIT = 4096
 MIN_EPOCH = 1704067200
 MAX_SESSION = 4294967295
+IMPORT_RESULT_COUNTERS = ('written', 'kept', 'invalid', 'span', 'full', 'room')
 LONG_HEADER = ['device', 'metric', 'epoch', 'value']
 R12_SERIES = re.compile(r'v2-([a-z0-9_]{1,32})-([a-z0-9_]+)\.csv')
 EPOCH = re.compile(r'[+-]?[0-9]+')
@@ -48,6 +49,10 @@ class UnknownOutcome(BackupError):
 
 
 class ClockNotSet(BackupError):
+    pass
+
+
+class ImportInProgress(BackupError):
     pass
 
 
@@ -246,13 +251,20 @@ def window_date(window):
 
 def check_points(path, points, board_ranges=None, range_error=None):
     causes = 0
-    now_window = now_epoch() // WINDOW_SECONDS
+    now = now_epoch()
+    now_window = now // WINDOW_SECONDS
     horizon = now_window + 4 + 64 - (WINDOW_LIMIT - 1)
     windows_by_device = defaultdict(set)
     ranges = defaultdict(set)
     early = 0
+    future = 0
+    first_future = None
     for (device, metric), series in sorted(points.items()):
         valid = sorted(epoch for epoch in series if MIN_EPOCH <= epoch <= 0xFFFFFFFF)
+        ahead = [epoch for epoch in valid if epoch > now + 900]
+        if ahead:
+            future += len(ahead)
+            first_future = ahead[0] if first_future is None else min(first_future, ahead[0])
         overflow = [epoch for epoch in series if epoch > 0xFFFFFFFF]
         if overflow:
             print(f'check: {device}/{metric}: {len(overflow)} epoch(s) above 4294967295 (first: {min(overflow)})')
@@ -286,6 +298,9 @@ def check_points(path, points, board_ranges=None, range_error=None):
     if early:
         print(f'check: WARNING {early} point(s) lie below the import horizon (window {horizon}, {window_date(horizon)}, '
               "by this host's clock): the board counts them span and does not write them")
+    if future:
+        print(f"check: WARNING {future} point(s) lie more than 900 s ahead of this host's clock (first: epoch "
+              f'{first_future}): the board counts them invalid and does not write them')
     for device, windows in sorted(ranges.items()):
         if not windows:
             continue
@@ -348,9 +363,11 @@ def format_value(value):
     except OverflowError as exc:
         raise BackupError('a point value is outside the finite float32 range') from exc
     mantissa, _, exponent = value.lower().partition('e')
+    mantissa = mantissa.lstrip('+')
+    exponent = exponent.lstrip('+')
     if '.' in mantissa:
         mantissa = mantissa.rstrip('0').rstrip('.')
-        if mantissa in ('', '+', '-'):
+        if mantissa in ('', '-'):
             mantissa += '0'
     return mantissa + ('e' + exponent if exponent else '')
 
@@ -409,13 +426,24 @@ def post_control(board, path, phase):
 def run_import_session(board, device, metric, points):
     label = f'{device}/{metric}'
     path = '/api/import/begin/' + route_series(device, metric)
-    for attempt in range(4):
+    busy_retries = in_progress_retries = 0
+    while True:
         status, headers, body, message = post_control(board, path, 'begin')
-        if status == 409 and message == 'History store busy' and attempt < 3:
+        if status == 409 and message == 'History store busy' and busy_retries < 3:
+            busy_retries += 1
             pause = retry_after(headers, 30)
             print(f'import: {label}: begin answered 409 History store busy; sending it again in {pause} s '
-                  f'({attempt + 1} of 3)')
+                  f'({busy_retries} of 3)')
             time.sleep(pause)
+            continue
+        if status == 409 and message == 'Import in progress':
+            if in_progress_retries == 7:
+                raise ImportInProgress('the board still had another import open after 7 retries '
+                                       '(409 Import in progress); no later session was sent')
+            in_progress_retries += 1
+            print(f'import: {label}: begin answered 409 Import in progress; sending it again in 10 s '
+                  f'({in_progress_retries} of 7)')
+            time.sleep(10)
             continue
         break
     if status == 409 and message == 'Clock not set':
@@ -454,9 +482,9 @@ def run_import_session(board, device, metric, points):
         if ((result.get('device'), result.get('metric'), result.get('session')) == (device, metric, number)
                 and state in ('done', 'failed', 'expired')):
             counters = ' '.join(f'{key}={result.get(key, 0)}' for key in
-                                ('queued', 'written', 'kept', 'invalid', 'span', 'full', 'room'))
+                                ('queued', *IMPORT_RESULT_COUNTERS))
             print(f'import: {label}: {state} sent={len(points)} requests={len(paths)} {counters}')
-            return state == 'done'
+            return result
     raise BackupError('the import status did not end the session after 600 reads')
 
 
@@ -479,6 +507,9 @@ def import_history(args):
 
     stored = stored_series(manifest)
     total = failed = 0
+    ended = 0
+    totals = dict.fromkeys(('sent', *IMPORT_RESULT_COUNTERS), 0)
+    stop_reason = None
     for (device, metric), series in sorted(points.items()):
         label = f'{device}/{metric}'
         if (device, metric) not in stored:
@@ -486,19 +517,40 @@ def import_history(args):
             continue
         total += 1
         try:
-            if not run_import_session(board, device, metric, series):
+            result = run_import_session(board, device, metric, series)
+            ended += 1
+            totals['sent'] += len(series)
+            for key in IMPORT_RESULT_COUNTERS:
+                totals[key] += result.get(key, 0)
+            if result.get('room', 0) > 0:
+                stop_reason = (f"{label}: room={result['room']}: the board's history partition is full; "
+                               'no later session was sent')
+                break
+            if result['state'] != 'done':
                 failed += 1
         except ClockNotSet:
-            print("import: FAIL the board's clock is not set (409 Clock not set): no later session was sent")
-            return 1
+            stop_reason = "the board's clock is not set (409 Clock not set): no later session was sent"
+            break
+        except ImportInProgress as exc:
+            stop_reason = f'{label}: {exc}'
+            break
         except UnknownOutcome as exc:
             phase, _, reason = str(exc).partition(': ')
-            print(f'import: FAIL {label}: the outcome of the {phase} is unknown ({reason}): '
-                  'it was not sent again, and no later session was sent')
-            return 1
+            stop_reason = (f'{label}: the outcome of the {phase} is unknown ({reason}): '
+                           'it was not sent again, and no later session was sent')
+            break
         except BackupError as exc:
             print(f'import: {label}: {exc}')
             failed += 1
+    counts = ' '.join(f'{key}={count}' for key, count in totals.items())
+    print(f'import: TOTAL {ended} session(s): {counts}')
+    unwritten = totals['invalid'] + totals['span'] + totals['full']
+    if unwritten:
+        print(f"import: WARNING {unwritten} point(s) were not written: invalid={totals['invalid']} "
+              f"span={totals['span']} full={totals['full']}")
+    if stop_reason is not None:
+        print(f'import: FAIL {stop_reason}')
+        return 1
     if failed:
         print(f'import: FAIL {failed} of {total} session(s) did not end done')
         return 1

@@ -1,6 +1,6 @@
 #pragma once
 // ═══════════════════════════════════════════════════════════════════
-// config-v7.7.3.1.h - hourly persistence with dedicated history NVS partition
+// config-v7.7.3.2.h - hourly persistence with dedicated history NVS partition
 // Source fragment: firmware/core/config.h. Assembled output: dashboard/sensor_history_multi.h.
 //
 // CSV import merges one device and metric into v3, using a session number in each data and finish path.
@@ -479,7 +479,7 @@ static constexpr PersistPriority PERSIST_PRIORITIES[PERSIST_DEVICE_ARRAY_LEN] = 
 // <<< SENSOR_MANIFEST:ENTITY_END >>>
 
 // ═══════════════════════════════════════════════════════════════════
-// ── SENSOR COUNT CONFIGURATION GUIDE (v7.7.3.1) ──
+// ── SENSOR COUNT CONFIGURATION GUIDE (v7.7.3.2) ──
 //
 // NUM_ENV_SENSORS = number of environmental (ThermoPro BLE) sensors.
 // Supported environmental sensor counts: 1, 2, 3 (default), 4.
@@ -2666,7 +2666,8 @@ struct Dev3Status {
   uint32_t rejected = 0;        // points that the persist path did not take since the boot: not valid, a full row, or a
                                 // window whose key holds another window
   uint32_t evicted = 0;         // windows that the persist path erased for room since the boot (PLAN-089 (c))
-  uint32_t span = 0;            // points the persist path refused at the span limit since boot
+  uint32_t span = 0;            // refusal events at the span limit since boot, not points: each hourly cycle counts every
+                                // RAM point of a refused window again (#275 item 7)
   uint32_t oldest_window = 0;   // from the device's meta, at the boot restore and after each cycle
   uint32_t newest_window = 0;
   uint32_t last_ms = 0;         // the duration of the device's last persist cycle
@@ -3475,6 +3476,12 @@ static_assert(dev3_import_horizon_(0) == 0, "an unset clock has no import horizo
 static_assert(dev3_import_horizon_(HISTORY_VALID_EPOCH_MIN) == HISTORY_VALID_EPOCH_MIN / DEV3_WINDOW_SECONDS + 4 + 64 - 4095,
               "the import horizon stays 64 windows inside the reader's range");
 
+static constexpr uint32_t DEV3_IMPORT_FUTURE_SECONDS = 900;
+static constexpr bool dev3_import_epoch_ok_(uint32_t epoch, uint32_t now) {
+  return now >= HISTORY_VALID_EPOCH_MIN && dev3_epoch_valid_(epoch, now) &&
+         (epoch <= now || epoch - now <= DEV3_IMPORT_FUTURE_SECONDS);
+}
+
 static bool dev3_import_batch_(Dev3Work &work, int p, Dev3Cache &cache, int row, const HistEntry *points, int count,
                                Dev3ImportStatus *counts) {
   work.import = true;
@@ -3485,7 +3492,7 @@ static bool dev3_import_batch_(Dev3Work &work, int p, Dev3Cache &cache, int row,
   enum Outcome : uint8_t { Pending, Invalid, Span, Kept, Full, Written, Room };
   Outcome outcome[DEV3_IMPORT_BATCH] = {};
   for (int i = 0; i < count; i++) {
-    if (!dev3_epoch_valid_(points[i].epoch, work.now)) {
+    if (!dev3_import_epoch_ok_(points[i].epoch, work.now)) {
       outcome[i] = Invalid;
       counts->invalid++;
     }
@@ -5282,6 +5289,8 @@ static void schedule_history_migration_(bool retry) {
 //   - WiFi-down check skips cycle gracefully (no crash, no stall)
 // ═══════════════════════════════════════════════════════════════════
 
+#include <atomic>
+
 // Ping task stack watermark — updated every cycle, read by /api/status.
 // Declared outside #ifdef so web-handler.h can always reference it
 // (reads 0 when ping is not configured — no #ifdef needed in status handler).
@@ -5307,10 +5316,26 @@ class PingAdapter {
   const char* target_host_ = nullptr;
   SemaphoreHandle_t sem_ = nullptr;
 
-  // Accumulated per-cycle counters (written by callbacks, read after semaphore)
+  // Serialize the session check with the counter update. Keep profile reads and
+  // semaphore operations outside this lock because they may yield.
+  std::atomic<bool> cycle_locked_{false};
+  std::atomic<esp_ping_handle_t> active_session_{nullptr};
+  bool cycle_complete_ = false;
   uint32_t total_time_ms_ = 0;
   uint32_t recv_count_    = 0;
   uint32_t send_count_    = 0;
+
+  void lock_cycle_() {
+    while (cycle_locked_.exchange(true, std::memory_order_acquire)) vTaskDelay(1);
+  }
+
+  void unlock_cycle_() {
+    cycle_locked_.store(false, std::memory_order_release);
+  }
+
+  bool active_session_is_(esp_ping_handle_t hdl) {
+    return active_session_.compare_exchange_strong(hdl, hdl, std::memory_order_relaxed);
+  }
 
   // ── ESP-IDF ping callbacks ──────────────────────────────────────
 
@@ -5318,7 +5343,9 @@ class PingAdapter {
     uint32_t elapsed_ms = 0;
     esp_ping_get_profile(hdl, ESP_PING_PROF_TIMEGAP, &elapsed_ms, sizeof(elapsed_ms));
     auto* self = static_cast<PingAdapter*>(args);
-    self->total_time_ms_ += elapsed_ms;
+    self->lock_cycle_();
+    if (self->active_session_is_(hdl)) self->total_time_ms_ += elapsed_ms;
+    self->unlock_cycle_();
   }
 
   static void on_ping_timeout_(esp_ping_handle_t /*hdl*/, void* /*args*/) {
@@ -5327,9 +5354,18 @@ class PingAdapter {
 
   static void on_ping_end_(esp_ping_handle_t hdl, void* args) {
     auto* self = static_cast<PingAdapter*>(args);
-    esp_ping_get_profile(hdl, ESP_PING_PROF_REQUEST, &self->send_count_, sizeof(self->send_count_));
-    esp_ping_get_profile(hdl, ESP_PING_PROF_REPLY,   &self->recv_count_, sizeof(self->recv_count_));
-    xSemaphoreGive(self->sem_);
+    uint32_t sent = 0, received = 0;
+    esp_ping_get_profile(hdl, ESP_PING_PROF_REQUEST, &sent, sizeof(sent));
+    esp_ping_get_profile(hdl, ESP_PING_PROF_REPLY, &received, sizeof(received));
+    self->lock_cycle_();
+    const bool active = self->active_session_is_(hdl);
+    if (active) {
+      self->send_count_ = sent;
+      self->recv_count_ = received;
+      self->cycle_complete_ = true;
+    }
+    self->unlock_cycle_();
+    if (active) xSemaphoreGive(self->sem_);
   }
 
   // ── Main task ──────────────────────────────────────────────────
@@ -5365,10 +5401,6 @@ class PingAdapter {
       lwip_freeaddrinfo(res);
 
       // ── 3. Configure and run ping session ───────────────────────
-      self->total_time_ms_ = 0;
-      self->recv_count_    = 0;
-      self->send_count_    = 0;
-
       esp_ping_config_t cfg     = ESP_PING_DEFAULT_CONFIG();
       cfg.target_addr            = target_addr;
       cfg.count                  = 3;
@@ -5390,9 +5422,32 @@ class PingAdapter {
         continue;
       }
 
+      self->lock_cycle_();
+      self->total_time_ms_ = 0;
+      self->recv_count_ = 0;
+      self->send_count_ = 0;
+      self->cycle_complete_ = false;
+      self->active_session_.store(hdl, std::memory_order_relaxed);
+      self->unlock_cycle_();
+      xSemaphoreTake(self->sem_, 0);
       esp_ping_start(hdl);
-      // Wait for on_ping_end_ semaphore (timeout: 3 pings × 3s + 3 × 0.2s ≈ 10s; use 15s)
-      bool completed = (xSemaphoreTake(self->sem_, pdMS_TO_TICKS(15000)) == pdTRUE);
+
+      // A late give can wake the task. Accept completion only from this
+      // session, and keep the original 15 s deadline across wakeups.
+      const TickType_t start = xTaskGetTickCount();
+      const TickType_t timeout = pdMS_TO_TICKS(15000);
+      TickType_t elapsed = 0;
+      bool completed = false;
+      while (elapsed < timeout && xSemaphoreTake(self->sem_, timeout - elapsed) == pdTRUE) {
+        self->lock_cycle_();
+        completed = self->cycle_complete_;
+        self->unlock_cycle_();
+        if (completed) break;
+        elapsed = xTaskGetTickCount() - start;
+      }
+      self->lock_cycle_();
+      self->active_session_.store(nullptr, std::memory_order_relaxed);
+      self->unlock_cycle_();
       esp_ping_stop(hdl);
       esp_ping_delete_session(hdl);
 
@@ -6924,8 +6979,8 @@ class HistoryWebHandler : public AsyncWebHandler {
     if (status_code == 401) {
       resp->addHeader("WWW-Authenticate", "Basic realm=\"ESP32 Gateway Management\"");
     }
+    char retry_after_buf[16];
     if (retry_after_sec > 0) {
-      char retry_after_buf[16];
       snprintf(retry_after_buf, sizeof(retry_after_buf), "%u", static_cast<unsigned>(retry_after_sec));
       resp->addHeader("Retry-After", retry_after_buf);
     }
@@ -7036,8 +7091,7 @@ class HistoryWebHandler : public AsyncWebHandler {
   void handle_api_v2_live_(AsyncWebServerRequest *request) const {
     auto *resp = request->beginResponseStream("application/json");
     add_common_headers_(resp);
-    resp->print("{\"timestamp\":");
-    resp->print((unsigned long)::time(nullptr));
+    resp->printf("{\"timestamp\":%lu", static_cast<unsigned long>(::time(nullptr)));
     resp->print(",\"devices\":{");
     for (int d = 0; d < NUM_DEVICES; d++) {
       if (d > 0) resp->print(",");

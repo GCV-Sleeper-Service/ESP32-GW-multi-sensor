@@ -1,0 +1,3 @@
+#pragma once
+#define WEB_SERVER_DEFAULT_HEADERS_COUNT 1
+#define CONFIG_HTTPD_MAX_URI_LEN 512

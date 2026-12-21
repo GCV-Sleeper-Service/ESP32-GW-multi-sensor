@@ -176,3 +176,65 @@ The plan's set (regression, issue sweep, KPI row, early-warning numbers, reality
 2. Left-overs (Q6 a): census, keep and report; erase later only by a decision per board. Not chosen: erase `orphan` and `old` in R17, whose points cannot be exported.
 3. #259 (Q7 a): R17 takes the reader's and the boot restore's range from the meta; the clock rule goes after v1.0 with its own milestone. Not chosen: all of #259 in R17.
 4. Stress gate: the script's 10,000 B on .189 and .191 (live code wins, as in R12, PLAN-092), with a .191 reading before the upload.
+
+## 8. v7.7.3.2 (R16): live-extract table and the six answers
+
+_Written 2026-12-18 by planning session 44, R16's first producer session (PLAN-119). Read from `main` at `8826d63` (R14b, PR #297), in a clone at that commit, and in a scratch worktree of it for the version bump; board values from `CURRENT-STATE.md` and the operator's `fleet` output of 2026-12-18. Every line number is that of `8826d63`. Paths under `steps/R16/` are working notes in the private planning repository (PLAN-035), not sources._
+
+| Value | Live value | Source |
+|---|---|---|
+| Commit of `origin/main` | `8826d63` (2026-12-18) | `git rev-parse --short origin/main` |
+| `VERSION` | 7.7.3.1 | `git show origin/main:VERSION` |
+| State lines | Last verified 2026-12-17 (.191 on v7.7.3.1, firmware `0c90e546acbb`, migration `none`, stress reading 9,880 B); next action R16 | `CURRENT-STATE.md:3-4` |
+| Fragments | 9 | `ls firmware/core/*.h \| wc -l` |
+| Critical Rules | 67 rows | `grep -c '^\| [0-9]' prompts/prompt-index-and-workflow.md` |
+| Next decision id | PLAN-114 (the log ends with PLAN-113) | `Docs/decisions/decision-log.md:156` |
+| Playwright specs | 14 files under `tests/browser/` | `find tests -name '*.spec.js'` |
+| `tests/` folders | `browser`, `external-review`, `fixtures`, `lint-prompts`, `mock-server`, `scope-gate`, `scripts`; no `host` | `ls tests` |
+| History handlers | `handle_api_v2_history_()` `firmware/core/web-handler.h:596`, `handle_history_()` :1286; routes at :227 and :249 | `grep -n` |
+| Rule 61 delay | `pdMS_TO_TICKS(5)` in `maybe_yield_nvs_scan_()` | `grep` of `firmware/core/nvs-persistence.h` |
+| Clock bound of v3 | `DEV3_FUTURE_SECONDS = 86400` (`nvs-persistence.h:1678`); `dev3_epoch_valid_()` accepts any epoch from 2024-01-01 on while the clock is not set (:1726); the import's batch tests a point with it (:2739) | `grep -n` |
+| Import constants | `DEV3_IMPORT_QUEUE = 256` (:2141); `DEV3_IMPORT_ROOM` (:1687); `DEV3_EVICT_ROOM = 2 * 15 + 4` (:1686); the import's horizon uses `DEV3_FUTURE_SECONDS` (:2723) | `grep -n` |
+| Override patches | six (`firmware/local_components/web_server_idf/PATCH_INFO.md:4`); the next is Patch 7 | `grep` |
+| OTA slots | C3, C6 and S3 4 MB: `0x1B0000` = 1,769,472 B; the S3 16 MB aggregator: `0x300000` = 3,145,728 B | `partitions/*.csv` |
+| C6 image at v7.7.3.1 | 1,566,448 B, 88.5 % (90 % is 1,592,524 B: 26,076 B of room) | `Docs/changelog.md`, v7.7.3.1 |
+| Images of `main` in this session | C3 1,466,560 B (82.9 %), RAM 63,148 B; S3 (the build of .173) 1,336,464 B (75.5 %), RAM 69,468 B | the planning session's compile with ESPHome 2026.4.1, 2026-12-18 |
+| Paths that `bash scripts/bump-version.sh 7.7.3.2` changes (it runs the pipeline and preflight) | 13: `VERSION`, `dashboard/core/app-shell.js`, `dashboard/dashboard.h`, `dashboard/dashboard.html`, `dashboard/dashboard.js`, `dashboard/sensor_history_multi.h`, `firmware/core/config.h`, `firmware/core/data-model.h` (its line `// ── SENSOR COUNT CONFIGURATION GUIDE (v<version>) ──`, `scripts/bump-version.sh:77-79`), `firmware/esp32-c3-multi-sensor.yaml`, `scripts/render_sensor_config.py`, `src/gateway_manifest.h`, `tests/fixtures/generate-fixtures.js`, `tests/fixtures/manifest.json` | `git status --porcelain` in a scratch worktree of `origin/main` after the bump; preflight needed a `firmware/secrets.yaml` with placeholders |
+| Board .184 | `sat-c6-4m-184`, test, `esp32-c6-supermini-4m`, v7.7.3.1 (2026-12-16); `min_free_heap` 99,812 B, httpd watermark 11,520 B | `CURRENT-STATE.md:74`; `fleet` 2026-12-18 |
+| Board .173 | `sat-s3-4m-173`, test, `esp32-s3-supermini-4m`, v7.7.3.1 (2026-12-16); `min_free_heap` 2,179,788 B (PSRAM counts), httpd watermark 11,256 B | `CURRENT-STATE.md:71`; `fleet` 2026-12-18 |
+| Board .191 | `agg-s3-16m-1`, production aggregator, `esp32-s3-devkitc1-n16r8`, v7.7.3.1 (2026-12-17), migration `none`; `min_free_heap` 8,446,104 B, httpd watermark 9,880 B | `CURRENT-STATE.md:77`; `fleet` 2026-12-18 |
+| Board .189 | `esp32-c3-multi`, production satellite, `esp32-c3-supermini`, v7.7.3.1 (2026-12-16); `min_free_heap` 8,088 B, httpd watermark 11,140 B | `CURRENT-STATE.md:76`; `fleet` 2026-12-18 |
+| Boards out of the step | .170 (retired, PLAN-050; never polled), .180, .181, .192, .194 (unreachable or not on project firmware), .185 (reserve) | `CURRENT-STATE.md:70-79` |
+| Issues of the step | #221, #273 to #279 and #298 open; #259 and #290 not closed by R16 | `gh api` of each, 2026-12-18 |
+
+**1. Exact current state.** Above. Every board of the plan runs v7.7.3.1 (firmware `0c90e546acbb`). The import writes a point up to a day ahead of the board's clock, because its batch tests points with the hourly writer's bound (`nvs-persistence.h:2739`, `:1678`, `:1726`). A stuck event stream is deleted by the main loop while the HTTP server may still hold it (#276). `/api/v2/live` prints its `timestamp` through a float (#273). The script and the dashboard import one device and metric per session and stop the run at the first refused begin.
+
+**2. What the step changes.** The import's clock guard in `nvs-persistence.h` (one constant, one function, one call in the batch) and the comment of `devices[].span`; the ping adapter (#278); two functions of `web-handler.h` (#279, #273); the BLE lambda of the generator and the C3 YAML that it renders (#277); Patch 7 of the HTTP override and its recipe, supplied finished (#276, PLAN-106); the script's totals, retries and stop rules and its warning of points ahead; the import panel's retries, totals, refusals and disabled Delete; the button "Backup (all devices)"; the mock's grammar; the host tests under `tests/host/`, a new kind of file; the check file's three fixes of #298; the version and its regenerated files; four boards flashed.
+
+**3. Simplest thing that could go wrong.** Patch 7 closes a stuck event stream too early or never: a browser tab that sleeps on .189 or .191 then makes the board write freed memory or keep a socket for good. The host test `t16_event_stream` under AddressSanitizer and the block `stall` on .184 and .173 cover the known paths; no real browser sleeps on a board before .189 (PLAN-120), so the first such test is production. The operator page says what to watch after the merge: `min_free_heap`, the uptime and the live view of .191 and .189 for a day. The second: the non-destructive import on .189, whose `min_free_heap` reads 8,088 B, takes the heap below the floor of 1,024 B; the floor stops the step at that reading (PLAN-046, PLAN-120).
+
+**4. Three weeks of continuous operation.** Nothing of the bundle runs on its own: the script and the panel run only when a person starts them. The hourly saves go on as on v7.7.3.1; the block `saved` reads the first cycles after each upload on every board and needs each one written. A save that meets a running import skips its cycle (`busy`) and catches up an hour later; R16 keeps its imports off minute 10 and documents the rest (a row of `CURRENT-STATE.md`). Patch 7's list of new streams holds a stream only until the main loop's next pass; a stream that the main loop never takes is freed when the source goes. A leak there would show as a falling `min_free_heap` over days on .189: the operator watches it.
+
+**5. Platform capabilities.**
+
+| Capability | Version | Source, read 2026-12-18 |
+|---|---|---|
+| The installed `web_server_idf` component is 2026.4.1's, by the hashes of its package's RECORD; the recipe of Patches 1 to 7 applies to it | ESPHome 2026.4.1 (PLAN-016) | the planning session's recipe run on the build toolchain |
+| Upstream's own fixes of the stuck stream: ESPHome PRs #15967 (2026.5.0) and #17800 (2026.10.0); the residual R-1 (a send between IDF's close of the socket and `destroy()`) closed upstream in 2026.12.0 | ESPHome 2026.5.0 to 2026.12.0 | `firmware/local_components/web_server_idf/PATCH_INFO.md` as supplied; #276 |
+| An unread connection holds up to 5,760 B of lwIP's send buffer until the stream is closed: the block `stall` closes its client before it reads the heap | ESP-IDF 5.5.4 | #276; the planning session's stand-in server |
+| A request's path is cut at `CONFIG_HTTPD_MAX_URI_LEN` (512 by default, `URL_BUF_SIZE = CONFIG_HTTPD_MAX_URI_LEN + 1`): the 256-point cases of the parser's table are parser cases, not answers of a board | ESP-IDF 5.5.4 | `firmware/local_components/web_server_idf/web_server_idf.h:117`; `web_server_idf.cpp:277` |
+| `g++` with the AddressSanitizer, UBSan and LeakSanitizer runtimes runs the host tests; the runner fails, never skips, without them | the build host's `g++` | `tests/host/run-host-tests.sh` as supplied |
+| Playwright's Firefox for the browser specs' second project | Playwright's Firefox 142.0.1 | the planning session's runs of the three specs |
+
+**6. Decision changes.** PLAN-114 to PLAN-121 record the operator's answers of 2026-12-17 and 2026-12-18 and the planning session's defaults: the clock guard (PLAN-114); the tolerance of 0.005, which amends PLAN-100 (PLAN-115); #290's departure from Rule 40, recorded (PLAN-116); a ping probe that could not run is unknown (PLAN-117); the work after v1.0, which amends section 9 of the plan of record (PLAN-118); R16's scope, design and cut line, which amend the block "R14 and R16" and row 19 of the plan of record (PLAN-119); R16's boards, their order and waits, which restate PLAN-077 for R16 and replace PLAN-105 (3) for R16 (PLAN-120). PLAN-121 records the independent audit of `main` `8826d63` of 2026-12-18 (27 findings, none fixed by R16 and none blocking it), R16's code scope as frozen, #302 and #303 as R17's first firmware items, the script-only step R16b (#300, #301, #270, the script part of #271) and the planning session's placements of #299 to #314; it amends sections 2, 3, 5 and 9 of the plan of record.
+
+| Leftover | Source | Disposition |
+|---|---|---|
+| The three gate gaps of R14b's check file: `saved`, `body final`, the record's checkpoint | #298 items 1 to 3 | Implemented: R16's blocks `saved`, `body <PR#> final` and `D`, each with its negative test |
+| The candidate lesson of R14b's record | #298 item 4 | Implemented by the agent: `Docs/lessons/operations.md`, numbered by the operator (`<LESSON-ID>`) |
+| The 503 while a migration runs was never seen on a board | PR #261 review A M2; PLAN-113 | Implemented: `t16_http` drives the real response path of both history routes |
+| Row 19's "Needs" names R14; the R17 line "every board has `m3_mig` done and no `hist_meta`" | review B of PR #297 | Implemented: row 19 needs R14b; the R17 line takes PLAN-113's exception for .191 |
+| The C6 image near 90 % of its slot | PLAN-077 | Restated for R16 in PLAN-120; the block `image c6` stops above 1,592,524 B |
+| #271 (the cleanup of R14's leftovers) | PLAN-112 | Not in R16; the stale comment of `scripts/stress-test-httpd-stack.sh:23-29` goes to #271 as a comment |
+| `handle_add_satellite_()` writes NVS on the HTTP task | #290 | Recorded (PLAN-116); fixed with #295 after v1.0 |
+| A CI job for `tests/host/` | R16 planning | Not in R16: a row of `CURRENT-STATE.md` |
