@@ -57,7 +57,7 @@ _The agent pastes here each line that a block kept, verbatim, one per paragraph,
 | Review A | Claude Opus 5.5 in the agy CLI (planned), Claude Opus 5.6 in Claude Code (posted backup) | `27063f3` | 1 medium, 2 low | Fixed normalized ID length and record classification. Routed regression coverage to #322 |
 | Review C | Muse Spark | `27063f3` | 1 medium, 4 low | Fixed path spelling, malformed input diagnostics and record classification. Operator routed renderer findings to #322 |
 | Review B | Gemini 4 Neon in the agy CLI | `374c3f3` | 1 low: malformed board measurement entries | Fixed manifest validation for the measurement lists consumed by history import and export |
-| Codex | Codex, asked through the block codexask | pending | pending | pending |
+| Codex | Codex, asked through the block codexask | `dd7c61ed7f10f837cdce9f153b97fd59422d867a` | P0 0, P1 0, P2 0, P3 0 | No findings to address |
 
 _The agent adds each screen line under the table, then the line `The Codex review after review B:` and, on a line of its own below it, the line `codex PASS: ...` as the block `codex` printed it._
 
@@ -93,9 +93,15 @@ screen PASS at e2655869b98b44f7b882e25eeb28a77f169c4c71
 
 screen PASS at 27fda5a75567c14f04463a32c5a377c8149d83d9 (local commit before the operator's routing update)
 
+screen PASS at dd7c61ed7f10f837cdce9f153b97fd59422d867a
+
+screen of r16b-pr-321-body.md: PASS (review B update)
+
+screen of r16b-b-assessment-321.md: PASS
+
 The Codex review after review B:
 
-pending
+`codex PASS: Codex reviewed dd7c61ed7f10f837cdce9f153b97fd59422d867a after the request; findings P0 0, P1 0, P2 0, P3 0`
 
 ## §8 Agent autonomous decisions
 
@@ -117,7 +123,7 @@ _Each decision that the agent took without the operator, classified helpful, har
 
 _One line after the table: the summary judgment of the step (process guide §2.5 item 4 (c))._
 
-The script tests and all eight CI parity jobs passed on the initial implementation and each code-fix head before its push. Reviews A, C and B have been assessed. The operator routed the renderer delimiter finding to #322 within the existing R16b scope.
+The script tests and all eight CI parity jobs passed on the initial implementation and each code-fix head before its push. All review rounds have been assessed, and the requested Codex code review found no issues. The operator routed the renderer delimiter finding to #322 within the existing R16b scope.
 
 ## §10 Recommendations and where each was routed
 
