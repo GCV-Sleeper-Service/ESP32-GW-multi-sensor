@@ -47,16 +47,16 @@ _The agent pastes here each line that a block kept, verbatim, one per paragraph,
 
 `tests PASS: Ran 97 tests, OK; the supplied test files equal their supplied texts; the generated files are main's`
 
-`ci PASS: CI-PARITY PASS 8 of 8 at 631a5bb42e0af9ff3e1bc554b7300a69aa6406a6`
+`ci PASS: CI-PARITY PASS 8 of 8 at e2655869b98b44f7b882e25eeb28a77f169c4c71`
 
 ## §7 Review findings by severity
 
 | Round | Reviewers | Head reviewed | Findings by severity | Disposition |
 |---|---|---|---|---|
 | Inline | Copilot, Gemini | `7522df5` | 3 medium comments: satellite normalization and two name-length comments. Automatic Codex: no findings | Normalized satellite ID and URL, shared the name-length constant. The existing CLI guard already prevented the reported loop. Copilot review incomplete |
-| Review A | Claude Opus 5.5 in the agy CLI (planned), Claude Opus 5.6 in Claude Code (posted backup) | `27063f3` | 1 medium, 2 low | Fixed normalized ID length and record classification. Routed regression coverage to R17 planning |
-| Review C | Muse Spark | `27063f3` | 1 medium, 4 low | Fixed path spelling, malformed input diagnostics and record classification. Renderer findings await operator disposition |
-| Review B | Gemini 4 Neon in the agy CLI | pending | pending | pending |
+| Review A | Claude Opus 5.5 in the agy CLI (planned), Claude Opus 5.6 in Claude Code (posted backup) | `27063f3` | 1 medium, 2 low | Fixed normalized ID length and record classification. Routed regression coverage to #322 |
+| Review C | Muse Spark | `27063f3` | 1 medium, 4 low | Fixed path spelling, malformed input diagnostics and record classification. Operator routed renderer findings to #322 |
+| Review B | Gemini 4 Neon in the agy CLI | `374c3f3` | 1 low: malformed board measurement entries | Fixed manifest validation for the measurement lists consumed by history import and export |
 | Codex | Codex, asked through the block codexask | pending | pending | pending |
 
 _The agent adds each screen line under the table, then the line `The Codex review after review B:` and, on a line of its own below it, the line `codex PASS: ...` as the block `codex` printed it._
@@ -83,6 +83,16 @@ screen of r16b-inline-assessment-321.md: PASS
 
 screen PASS at 631a5bb42e0af9ff3e1bc554b7300a69aa6406a6
 
+screen PASS at 374c3f3be08d6434a04bcc6ae54284e34e00d383
+
+screen of r16b-pr-321-body.md: PASS (reviews A and C update)
+
+screen of r16b-ac-assessment-321.md: PASS
+
+screen PASS at e2655869b98b44f7b882e25eeb28a77f169c4c71
+
+screen PASS at 27fda5a75567c14f04463a32c5a377c8149d83d9 (local commit before the operator's routing update)
+
 The Codex review after review B:
 
 pending
@@ -101,21 +111,22 @@ _Each decision that the agent took without the operator, classified helpful, har
 | Producer sessions for this step's prompt (n of N); internal rounds; external rounds (m of M); auditor sessions (PLAN-061) | 1 (planning session 47, which wrote this bundle; LOW has no session budget, PLAN-057); 1 (LOW, contract rule 5.4); 0 of 0 (LOW: no external audit, contract rule 5.3, PLAN-122); 0 |
 | Producer KPIs: tokens, hours, context compactions, plan usage (PLAN-123) | Planning session 47, Claude Code cloud session, model `claude-opus-5-5`, to 20:22 UTC on 2026-12-21: main loop 122,648 output, 441,106 new input, 30,853,753 cache-read tokens, 11.2 h wall, 1.6 h active, 1 context compaction (automatic, at 219,106 tokens); 9 sub-agent runs (U1 to U8; U5 twice) 579,011 output, 5,523,745 new input, 128,629,740 cache-read tokens, 0 compactions; 1 allowance stop (the 5-hour limit, reset 10:10 UTC); plan usage: 2 standard 5-hour allocations (the operator's reading; estimate 150 % to 250 % of one). Tokens from the harness's transcripts (new input = uncached input + cache writes) |
 | Allowance stops; plan usage before and after each session; open deferred HIGH (PLAN-058, PLAN-061) | 0 allowance stops observed. Coding-session plan usage before and after is not shown in the harness. No new deferred HIGH finding. |
-| Fix-cycle commits after the first review round | 2 code-fix commits (`13e0bb4`, `631a5bb`). Separate documentation commits record the review evidence. |
+| Fix-cycle commits after the first review round | 3 code-fix commits (`13e0bb4`, `631a5bb`, `e265586`). Separate documentation commits record the review evidence. |
 | Defects that escaped the prompt gates into agent execution | 1: the pre-implementation gate checked `python3` but the local CI runner skips `actions/setup-python` and also needed `python`. The operator linked `/usr/local/bin/python` to `/usr/bin/python3` and authorized an unchanged rerun on `0c3c189`, which passed all eight jobs. |
 | Defects that escaped to devices | 0 |
 
 _One line after the table: the summary judgment of the step (process guide §2.5 item 4 (c))._
 
-The script tests and all eight CI parity jobs passed on the initial implementation and each code-fix head before its push. Reviews A and C have been assessed. The renderer delimiter finding awaits operator disposition.
+The script tests and all eight CI parity jobs passed on the initial implementation and each code-fix head before its push. Reviews A, C and B have been assessed. The operator routed the renderer delimiter finding to #322 within the existing R16b scope.
 
 ## §10 Recommendations and where each was routed
 
 _Each recommendation of the reviews and of the agent, with the place that it goes: a GitHub issue or a row of "Unimplemented Recommendations" in `CURRENT-STATE.md`, no third place (process guide §5.2). Then the candidate lessons of this step, for the operator._
 
-- Review A F1: route a normalization regression test to R17 planning. The operator can track it in a follow-up issue. R16b's supplied tests are fixed.
-- Review A Q1: route potential satellite export-prefix collisions to an operator dashboard follow-up issue.
-- Review C Medium 1, Low 3 and Q4: route the manifest literal delimiter, gateway friendly-name handling and downstream syntax tests to the operator's renderer follow-up issue or an explicit R16b scope amendment. Operator disposition is pending.
-- Review C Q2 and Q5: route any changes to import outcome policy and board-specific satellite caps to separate operator follow-up issues when scheduled.
+- #322: Review C Medium 1 and Low 3, Review A F1, and Review C Q3 and Q4. Covers the manifest literal delimiter, gateway friendly-name handling, normalization regression coverage and validator and downstream syntax questions. The operator retained the existing R16b scope.
+- #323: Review A Q1, satellite export-prefix collisions.
+- #324: Review C Q5, validator and generator satellite caps.
+- #325: Review C Q2, import success when no sent points were written.
+- #326: Review C Q1, Review A Q2 and the local CI runner's missing `python` command. Covers CI parity evidence across review rounds, review venue and runner setup.
 
-Candidate lesson for the operator's R17 process update (#318): preflight the executable names used by workflow steps when local CI parity skips the actions that normally provide them.
+Candidate lesson tracked in #326 for the operator's R17 process update (#318): preflight the executable names used by workflow steps when local CI parity skips the actions that normally provide them.
