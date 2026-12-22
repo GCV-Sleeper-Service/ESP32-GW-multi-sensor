@@ -211,6 +211,14 @@ class Board:
         if any(not isinstance(metric, dict) or not isinstance(metric.get('key'), str)
                for metric in manifest['metrics']):
             raise BackupError('GET /api/manifest: malformed metric entries')
+        for sensor in manifest['sensors']:
+            if sensor.get('category') in ('environmental', 'network'):
+                measurements = sensor.get('measurements')
+                if not isinstance(measurements, list) or any(
+                    not isinstance(measurement, dict) or not isinstance(measurement.get('key'), str)
+                    for measurement in measurements
+                ):
+                    raise BackupError('GET /api/manifest: malformed measurement entries')
         return manifest
 
 
