@@ -10,12 +10,16 @@ from typing import Dict, List
 
 MAC_RE = re.compile(r"^([0-9A-F]{2}:){5}[0-9A-F]{2}$")
 ID_RE = re.compile(r"^[a-z0-9_]{1,32}$")
+_FORBIDDEN_TEXT_RE = re.compile(r"""["'\\\x00-\x1f\x7f]""")
 
 BOARDS_DIR = Path(__file__).resolve().parent.parent / 'firmware' / 'boards'
 
 AGGREGATOR_MIN_POLL = 10
 AGGREGATOR_MAX_POLL = 300
 AGGREGATOR_MAX_SATELLITES = 10
+SATELLITE_ID_MAX_LEN = 31
+SATELLITE_NAME_MAX_BYTES = 63
+SATELLITE_URL_MAX_BYTES = 127
 NAME_MAX_LEN = 15
 MIN_SENSORS = 1
 MAX_SENSORS = 5
@@ -106,9 +110,15 @@ class ManifestError(Exception):
 
 
 def slugify_name(name: str) -> str:
-    slug = re.sub(r"[^a-z0-9]+", "_", (name or "").strip().lower())
-    slug = re.sub(r"_+", "_", slug).strip("_")
-    return slug
+    return export_prefix(name or "")
+
+
+def export_prefix(sensor_id: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", sensor_id.lower()).strip("_")
+
+
+def has_forbidden_text(value: str) -> bool:
+    return _FORBIDDEN_TEXT_RE.search(value) is not None
 
 
 def normalize_mac(mac: str) -> str:
@@ -130,13 +140,21 @@ def canonicalize_sensors(sensors: List[Dict], allow_empty: bool = False) -> List
     seen_ids = set()
     seen_names = set()
     seen_macs = set()
+    seen_prefixes = {}
+    first_non_ble = None
+    seen_ping = False
 
     for idx, sensor in enumerate(sensors, start=1):
         if not isinstance(sensor, dict):
             raise ManifestError(f"Sensor #{idx} must be an object.")
+        for field in ("id", "name", "adapter", "category", "mac"):
+            value = sensor.get(field)
+            if value is not None and not isinstance(value, str):
+                raise ManifestError(f"Sensor #{idx} {field} must be a string.")
 
         sid = (sensor.get("id") or "").strip()
-        name = (sensor.get("name") or "").strip()
+        raw_name = sensor.get("name") or ""
+        name = raw_name.strip()
         adapter = (sensor.get("adapter") or "thermopro_ble").strip()
         adapter_defaults = {
             "thermopro_ble": "environmental",
@@ -159,9 +177,19 @@ def canonicalize_sensors(sensors: List[Dict], allow_empty: bool = False) -> List
             )
         if sid in seen_ids:
             raise ManifestError(f'Duplicate sensor id: "{sid}".')
+        prefix = export_prefix(sid)
+        if prefix in seen_prefixes:
+            earlier = seen_prefixes[prefix]
+            raise ManifestError(
+                f'Sensor id "{sid}" has the export prefix "{prefix}" of sensor id "{earlier}".'
+            )
 
         if not name:
             raise ManifestError(f"Sensor #{idx} is missing name.")
+        if has_forbidden_text(raw_name):
+            raise ManifestError(
+                f'Sensor "{sid}" name contains a quote, an apostrophe, a backslash or a control character.'
+            )
         if len(name) > NAME_MAX_LEN:
             raise ManifestError(
                 f'Sensor name "{name}" is too long ({len(name)} > {NAME_MAX_LEN}).'
@@ -183,6 +211,11 @@ def canonicalize_sensors(sensors: List[Dict], allow_empty: bool = False) -> List
         entry: Dict = {"id": sid, "name": name, "category": category, "adapter": adapter}
 
         if adapter == "thermopro_ble":
+            if first_non_ble is not None:
+                raise ManifestError(
+                    f'Sensor "{name}" is a BLE sensor listed after the device "{first_non_ble}"; '
+                    "list every thermopro_ble sensor first."
+                )
             mac = normalize_mac(sensor.get("mac") or "")
             if not mac:
                 raise ManifestError(f'Sensor "{name}" is missing mac.')
@@ -204,17 +237,39 @@ def canonicalize_sensors(sensors: List[Dict], allow_empty: bool = False) -> List
             seen_macs.add(mac)
 
         elif adapter == "icmp_ping":
-            source = sensor.get("source") or {}
-            if not source.get("target"):
+            if seen_ping:
+                raise ManifestError(
+                    f'Ping device "{name}" is a second icmp_ping device; the firmware probes only one.'
+                )
+            source = sensor.get("source")
+            if source is None:
+                source = {}
+            if not isinstance(source, dict):
+                raise ManifestError(f'Sensor "{name}" source must be an object.')
+            target = source.get("target")
+            if not target:
                 raise ManifestError(
                     f'Ping device "{name}" requires source.target (e.g. "8.8.8.8").'
                 )
-            entry["source"] = {"target": source["target"]}
+            if not isinstance(target, str) or has_forbidden_text(target):
+                raise ManifestError(
+                    f'Ping device "{name}" source.target must be a string without a quote, '
+                    "an apostrophe, a backslash or a control character."
+                )
+            entry["source"] = {"target": target}
+            seen_ping = True
         elif adapter == "external_push":
-            source = sensor.get("source") or {}
+            source = sensor.get("source")
+            if source is None:
+                source = {}
+            if not isinstance(source, dict):
+                raise ManifestError(f'Sensor "{name}" source must be an object.')
             if isinstance(source.get("description"), str) and source.get("description").strip():
                 entry["source"] = {"description": source["description"].strip()}
+        if adapter != "thermopro_ble" and first_non_ble is None:
+            first_non_ble = name
         seen_ids.add(sid)
+        seen_prefixes[prefix] = sid
         seen_names.add(name)
         normalized.append(entry)
 
@@ -240,6 +295,13 @@ def load_manifest(path: Path, allow_empty: bool = False) -> List[Dict]:
         raise ManifestError("Manifest root must be an object or an array.")
 
     return canonicalize_sensors(sensors, allow_empty=allow_empty)
+
+
+def save_manifest(path: Path, sensors: List[Dict]) -> List[Dict]:
+    canonical = canonicalize_sensors(sensors)
+    payload = {"schema_version": 2, "sensors": canonical}
+    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    return canonical
 
 
 def fixture_manifest(sensors: List[Dict]) -> List[Dict]:
@@ -389,16 +451,48 @@ def validate_aggregator_config(config: Dict) -> Dict:
 
     seen_ids: set = set()
     seen_urls: set = set()
+    normalized_satellites = []
     for i, sat in enumerate(satellites, start=1):
-        sid = (sat.get("id") or "").strip()
+        if not isinstance(sat, dict):
+            raise ManifestError(f"Satellite #{i} must be an object.")
+        raw_id = sat.get("id", "")
+        if not isinstance(raw_id, str):
+            raise ManifestError(f"Satellite #{i} has invalid id.")
+        sid = raw_id.strip()
         # Gateway IDs allow hyphens (e.g. "gw-main"); normalize hyphens to underscores
         # before matching ID_RE which covers letters/digits/underscores only.
         if not sid or not ID_RE.match(sid.replace("-", "_")):
             raise ManifestError(f"Satellite #{i} has invalid id.")
+        if has_forbidden_text(raw_id):
+            raise ManifestError(
+                f"Satellite #{i} id contains a quote, an apostrophe, a backslash or a control character."
+            )
+        if len(sid) > SATELLITE_ID_MAX_LEN:
+            raise ManifestError(
+                f'Satellite id "{sid}" is too long ({len(sid)} > {SATELLITE_ID_MAX_LEN} characters).'
+            )
         if sid in seen_ids:
             raise ManifestError(f"Duplicate satellite id: {sid}")
 
-        url = (sat.get("base_url") or "").strip().rstrip("/")
+        name = sat.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise ManifestError(f'Satellite "{sid}" is missing name.')
+        if has_forbidden_text(name):
+            raise ManifestError(
+                f'Satellite "{sid}" name contains a quote, an apostrophe, a backslash or a control character.'
+            )
+        name_bytes = len(name.encode("utf-8"))
+        if name_bytes > SATELLITE_NAME_MAX_BYTES:
+            raise ManifestError(
+                f'Satellite "{sid}" name is too long ({name_bytes} > {SATELLITE_NAME_MAX_BYTES} bytes).'
+            )
+
+        raw_url = sat.get("base_url", "")
+        if raw_url is None:
+            raw_url = ""
+        if not isinstance(raw_url, str):
+            raise ManifestError(f'Satellite "{sid}" base_url must be a string.')
+        url = raw_url.strip().rstrip("/")
         if not url.startswith("http://"):
             if url.startswith("https://"):
                 raise ManifestError(
@@ -406,6 +500,15 @@ def validate_aggregator_config(config: Dict) -> Dict:
                     f'current firmware. Use http:// for local-network satellite polling. '
                     f'HTTPS support is planned for a future version.')
             raise ManifestError(f'Satellite "{sid}" base_url must start with http://')
+        if has_forbidden_text(raw_url):
+            raise ManifestError(
+                f'Satellite "{sid}" base_url contains a quote, an apostrophe, a backslash or a control character.'
+            )
+        url_bytes = len(url.encode("utf-8"))
+        if url_bytes > SATELLITE_URL_MAX_BYTES:
+            raise ManifestError(
+                f'Satellite "{sid}" base_url is too long ({url_bytes} > {SATELLITE_URL_MAX_BYTES} bytes).'
+            )
         if url in seen_urls:
             raise ManifestError(f"Duplicate satellite base_url: {url}")
 
@@ -417,8 +520,9 @@ def validate_aggregator_config(config: Dict) -> Dict:
 
         seen_ids.add(sid)
         seen_urls.add(url)
+        normalized_satellites.append({**sat, "id": sid, "base_url": url})
 
-    return config
+    return {**config, "satellites": normalized_satellites}
 
 
 def load_aggregator_config(path: Path) -> Dict | None:

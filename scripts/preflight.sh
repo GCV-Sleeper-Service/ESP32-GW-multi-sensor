@@ -825,3 +825,13 @@ if command -v node >/dev/null 2>&1; then
 else
   echo "playwright_manifest_spec: SKIP (node unavailable)"
 fi
+
+SCRIPT_TEST_LOG="$(mktemp)"
+if python3 -m unittest discover -s tests/scripts -p 'test_*.py' >"$SCRIPT_TEST_LOG" 2>&1; then
+  rm -f "$SCRIPT_TEST_LOG"
+  pass "script_tests"
+else
+  tail -n 30 "$SCRIPT_TEST_LOG" | sed 's/^/    /'
+  rm -f "$SCRIPT_TEST_LOG"
+  fail "script_tests"
+fi

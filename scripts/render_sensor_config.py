@@ -1562,7 +1562,8 @@ def main() -> int:
         print(f"  WiFi address: {wifi_addr}")
     print("-" * 60)
     print(f"  esphome clean {yaml_rel}")
-    print(f"  esphome run   {yaml_rel}")
+    print(f"  esphome compile {yaml_rel}")
+    print(f"  timeout 300 esphome upload {yaml_rel} --device=<board IP>")
     if gateway_config and gateway_config.get("wifi_address"):
         wifi_addr = gateway_config["wifi_address"]
         print(f"  # OTA target: {wifi_addr}")

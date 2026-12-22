@@ -273,17 +273,20 @@ print_workflow() {
     aggregator)
       echo "  # Compile and flash S3 aggregator:"
       echo "  esphome clean firmware/esp32-s3-devkitc1-n16r8-gw.yaml"
-      echo "  esphome run   firmware/esp32-s3-devkitc1-n16r8-gw.yaml"
+      echo "  esphome compile firmware/esp32-s3-devkitc1-n16r8-gw.yaml"
+      echo "  timeout 300 esphome upload firmware/esp32-s3-devkitc1-n16r8-gw.yaml --device=<board IP>"
       ;;
     satellite)
       echo "  # Compile and flash C3 satellite:"
       echo "  esphome clean firmware/esp32-c3-multi-sensor.yaml"
-      echo "  esphome run   firmware/esp32-c3-multi-sensor.yaml"
+      echo "  esphome compile firmware/esp32-c3-multi-sensor.yaml"
+      echo "  timeout 300 esphome upload firmware/esp32-c3-multi-sensor.yaml --device=<board IP>"
       ;;
     wroom)
       echo "  # Compile and flash WROOM satellite:"
       echo "  esphome clean firmware/esp32-wroom-32d-gw.yaml"
-      echo "  esphome run   firmware/esp32-wroom-32d-gw.yaml"
+      echo "  esphome compile firmware/esp32-wroom-32d-gw.yaml"
+      echo "  timeout 300 esphome upload firmware/esp32-wroom-32d-gw.yaml --device=<board IP>"
       ;;
   esac
   if [[ "$target" != "satellite" ]]; then
