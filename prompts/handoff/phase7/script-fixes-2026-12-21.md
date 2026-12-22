@@ -47,15 +47,15 @@ _The agent pastes here each line that a block kept, verbatim, one per paragraph,
 
 `tests PASS: Ran 97 tests, OK; the supplied test files equal their supplied texts; the generated files are main's`
 
-`ci PASS: CI-PARITY PASS 8 of 8 at 13e0bb4b0e87f3f2d46931bed5bfac34b4ba10a7`
+`ci PASS: CI-PARITY PASS 8 of 8 at 631a5bb42e0af9ff3e1bc554b7300a69aa6406a6`
 
 ## §7 Review findings by severity
 
 | Round | Reviewers | Head reviewed | Findings by severity | Disposition |
 |---|---|---|---|---|
 | Inline | Copilot, Gemini | `7522df5` | 3 medium comments: satellite normalization and two name-length comments. Automatic Codex: no findings | Normalized satellite ID and URL, shared the name-length constant. The existing CLI guard already prevented the reported loop. Copilot review incomplete |
-| Review A | Claude Opus 5.5 in the agy CLI | pending | pending | pending |
-| Review C | Muse Spark | pending | pending | pending |
+| Review A | Claude Opus 5.5 in the agy CLI (planned), Claude Opus 5.6 in Claude Code (posted backup) | `27063f3` | 1 medium, 2 low | Fixed normalized ID length and record classification. Routed regression coverage to R17 planning |
+| Review C | Muse Spark | `27063f3` | 1 medium, 4 low | Fixed path spelling, malformed input diagnostics and record classification. Renderer findings await operator disposition |
 | Review B | Gemini 4 Neon in the agy CLI | pending | pending | pending |
 | Codex | Codex, asked through the block codexask | pending | pending | pending |
 
@@ -75,6 +75,14 @@ screen of r16b-gemini-review-321.md: PASS
 
 screen PASS at 13e0bb4b0e87f3f2d46931bed5bfac34b4ba10a7
 
+screen PASS at 27063f3dee0b3db1b37be8034e2d666fc017a59c
+
+screen of r16b-pr-321-body.md: PASS (inline round update)
+
+screen of r16b-inline-assessment-321.md: PASS
+
+screen PASS at 631a5bb42e0af9ff3e1bc554b7300a69aa6406a6
+
 The Codex review after review B:
 
 pending
@@ -85,7 +93,6 @@ _Each decision that the agent took without the operator, classified helpful, har
 
 - Harmful: I transcribed the first step 0 checksum command and dropped two characters from the review file digest. I reran step 0 directly from the verified setup file when the operator supplied the extraction command. The archive and all nine files then returned OK.
 - Helpful: The sensor tool checks the proposed name and export prefix before the MAC prompt so a name error can be corrected at the name prompt. It shares the manifest library's character rule.
-- The first CI parity run stopped because the local runner skips `actions/setup-python` and the build host had no `python` command. The operator linked `/usr/local/bin/python` to `/usr/bin/python3` and authorized the unchanged block to run again on `0c3c189`. The second run passed all eight jobs.
 
 ## §9 Process metrics
 
@@ -94,18 +101,21 @@ _Each decision that the agent took without the operator, classified helpful, har
 | Producer sessions for this step's prompt (n of N); internal rounds; external rounds (m of M); auditor sessions (PLAN-061) | 1 (planning session 47, which wrote this bundle; LOW has no session budget, PLAN-057); 1 (LOW, contract rule 5.4); 0 of 0 (LOW: no external audit, contract rule 5.3, PLAN-122); 0 |
 | Producer KPIs: tokens, hours, context compactions, plan usage (PLAN-123) | Planning session 47, Claude Code cloud session, model `claude-opus-5-5`, to 20:22 UTC on 2026-12-21: main loop 122,648 output, 441,106 new input, 30,853,753 cache-read tokens, 11.2 h wall, 1.6 h active, 1 context compaction (automatic, at 219,106 tokens); 9 sub-agent runs (U1 to U8; U5 twice) 579,011 output, 5,523,745 new input, 128,629,740 cache-read tokens, 0 compactions; 1 allowance stop (the 5-hour limit, reset 10:10 UTC); plan usage: 2 standard 5-hour allocations (the operator's reading; estimate 150 % to 250 % of one). Tokens from the harness's transcripts (new input = uncached input + cache writes) |
 | Allowance stops; plan usage before and after each session; open deferred HIGH (PLAN-058, PLAN-061) | 0 allowance stops observed. Coding-session plan usage before and after is not shown in the harness. No new deferred HIGH finding. |
-| Fix-cycle commits after the first review round | 1 (`13e0bb4`) |
-| Defects that escaped the prompt gates into agent execution | 1: the pre-implementation gate checked `python3` but the local CI runner also needed `python`. The operator supplied the host link and the unchanged rerun passed. |
+| Fix-cycle commits after the first review round | 2 code-fix commits (`13e0bb4`, `631a5bb`). Separate documentation commits record the review evidence. |
+| Defects that escaped the prompt gates into agent execution | 1: the pre-implementation gate checked `python3` but the local CI runner skips `actions/setup-python` and also needed `python`. The operator linked `/usr/local/bin/python` to `/usr/bin/python3` and authorized an unchanged rerun on `0c3c189`, which passed all eight jobs. |
 | Defects that escaped to devices | 0 |
 
 _One line after the table: the summary judgment of the step (process guide §2.5 item 4 (c))._
 
-The script tests and all eight CI parity jobs passed on the initial implementation and again after the inline review fixes. Operator reviews A and C are pending.
+The script tests and all eight CI parity jobs passed on the initial implementation and each code-fix head before its push. Reviews A and C have been assessed. The renderer delimiter finding awaits operator disposition.
 
 ## §10 Recommendations and where each was routed
 
 _Each recommendation of the reviews and of the agent, with the place that it goes: a GitHub issue or a row of "Unimplemented Recommendations" in `CURRENT-STATE.md`, no third place (process guide §5.2). Then the candidate lessons of this step, for the operator._
 
-The inline review findings were handled in this PR. There are no deferred inline recommendations.
+- Review A F1: route a normalization regression test to R17 planning. The operator can track it in a follow-up issue. R16b's supplied tests are fixed.
+- Review A Q1: route potential satellite export-prefix collisions to an operator dashboard follow-up issue.
+- Review C Medium 1, Low 3 and Q4: route the manifest literal delimiter, gateway friendly-name handling and downstream syntax tests to the operator's renderer follow-up issue or an explicit R16b scope amendment. Operator disposition is pending.
+- Review C Q2 and Q5: route any changes to import outcome policy and board-specific satellite caps to separate operator follow-up issues when scheduled.
 
-Candidate lesson: preflight the executable names used by workflow steps when local CI parity skips the actions that normally provide them.
+Candidate lesson for the operator's R17 process update (#318): preflight the executable names used by workflow steps when local CI parity skips the actions that normally provide them.
