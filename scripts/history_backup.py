@@ -20,9 +20,9 @@ from pathlib import Path
 from urllib.parse import quote, urlsplit
 
 try:
-    from sensor_manifest_lib import ID_RE, load_manifest, manifest_v2
+    from sensor_manifest_lib import ID_RE, ManifestError, load_manifest, manifest_v2
 except ModuleNotFoundError:
-    from scripts.sensor_manifest_lib import ID_RE, load_manifest, manifest_v2
+    from scripts.sensor_manifest_lib import ID_RE, ManifestError, load_manifest, manifest_v2
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -205,6 +205,12 @@ class Board:
         manifest = json_object(self.get('/api/manifest'))
         if not manifest or not isinstance(manifest.get('sensors'), list) or not isinstance(manifest.get('metrics'), list):
             raise BackupError('GET /api/manifest: a malformed answer')
+        if any(not isinstance(sensor, dict) or not isinstance(sensor.get('id'), str)
+               for sensor in manifest['sensors']):
+            raise BackupError('GET /api/manifest: malformed sensor entries')
+        if any(not isinstance(metric, dict) or not isinstance(metric.get('key'), str)
+               for metric in manifest['metrics']):
+            raise BackupError('GET /api/manifest: malformed metric entries')
         return manifest
 
 
@@ -504,7 +510,7 @@ def import_history(args):
         print(f'import: FAIL --device {args.device} matches no series in {args.file}')
         return 1
     ranges, range_error = board_ranges(board)
-    check = check_points(args.file, points, ranges, range_error)
+    check = check_points(Path(args.file), points, ranges, range_error)
     if check:
         return check
 
@@ -581,6 +587,7 @@ def compare_history(args):
     if not total:
         print(f'compare: FAIL {args.before} holds no point')
         return 1
+    before_path = Path(args.before)
     after = select_device(read_points(args.after), args.device)
     missing = changed = 0
     for (device, metric), series in sorted(before.items()):
@@ -595,9 +602,9 @@ def compare_history(args):
                 if changed <= 20:
                     print(f'compare: {device}/{metric} {epoch}: {value or "NaN"} became {other[epoch] or "NaN"}')
     if missing or changed:
-        print(f'compare: FAIL {missing} missing, {changed} changed of {total} points of {args.before}')
+        print(f'compare: FAIL {missing} missing, {changed} changed of {total} points of {before_path}')
         return 1
-    print(f'compare: PASS {total} points of {args.before} are in {args.after} with the same value')
+    print(f'compare: PASS {total} points of {before_path} are in {args.after} with the same value')
     return 0
 
 
@@ -630,13 +637,13 @@ def build_parser():
 
     restore = commands.add_parser('import')
     restore.add_argument('--host', required=True)
-    restore.add_argument('--file', type=Path, required=True)
+    restore.add_argument('--file', required=True)
     restore.add_argument('--device', type=device_id)
     restore.add_argument('--timeout', type=timeout_value, default=DEFAULT_TIMEOUT)
     restore.set_defaults(run=import_history)
 
     compare = commands.add_parser('compare')
-    compare.add_argument('before', type=Path)
+    compare.add_argument('before')
     compare.add_argument('after', type=Path)
     compare.add_argument('--device', type=device_id)
     compare.set_defaults(run=compare_history)
@@ -647,7 +654,7 @@ def main(argv=None):
     args = build_parser().parse_args(argv)
     try:
         return args.run(args)
-    except (BackupError, OSError, ValueError, KeyError, TypeError, csv.Error) as exc:
+    except (BackupError, ManifestError, OSError, ValueError, KeyError, TypeError, csv.Error) as exc:
         print(f'history_backup: FAIL: {exc}', file=sys.stderr)
         return 1
 

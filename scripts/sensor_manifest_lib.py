@@ -147,6 +147,10 @@ def canonicalize_sensors(sensors: List[Dict], allow_empty: bool = False) -> List
     for idx, sensor in enumerate(sensors, start=1):
         if not isinstance(sensor, dict):
             raise ManifestError(f"Sensor #{idx} must be an object.")
+        for field in ("id", "name", "adapter", "category", "mac"):
+            value = sensor.get(field)
+            if value is not None and not isinstance(value, str):
+                raise ManifestError(f"Sensor #{idx} {field} must be a string.")
 
         sid = (sensor.get("id") or "").strip()
         raw_name = sensor.get("name") or ""
@@ -237,7 +241,11 @@ def canonicalize_sensors(sensors: List[Dict], allow_empty: bool = False) -> List
                 raise ManifestError(
                     f'Ping device "{name}" is a second icmp_ping device; the firmware probes only one.'
                 )
-            source = sensor.get("source") or {}
+            source = sensor.get("source")
+            if source is None:
+                source = {}
+            if not isinstance(source, dict):
+                raise ManifestError(f'Sensor "{name}" source must be an object.')
             target = source.get("target")
             if not target:
                 raise ManifestError(
@@ -251,7 +259,11 @@ def canonicalize_sensors(sensors: List[Dict], allow_empty: bool = False) -> List
             entry["source"] = {"target": target}
             seen_ping = True
         elif adapter == "external_push":
-            source = sensor.get("source") or {}
+            source = sensor.get("source")
+            if source is None:
+                source = {}
+            if not isinstance(source, dict):
+                raise ManifestError(f'Sensor "{name}" source must be an object.')
             if isinstance(source.get("description"), str) and source.get("description").strip():
                 entry["source"] = {"description": source["description"].strip()}
         if adapter != "thermopro_ble" and first_non_ble is None:
@@ -441,7 +453,11 @@ def validate_aggregator_config(config: Dict) -> Dict:
     seen_urls: set = set()
     normalized_satellites = []
     for i, sat in enumerate(satellites, start=1):
-        raw_id = sat.get("id") or ""
+        if not isinstance(sat, dict):
+            raise ManifestError(f"Satellite #{i} must be an object.")
+        raw_id = sat.get("id", "")
+        if not isinstance(raw_id, str):
+            raise ManifestError(f"Satellite #{i} has invalid id.")
         sid = raw_id.strip()
         # Gateway IDs allow hyphens (e.g. "gw-main"); normalize hyphens to underscores
         # before matching ID_RE which covers letters/digits/underscores only.
@@ -451,9 +467,9 @@ def validate_aggregator_config(config: Dict) -> Dict:
             raise ManifestError(
                 f"Satellite #{i} id contains a quote, an apostrophe, a backslash or a control character."
             )
-        if len(raw_id) > SATELLITE_ID_MAX_LEN:
+        if len(sid) > SATELLITE_ID_MAX_LEN:
             raise ManifestError(
-                f'Satellite id "{sid}" is too long ({len(raw_id)} > {SATELLITE_ID_MAX_LEN} characters).'
+                f'Satellite id "{sid}" is too long ({len(sid)} > {SATELLITE_ID_MAX_LEN} characters).'
             )
         if sid in seen_ids:
             raise ManifestError(f"Duplicate satellite id: {sid}")
@@ -471,7 +487,11 @@ def validate_aggregator_config(config: Dict) -> Dict:
                 f'Satellite "{sid}" name is too long ({name_bytes} > {SATELLITE_NAME_MAX_BYTES} bytes).'
             )
 
-        raw_url = sat.get("base_url") or ""
+        raw_url = sat.get("base_url", "")
+        if raw_url is None:
+            raw_url = ""
+        if not isinstance(raw_url, str):
+            raise ManifestError(f'Satellite "{sid}" base_url must be a string.')
         url = raw_url.strip().rstrip("/")
         if not url.startswith("http://"):
             if url.startswith("https://"):
