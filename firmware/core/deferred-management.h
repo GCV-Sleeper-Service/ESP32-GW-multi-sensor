@@ -174,19 +174,40 @@ static bool dev3_count_active_(uint8_t state) {
   return state == DEV3_CNT_SCHEDULED || state == DEV3_CNT_RUNNING;
 }
 
+static bool dev3_count_busy_() {
+  return dev3_count_active_(dev3_keys_get_().state) || dev3_count_active_(dev3_census_get_().state);
+}
+
 static uint8_t dev3_count_admit_(int persist_index) {
-  if (dev3_count_active_(dev3_keys_get_().state)) return DEV3_COUNT_BUSY;
+  if (dev3_count_busy_()) return DEV3_COUNT_BUSY;
   if (!dev3_lock_(0)) return DEV3_COUNT_LOCKED;
   uint8_t result = DEV3_COUNT_OK;
   if (dev3_import_reserved_() || dev3_delete_reserved_()) {
     result = DEV3_COUNT_LOCKED;
-  } else if (dev3_count_active_(dev3_keys_get_().state)) {
+  } else if (dev3_count_busy_()) {
     result = DEV3_COUNT_BUSY;
   } else {
     Dev3KeyCount count;
     count.persist_index = persist_index;
     count.state = DEV3_CNT_SCHEDULED;
     dev3_keys_put_(count);
+  }
+  dev3_unlock_();
+  return result;
+}
+
+static uint8_t dev3_census_admit_() {
+  if (dev3_count_busy_()) return DEV3_COUNT_BUSY;
+  if (!dev3_lock_(0)) return DEV3_COUNT_LOCKED;
+  uint8_t result = DEV3_COUNT_OK;
+  if (dev3_import_reserved_() || dev3_delete_reserved_()) {
+    result = DEV3_COUNT_LOCKED;
+  } else if (dev3_count_busy_()) {
+    result = DEV3_COUNT_BUSY;
+  } else {
+    Dev3Census census;
+    census.state = DEV3_CNT_SCHEDULED;
+    dev3_census_put_(census);
   }
   dev3_unlock_();
   return result;
@@ -242,6 +263,65 @@ static void schedule_key_count_(int persist_index) {
     count.state = DEV3_CNT_FAILED;
     count.finished_epoch = dev3_clock_();
     dev3_keys_put_(count);
+  }
+}
+
+static void dev3_census_task_(void *) {
+  Dev3Census census;
+  Dev3CensusRow rows[DEV3_CENSUS_ROWS];
+  bool success = false;
+  if (dev3_lock_(portMAX_DELAY)) {
+    census.state = DEV3_CNT_RUNNING;
+    dev3_census_put_(census);
+    for (int i = 0; i < PERSIST_DEVICE_COUNT; ++i) rows[i].hash = device_id_hash_(PERSIST_DEVICE_IDS[i]);
+
+    nvs_handle_t handle;
+    const esp_err_t opened = nvs_open_from_partition(HISTORY_PARTITION_LABEL, HISTORY_NAMESPACE, NVS_READONLY, &handle);
+    if (opened == ESP_OK || opened == ESP_ERR_NVS_NOT_FOUND) {
+      int reads = 0;
+      nvs_iterator_t iterator = nullptr;
+      esp_err_t err = nvs_entry_find(HISTORY_PARTITION_LABEL, nullptr, NVS_TYPE_ANY, &iterator);
+      while (err == ESP_OK) {
+        nvs_entry_info_t entry;
+        if (nvs_entry_info(iterator, &entry) != ESP_OK) {
+          err = ESP_FAIL;
+          break;
+        }
+        dev3_census_key_(entry, census, rows);
+        maybe_yield_nvs_scan_(++reads);
+        err = nvs_entry_next(&iterator);
+      }
+      nvs_release_iterator(iterator);
+      success = err == ESP_ERR_NVS_NOT_FOUND;
+      if (opened == ESP_OK) {
+        if (success) {
+          for (int i = 0; i < PERSIST_DEVICE_COUNT + census.foreign; ++i) {
+            auto &row = rows[i];
+            maybe_yield_nvs_scan_(++reads);
+            row.v3 = dev3_census_owner_<DeviceWindowMeta>(handle, "m3", row.hash, DEV3_MAGIC, DEV3_VERSION);
+            maybe_yield_nvs_scan_(++reads);
+            row.ring = dev3_census_owner_<DeviceHistoryMeta>(handle, "dm", row.hash, DEV_HIST_MAGIC, DEV_HIST_VERSION);
+          }
+        }
+        nvs_close(handle);
+      }
+    }
+    dev3_unlock_();
+  }
+  if (!success) census = Dev3Census();
+  census.state = success ? DEV3_CNT_DONE : DEV3_CNT_FAILED;
+  census.finished_epoch = dev3_clock_();
+  census.stack_free = (uint32_t) (uxTaskGetStackHighWaterMark(nullptr) * sizeof(StackType_t));
+  dev3_census_put_(census, success ? rows : nullptr);
+  vTaskDelete(nullptr);
+}
+
+static void schedule_census_() {
+  if (xTaskCreate(dev3_census_task_, "hist_census", 8192, nullptr, 1, nullptr) != pdPASS) {
+    Dev3Census census;
+    census.state = DEV3_CNT_FAILED;
+    census.finished_epoch = dev3_clock_();
+    dev3_census_put_(census);
   }
 }
 

@@ -1,3 +1,5 @@
+#include "esp_random.h"
+
 static uint32_t find_partition_size_bytes_(const char *label,
                                            esp_partition_type_t type,
                                            esp_partition_subtype_t subtype) {
@@ -629,9 +631,15 @@ static bool dev3_import_reserved_() {
   return reserved;
 }
 
+static uint32_t dev3_session_seed_() {
+  const uint32_t seed = esp_random();
+  return seed == 0 ? 1 : seed;
+}
+
 static void dev3_import_open_(int persist_index, int metric_index, int row, uint32_t now_ms) {
+  const uint32_t seed = dev3_import_get_(nullptr, nullptr).session == 0 ? dev3_session_seed_() : 1;
   portENTER_CRITICAL(&g_dev_persist_status_mux);
-  const uint32_t next = g_dev3_import.session + 1;
+  const uint32_t next = g_dev3_import.session == 0 ? seed : g_dev3_import.session + 1;
   g_dev3_import = Dev3ImportStatus();
   g_dev3_import.session = next == 0 ? 1 : next;
   g_dev3_import.persist_index = (int16_t) persist_index;
@@ -812,6 +820,47 @@ static void dev3_keys_put_(const Dev3KeyCount &count) {
   portEXIT_CRITICAL(&g_dev_persist_status_mux);
 }
 
+static constexpr int DEV3_CENSUS_FOREIGN = 4;
+static constexpr int DEV3_CENSUS_ROWS = PERSIST_DEVICE_COUNT + DEV3_CENSUS_FOREIGN;
+
+struct Dev3CensusRow {
+  uint32_t hash = 0;
+  uint32_t d3 = 0, m3 = 0, ds = 0, dm = 0;
+  uint8_t v3 = 0, ring = 0;
+};
+
+struct Dev3Census {
+  uint32_t total = 0, old_meta = 0, old_seg = 0, m3_mig = 0;
+  uint32_t other = 0, other_ns = 0, foreign_over = 0;
+  uint32_t finished_epoch = 0, stack_free = 0;
+  uint8_t state = DEV3_CNT_NONE;
+  uint8_t foreign = 0;
+};
+
+static Dev3Census g_dev3_census;
+static Dev3CensusRow g_dev3_census_rows[DEV3_CENSUS_ROWS];
+
+static Dev3Census dev3_census_get_(Dev3CensusRow *rows = nullptr) {
+  portENTER_CRITICAL(&g_dev_persist_status_mux);
+  const Dev3Census census = g_dev3_census;
+  if (rows != nullptr && census.state == DEV3_CNT_DONE) {
+    std::memcpy(rows, g_dev3_census_rows, sizeof(g_dev3_census_rows));
+  }
+  portEXIT_CRITICAL(&g_dev_persist_status_mux);
+  return census;
+}
+
+static void dev3_census_put_(const Dev3Census &census, const Dev3CensusRow *rows = nullptr) {
+  portENTER_CRITICAL(&g_dev_persist_status_mux);
+  if (rows != nullptr) std::memcpy(g_dev3_census_rows, rows, sizeof(g_dev3_census_rows));
+  g_dev3_census = census;
+  portEXIT_CRITICAL(&g_dev_persist_status_mux);
+}
+
+static const char *dev3_owner_name_(uint8_t owner) {
+  return owner == 0 ? "none" : owner == 1 ? "own" : "refused";
+}
+
 static int dev3_persist_index_of_(const char *device_id) {
   if (device_id == nullptr || *device_id == '\0') return -1;
   for (int p = 0; p < PERSIST_DEVICE_COUNT; ++p) {
@@ -836,6 +885,66 @@ static int dev3_delete_key_class_(const char *key, const char *meta3) {
   }
   if (std::memcmp(key, "d3", 2) == 0) return 1;
   return std::memcmp(key, "ds", 2) == 0 ? 2 : 0;
+}
+
+static void dev3_census_key_(const nvs_entry_info_t &entry, Dev3Census &census, Dev3CensusRow *rows) {
+  ++census.total;
+  if (std::strcmp(entry.namespace_name, HISTORY_NAMESPACE) != 0) {
+    ++census.other_ns;
+    return;
+  }
+  const char *key = entry.key;
+  if (std::strcmp(key, "hist_meta") == 0) {
+    ++census.old_meta;
+    return;
+  }
+  if (std::strcmp(key, "m3_mig") == 0) {
+    ++census.m3_mig;
+    return;
+  }
+  const size_t length = std::strlen(key);
+  if (length == 7 && std::memcmp(key, "seg_", 4) == 0 && std::strspn(key + 4, "0123456789") == 3) {
+    ++census.old_seg;
+    return;
+  }
+  char meta_key[12] = {};
+  if (length >= 11 && key[2] == '_') std::memcpy(meta_key, key, 11);
+  const int kind = dev3_delete_key_class_(key, meta_key);
+  if (kind == 0 || std::strspn(meta_key + 3, "0123456789abcdef") != 8) {
+    ++census.other;
+    return;
+  }
+  const uint32_t hash = (uint32_t) std::strtoul(meta_key + 3, nullptr, 16);
+  const int used = PERSIST_DEVICE_COUNT + census.foreign;
+  int i = 0;
+  while (i < used && rows[i].hash != hash) ++i;
+  if (i == used) {
+    if (census.foreign == DEV3_CENSUS_FOREIGN) {
+      ++census.foreign_over;
+      return;
+    }
+    ++census.foreign;
+    rows[i].hash = hash;
+  }
+  switch (kind) {
+    case 1: ++rows[i].d3; break;
+    case 2: ++rows[i].ds; break;
+    case 3: ++rows[i].dm; break;
+    case 4: ++rows[i].m3; break;
+  }
+}
+
+template <typename Meta>
+static uint8_t dev3_census_owner_(nvs_handle_t handle, const char *kind, uint32_t hash, uint32_t magic, uint16_t version) {
+  char key[12];
+  snprintf(key, sizeof(key), "%s_%08x", kind, (unsigned) hash);
+  Meta meta;
+  size_t size = sizeof(meta);
+  const esp_err_t err = nvs_get_blob(handle, key, &meta, &size);
+  if (err == ESP_ERR_NVS_NOT_FOUND) return 0;
+  if (err != ESP_OK || size != sizeof(meta) || meta.magic != magic || meta.version != version) return 2;
+  meta.device_id[sizeof(meta.device_id) - 1] = '\0';
+  return device_id_hash_(meta.device_id) == hash ? 1 : 2;
 }
 
 template <typename Meta>
@@ -1607,6 +1716,12 @@ static const HistEntry *dev3_cursor_peek_(Dev3Cursor &cur) {
   return nullptr;
 }
 
+static constexpr uint32_t dev3_read_top_(uint32_t newest_window, uint32_t now) {
+  if (now < HISTORY_VALID_EPOCH_MIN) return newest_window;
+  const uint32_t limit = now / DEV3_WINDOW_SECONDS + DEV3_FUTURE_SECONDS / DEV3_WINDOW_SECONDS;
+  return newest_window < limit ? newest_window : limit;
+}
+
 // Read the device's v3 windows, followed by newer RAM points, in ascending epoch order.
 // The stream uses its own read-only handle and yields between reads. A changed store or an
 // NVS error aborts the stream so the client cannot mistake a partial export for a complete one.
@@ -1654,8 +1769,7 @@ static int dev_stream_history_(int device_index, int metric_index, uint32_t sinc
         if (loaded < 0) return false;   // an NVS error, or the meta of another device id (a collision of the hash)
         const uint32_t mark = dev3_layout_mark_(device_index);
         if (loaded == 1 && meta3.metric_count == PERSIST_METRIC_COUNTS[persist_index] && meta3.layout_mark == mark) {
-          const uint32_t top = (now != 0 ? now / DEV3_WINDOW_SECONDS : meta3.newest_window) +
-                               DEV3_FUTURE_SECONDS / DEV3_WINDOW_SECONDS;
+          const uint32_t top = dev3_read_top_(meta3.newest_window, now);
           uint32_t low = meta3.oldest_window;
           if (since_epoch / DEV3_WINDOW_SECONDS > low) low = since_epoch / DEV3_WINDOW_SECONDS;
           if (top >= DEV3_KEY_WINDOWS && low < top - DEV3_KEY_WINDOWS + 1) low = top - DEV3_KEY_WINDOWS + 1;

@@ -50,6 +50,7 @@
 #include <new>
 #include <string>
 #include <cctype>
+#include <sys/socket.h>
 
 
 #include "esphome/core/log.h"

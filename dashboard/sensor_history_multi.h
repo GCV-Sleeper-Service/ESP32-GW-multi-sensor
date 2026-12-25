@@ -50,6 +50,7 @@
 #include <new>
 #include <string>
 #include <cctype>
+#include <sys/socket.h>
 
 
 #include "esphome/core/log.h"
@@ -675,6 +676,8 @@ static_assert(p7_eventlog_selftest_(), "EventLog does not behave as v7.7.1.2 spe
 static_assert(sizeof(DeviceHistoryMeta) == 60, "DeviceHistoryMeta layout changed; recompute the retention budget");
 static_assert(sizeof(EventEntry) == 8, "EventEntry layout changed; recompute the retention budget");
 static_assert(sizeof(EventLog) == 168, "EventLog layout changed; recompute the retention budget");
+#include "esp_random.h"
+
 static uint32_t find_partition_size_bytes_(const char *label,
                                            esp_partition_type_t type,
                                            esp_partition_subtype_t subtype) {
@@ -1306,9 +1309,15 @@ static bool dev3_import_reserved_() {
   return reserved;
 }
 
+static uint32_t dev3_session_seed_() {
+  const uint32_t seed = esp_random();
+  return seed == 0 ? 1 : seed;
+}
+
 static void dev3_import_open_(int persist_index, int metric_index, int row, uint32_t now_ms) {
+  const uint32_t seed = dev3_import_get_(nullptr, nullptr).session == 0 ? dev3_session_seed_() : 1;
   portENTER_CRITICAL(&g_dev_persist_status_mux);
-  const uint32_t next = g_dev3_import.session + 1;
+  const uint32_t next = g_dev3_import.session == 0 ? seed : g_dev3_import.session + 1;
   g_dev3_import = Dev3ImportStatus();
   g_dev3_import.session = next == 0 ? 1 : next;
   g_dev3_import.persist_index = (int16_t) persist_index;
@@ -1489,6 +1498,47 @@ static void dev3_keys_put_(const Dev3KeyCount &count) {
   portEXIT_CRITICAL(&g_dev_persist_status_mux);
 }
 
+static constexpr int DEV3_CENSUS_FOREIGN = 4;
+static constexpr int DEV3_CENSUS_ROWS = PERSIST_DEVICE_COUNT + DEV3_CENSUS_FOREIGN;
+
+struct Dev3CensusRow {
+  uint32_t hash = 0;
+  uint32_t d3 = 0, m3 = 0, ds = 0, dm = 0;
+  uint8_t v3 = 0, ring = 0;
+};
+
+struct Dev3Census {
+  uint32_t total = 0, old_meta = 0, old_seg = 0, m3_mig = 0;
+  uint32_t other = 0, other_ns = 0, foreign_over = 0;
+  uint32_t finished_epoch = 0, stack_free = 0;
+  uint8_t state = DEV3_CNT_NONE;
+  uint8_t foreign = 0;
+};
+
+static Dev3Census g_dev3_census;
+static Dev3CensusRow g_dev3_census_rows[DEV3_CENSUS_ROWS];
+
+static Dev3Census dev3_census_get_(Dev3CensusRow *rows = nullptr) {
+  portENTER_CRITICAL(&g_dev_persist_status_mux);
+  const Dev3Census census = g_dev3_census;
+  if (rows != nullptr && census.state == DEV3_CNT_DONE) {
+    std::memcpy(rows, g_dev3_census_rows, sizeof(g_dev3_census_rows));
+  }
+  portEXIT_CRITICAL(&g_dev_persist_status_mux);
+  return census;
+}
+
+static void dev3_census_put_(const Dev3Census &census, const Dev3CensusRow *rows = nullptr) {
+  portENTER_CRITICAL(&g_dev_persist_status_mux);
+  if (rows != nullptr) std::memcpy(g_dev3_census_rows, rows, sizeof(g_dev3_census_rows));
+  g_dev3_census = census;
+  portEXIT_CRITICAL(&g_dev_persist_status_mux);
+}
+
+static const char *dev3_owner_name_(uint8_t owner) {
+  return owner == 0 ? "none" : owner == 1 ? "own" : "refused";
+}
+
 static int dev3_persist_index_of_(const char *device_id) {
   if (device_id == nullptr || *device_id == '\0') return -1;
   for (int p = 0; p < PERSIST_DEVICE_COUNT; ++p) {
@@ -1513,6 +1563,66 @@ static int dev3_delete_key_class_(const char *key, const char *meta3) {
   }
   if (std::memcmp(key, "d3", 2) == 0) return 1;
   return std::memcmp(key, "ds", 2) == 0 ? 2 : 0;
+}
+
+static void dev3_census_key_(const nvs_entry_info_t &entry, Dev3Census &census, Dev3CensusRow *rows) {
+  ++census.total;
+  if (std::strcmp(entry.namespace_name, HISTORY_NAMESPACE) != 0) {
+    ++census.other_ns;
+    return;
+  }
+  const char *key = entry.key;
+  if (std::strcmp(key, "hist_meta") == 0) {
+    ++census.old_meta;
+    return;
+  }
+  if (std::strcmp(key, "m3_mig") == 0) {
+    ++census.m3_mig;
+    return;
+  }
+  const size_t length = std::strlen(key);
+  if (length == 7 && std::memcmp(key, "seg_", 4) == 0 && std::strspn(key + 4, "0123456789") == 3) {
+    ++census.old_seg;
+    return;
+  }
+  char meta_key[12] = {};
+  if (length >= 11 && key[2] == '_') std::memcpy(meta_key, key, 11);
+  const int kind = dev3_delete_key_class_(key, meta_key);
+  if (kind == 0 || std::strspn(meta_key + 3, "0123456789abcdef") != 8) {
+    ++census.other;
+    return;
+  }
+  const uint32_t hash = (uint32_t) std::strtoul(meta_key + 3, nullptr, 16);
+  const int used = PERSIST_DEVICE_COUNT + census.foreign;
+  int i = 0;
+  while (i < used && rows[i].hash != hash) ++i;
+  if (i == used) {
+    if (census.foreign == DEV3_CENSUS_FOREIGN) {
+      ++census.foreign_over;
+      return;
+    }
+    ++census.foreign;
+    rows[i].hash = hash;
+  }
+  switch (kind) {
+    case 1: ++rows[i].d3; break;
+    case 2: ++rows[i].ds; break;
+    case 3: ++rows[i].dm; break;
+    case 4: ++rows[i].m3; break;
+  }
+}
+
+template <typename Meta>
+static uint8_t dev3_census_owner_(nvs_handle_t handle, const char *kind, uint32_t hash, uint32_t magic, uint16_t version) {
+  char key[12];
+  snprintf(key, sizeof(key), "%s_%08x", kind, (unsigned) hash);
+  Meta meta;
+  size_t size = sizeof(meta);
+  const esp_err_t err = nvs_get_blob(handle, key, &meta, &size);
+  if (err == ESP_ERR_NVS_NOT_FOUND) return 0;
+  if (err != ESP_OK || size != sizeof(meta) || meta.magic != magic || meta.version != version) return 2;
+  meta.device_id[sizeof(meta.device_id) - 1] = '\0';
+  return device_id_hash_(meta.device_id) == hash ? 1 : 2;
 }
 
 template <typename Meta>
@@ -2284,6 +2394,12 @@ static const HistEntry *dev3_cursor_peek_(Dev3Cursor &cur) {
   return nullptr;
 }
 
+static constexpr uint32_t dev3_read_top_(uint32_t newest_window, uint32_t now) {
+  if (now < HISTORY_VALID_EPOCH_MIN) return newest_window;
+  const uint32_t limit = now / DEV3_WINDOW_SECONDS + DEV3_FUTURE_SECONDS / DEV3_WINDOW_SECONDS;
+  return newest_window < limit ? newest_window : limit;
+}
+
 // Read the device's v3 windows, followed by newer RAM points, in ascending epoch order.
 // The stream uses its own read-only handle and yields between reads. A changed store or an
 // NVS error aborts the stream so the client cannot mistake a partial export for a complete one.
@@ -2331,8 +2447,7 @@ static int dev_stream_history_(int device_index, int metric_index, uint32_t sinc
         if (loaded < 0) return false;   // an NVS error, or the meta of another device id (a collision of the hash)
         const uint32_t mark = dev3_layout_mark_(device_index);
         if (loaded == 1 && meta3.metric_count == PERSIST_METRIC_COUNTS[persist_index] && meta3.layout_mark == mark) {
-          const uint32_t top = (now != 0 ? now / DEV3_WINDOW_SECONDS : meta3.newest_window) +
-                               DEV3_FUTURE_SECONDS / DEV3_WINDOW_SECONDS;
+          const uint32_t top = dev3_read_top_(meta3.newest_window, now);
           uint32_t low = meta3.oldest_window;
           if (since_epoch / DEV3_WINDOW_SECONDS > low) low = since_epoch / DEV3_WINDOW_SECONDS;
           if (top >= DEV3_KEY_WINDOWS && low < top - DEV3_KEY_WINDOWS + 1) low = top - DEV3_KEY_WINDOWS + 1;
@@ -2653,19 +2768,40 @@ static bool dev3_count_active_(uint8_t state) {
   return state == DEV3_CNT_SCHEDULED || state == DEV3_CNT_RUNNING;
 }
 
+static bool dev3_count_busy_() {
+  return dev3_count_active_(dev3_keys_get_().state) || dev3_count_active_(dev3_census_get_().state);
+}
+
 static uint8_t dev3_count_admit_(int persist_index) {
-  if (dev3_count_active_(dev3_keys_get_().state)) return DEV3_COUNT_BUSY;
+  if (dev3_count_busy_()) return DEV3_COUNT_BUSY;
   if (!dev3_lock_(0)) return DEV3_COUNT_LOCKED;
   uint8_t result = DEV3_COUNT_OK;
   if (dev3_import_reserved_() || dev3_delete_reserved_()) {
     result = DEV3_COUNT_LOCKED;
-  } else if (dev3_count_active_(dev3_keys_get_().state)) {
+  } else if (dev3_count_busy_()) {
     result = DEV3_COUNT_BUSY;
   } else {
     Dev3KeyCount count;
     count.persist_index = persist_index;
     count.state = DEV3_CNT_SCHEDULED;
     dev3_keys_put_(count);
+  }
+  dev3_unlock_();
+  return result;
+}
+
+static uint8_t dev3_census_admit_() {
+  if (dev3_count_busy_()) return DEV3_COUNT_BUSY;
+  if (!dev3_lock_(0)) return DEV3_COUNT_LOCKED;
+  uint8_t result = DEV3_COUNT_OK;
+  if (dev3_import_reserved_() || dev3_delete_reserved_()) {
+    result = DEV3_COUNT_LOCKED;
+  } else if (dev3_count_busy_()) {
+    result = DEV3_COUNT_BUSY;
+  } else {
+    Dev3Census census;
+    census.state = DEV3_CNT_SCHEDULED;
+    dev3_census_put_(census);
   }
   dev3_unlock_();
   return result;
@@ -2721,6 +2857,65 @@ static void schedule_key_count_(int persist_index) {
     count.state = DEV3_CNT_FAILED;
     count.finished_epoch = dev3_clock_();
     dev3_keys_put_(count);
+  }
+}
+
+static void dev3_census_task_(void *) {
+  Dev3Census census;
+  Dev3CensusRow rows[DEV3_CENSUS_ROWS];
+  bool success = false;
+  if (dev3_lock_(portMAX_DELAY)) {
+    census.state = DEV3_CNT_RUNNING;
+    dev3_census_put_(census);
+    for (int i = 0; i < PERSIST_DEVICE_COUNT; ++i) rows[i].hash = device_id_hash_(PERSIST_DEVICE_IDS[i]);
+
+    nvs_handle_t handle;
+    const esp_err_t opened = nvs_open_from_partition(HISTORY_PARTITION_LABEL, HISTORY_NAMESPACE, NVS_READONLY, &handle);
+    if (opened == ESP_OK || opened == ESP_ERR_NVS_NOT_FOUND) {
+      int reads = 0;
+      nvs_iterator_t iterator = nullptr;
+      esp_err_t err = nvs_entry_find(HISTORY_PARTITION_LABEL, nullptr, NVS_TYPE_ANY, &iterator);
+      while (err == ESP_OK) {
+        nvs_entry_info_t entry;
+        if (nvs_entry_info(iterator, &entry) != ESP_OK) {
+          err = ESP_FAIL;
+          break;
+        }
+        dev3_census_key_(entry, census, rows);
+        maybe_yield_nvs_scan_(++reads);
+        err = nvs_entry_next(&iterator);
+      }
+      nvs_release_iterator(iterator);
+      success = err == ESP_ERR_NVS_NOT_FOUND;
+      if (opened == ESP_OK) {
+        if (success) {
+          for (int i = 0; i < PERSIST_DEVICE_COUNT + census.foreign; ++i) {
+            auto &row = rows[i];
+            maybe_yield_nvs_scan_(++reads);
+            row.v3 = dev3_census_owner_<DeviceWindowMeta>(handle, "m3", row.hash, DEV3_MAGIC, DEV3_VERSION);
+            maybe_yield_nvs_scan_(++reads);
+            row.ring = dev3_census_owner_<DeviceHistoryMeta>(handle, "dm", row.hash, DEV_HIST_MAGIC, DEV_HIST_VERSION);
+          }
+        }
+        nvs_close(handle);
+      }
+    }
+    dev3_unlock_();
+  }
+  if (!success) census = Dev3Census();
+  census.state = success ? DEV3_CNT_DONE : DEV3_CNT_FAILED;
+  census.finished_epoch = dev3_clock_();
+  census.stack_free = (uint32_t) (uxTaskGetStackHighWaterMark(nullptr) * sizeof(StackType_t));
+  dev3_census_put_(census, success ? rows : nullptr);
+  vTaskDelete(nullptr);
+}
+
+static void schedule_census_() {
+  if (xTaskCreate(dev3_census_task_, "hist_census", 8192, nullptr, 1, nullptr) != pdPASS) {
+    Dev3Census census;
+    census.state = DEV3_CNT_FAILED;
+    census.finished_epoch = dev3_clock_();
+    dev3_census_put_(census);
   }
 }
 
@@ -4601,14 +4796,19 @@ class HistoryWebHandler : public AsyncWebHandler {
 
   static void finalize_chunked_response_(httpd_req_t *req, const char *context,
                                          esp_err_t prior_err = ESP_OK) {
-    esp_err_t err = httpd_resp_send_chunk(req, nullptr, 0);
-    if (err != ESP_OK) {
-      if (prior_err == ESP_ERR_HTTPD_RESP_SEND && err == ESP_ERR_HTTPD_RESP_SEND) {
-        ESP_LOGD(TAG, "%s final chunk skipped after client disconnect", context);
-      } else {
-        ESP_LOGW(TAG, "%s final chunk failed: %s",
-                 context, esp_err_to_name(err));
+    if (prior_err != ESP_OK) {
+      ESP_LOGW(TAG, "%s stream stopped: %s", context, esp_err_to_name(prior_err));
+      const int fd = httpd_req_to_sockfd(req);
+      const esp_err_t closed = httpd_sess_trigger_close(req->handle, fd);
+      if (closed != ESP_OK) {
+        ESP_LOGW(TAG, "%s connection close failed: %s", context, esp_err_to_name(closed));
+        shutdown(fd, SHUT_RDWR);
       }
+      return;
+    }
+    const esp_err_t err = httpd_resp_send_chunk(req, nullptr, 0);
+    if (err != ESP_OK) {
+      ESP_LOGW(TAG, "%s final chunk failed: %s", context, esp_err_to_name(err));
     }
   }
 
@@ -4700,22 +4900,10 @@ class HistoryWebHandler : public AsyncWebHandler {
       return out.error == ESP_OK;
     };
     const int sent = dev_stream_history_(dev_idx, metric_idx, since_epoch, ram_only, sink, &stream);
-    if (sent < 0 && stream.error == ESP_OK) {
-      // The reader stopped on an NVS error or on a store that changed: the connection ends without the last chunk, so
-      // that the client sees an incomplete response and not a shorter history.
-      ESP_LOGW(TAG, "V2 history stream stopped: an NVS read failed or the store changed");
-      httpd_sess_trigger_close(raw_req->handle, httpd_req_to_sockfd(raw_req));
-      return;
-    }
     esp_err_t err = stream.error;
     if (sent >= 0) err = flush_chunk_buffer_(raw_req, stream.buffer, &stream.pos);
-    if (err != ESP_OK) {
-      ESP_LOGW(TAG, "V2 history chunked send failed: %s", esp_err_to_name(err));
-      finalize_chunked_response_(raw_req, "V2 history", err);
-      return;
-    }
-
-    finalize_chunked_response_(raw_req, "V2 history");
+    else if (err == ESP_OK) err = ESP_FAIL;
+    finalize_chunked_response_(raw_req, "V2 history", err);
   }
 
   void handle_api_ingest_(AsyncWebServerRequest *request) const {
@@ -4972,9 +5160,26 @@ class HistoryWebHandler : public AsyncWebHandler {
     schedule_key_count_(p);
   }
 
+  void handle_census_(AsyncWebServerRequest *request) const {
+    if (!authenticate_management_(request)) return;
+    switch (dev3_census_admit_()) {
+      case DEV3_COUNT_LOCKED: send_json_error_(request, 409, "History store busy", 30); return;
+      case DEV3_COUNT_BUSY: send_json_error_(request, 409, "Count in progress"); return;
+      default: break;
+    }
+    auto *resp = request->beginResponse(202, "application/json", std::string("{\"ok\":true,\"state\":\"scheduled\"}"));
+    add_common_headers_(resp);
+    request->send(resp);
+    schedule_census_();
+  }
+
   void handle_storage_stats_(AsyncWebServerRequest *request) const {
     if (request->hasParam("keys")) {
       handle_device_key_count_(request, request->getParam("keys")->value());
+      return;
+    }
+    if (request->hasParam("census")) {
+      handle_census_(request);
       return;
     }
     uint32_t nvs_size = find_partition_size_bytes_(
@@ -5081,9 +5286,40 @@ class HistoryWebHandler : public AsyncWebHandler {
              dev3_count_state_name_(keys.state), counted >= 0 && counted < PERSIST_DEVICE_COUNT ? PERSIST_DEVICE_IDS[counted] : "",
              (unsigned) keys.d3, (unsigned) keys.ds, (unsigned) keys.dm, (unsigned) keys.m3);
     append(num);
-    snprintf(num, sizeof(num), "\"total\":%u,\"finished\":%u,\"stack_free\":%u},\"devices\":[",
+    snprintf(num, sizeof(num), "\"total\":%u,\"finished\":%u,\"stack_free\":%u},",
              (unsigned) (keys.d3 + keys.ds + keys.dm + keys.m3), (unsigned) keys.finished_epoch, (unsigned) keys.stack_free);
     append(num);
+    Dev3CensusRow rows[DEV3_CENSUS_ROWS];
+    const Dev3Census census = dev3_census_get_(rows);
+    snprintf(num, sizeof(num), "\"census\":{\"state\":\"%s\",\"total\":%u,\"old_meta\":%u,\"old_seg\":%u,\"m3_mig\":%u,",
+             dev3_count_state_name_(census.state), (unsigned) census.total, (unsigned) census.old_meta,
+             (unsigned) census.old_seg, (unsigned) census.m3_mig);
+    append(num);
+    snprintf(num, sizeof(num), "\"other\":%u,\"other_ns\":%u,\"foreign_over\":%u,\"finished\":%u,\"stack_free\":%u,\"devices\":[",
+             (unsigned) census.other, (unsigned) census.other_ns, (unsigned) census.foreign_over,
+             (unsigned) census.finished_epoch, (unsigned) census.stack_free);
+    append(num);
+    const auto append_census_row = [&](int i, int first) {
+      const auto &row = rows[i];
+      if (i < PERSIST_DEVICE_COUNT) {
+        snprintf(num, sizeof(num), "%s{\"id\":\"%s\"", i == first ? "" : ",", PERSIST_DEVICE_IDS[i]);
+      } else {
+        snprintf(num, sizeof(num), "%s{\"hash\":\"%08x\"", i == first ? "" : ",", (unsigned) row.hash);
+      }
+      append(num);
+      snprintf(num, sizeof(num), ",\"d3\":%u,\"m3\":%u,\"ds\":%u,\"dm\":%u,\"v3\":\"%s\",\"ring\":\"%s\"}",
+               (unsigned) row.d3, (unsigned) row.m3, (unsigned) row.ds, (unsigned) row.dm,
+               dev3_owner_name_(row.v3), dev3_owner_name_(row.ring));
+      append(num);
+    };
+    if (census.state == DEV3_CNT_DONE) {
+      for (int i = 0; i < PERSIST_DEVICE_COUNT; ++i) append_census_row(i, 0);
+    }
+    append("],\"foreign\":[");
+    if (census.state == DEV3_CNT_DONE) {
+      for (int i = PERSIST_DEVICE_COUNT; i < PERSIST_DEVICE_COUNT + census.foreign; ++i) append_census_row(i, PERSIST_DEVICE_COUNT);
+    }
+    append("]},\"devices\":[");
     for (int i = 0; i < PERSIST_DEVICE_COUNT; i++) {
       const Dev3Status st = dev3_status_get_(i);
       snprintf(num, sizeof(num),
@@ -5275,22 +5511,10 @@ class HistoryWebHandler : public AsyncWebHandler {
       return out.error == ESP_OK;
     };
     const int sent = dev_stream_history_(sensor_idx, metric_idx, 0, false, sink, &stream);
-    if (sent < 0 && stream.error == ESP_OK) {
-      // The reader stopped on an NVS error or on a store that changed: the connection ends without the last chunk, so
-      // that the client sees an incomplete response and not a shorter history.
-      ESP_LOGW(TAG, "History stream stopped: an NVS read failed or the store changed");
-      httpd_sess_trigger_close(raw_req->handle, httpd_req_to_sockfd(raw_req));
-      return;
-    }
     esp_err_t err = stream.error;
     if (sent >= 0) err = flush_chunk_buffer_(raw_req, stream.buffer, &stream.pos);
-    if (err != ESP_OK) {
-      ESP_LOGW(TAG, "History chunked send failed: %s", esp_err_to_name(err));
-      finalize_chunked_response_(raw_req, "History stream", err);
-      return;
-    }
-
-    finalize_chunked_response_(raw_req, "History stream");
+    else if (err == ESP_OK) err = ESP_FAIL;
+    finalize_chunked_response_(raw_req, "History stream", err);
   }
 
 #if AGGREGATOR_ENABLED

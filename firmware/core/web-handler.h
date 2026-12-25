@@ -529,14 +529,19 @@ class HistoryWebHandler : public AsyncWebHandler {
 
   static void finalize_chunked_response_(httpd_req_t *req, const char *context,
                                          esp_err_t prior_err = ESP_OK) {
-    esp_err_t err = httpd_resp_send_chunk(req, nullptr, 0);
-    if (err != ESP_OK) {
-      if (prior_err == ESP_ERR_HTTPD_RESP_SEND && err == ESP_ERR_HTTPD_RESP_SEND) {
-        ESP_LOGD(TAG, "%s final chunk skipped after client disconnect", context);
-      } else {
-        ESP_LOGW(TAG, "%s final chunk failed: %s",
-                 context, esp_err_to_name(err));
+    if (prior_err != ESP_OK) {
+      ESP_LOGW(TAG, "%s stream stopped: %s", context, esp_err_to_name(prior_err));
+      const int fd = httpd_req_to_sockfd(req);
+      const esp_err_t closed = httpd_sess_trigger_close(req->handle, fd);
+      if (closed != ESP_OK) {
+        ESP_LOGW(TAG, "%s connection close failed: %s", context, esp_err_to_name(closed));
+        shutdown(fd, SHUT_RDWR);
       }
+      return;
+    }
+    const esp_err_t err = httpd_resp_send_chunk(req, nullptr, 0);
+    if (err != ESP_OK) {
+      ESP_LOGW(TAG, "%s final chunk failed: %s", context, esp_err_to_name(err));
     }
   }
 
@@ -628,22 +633,10 @@ class HistoryWebHandler : public AsyncWebHandler {
       return out.error == ESP_OK;
     };
     const int sent = dev_stream_history_(dev_idx, metric_idx, since_epoch, ram_only, sink, &stream);
-    if (sent < 0 && stream.error == ESP_OK) {
-      // The reader stopped on an NVS error or on a store that changed: the connection ends without the last chunk, so
-      // that the client sees an incomplete response and not a shorter history.
-      ESP_LOGW(TAG, "V2 history stream stopped: an NVS read failed or the store changed");
-      httpd_sess_trigger_close(raw_req->handle, httpd_req_to_sockfd(raw_req));
-      return;
-    }
     esp_err_t err = stream.error;
     if (sent >= 0) err = flush_chunk_buffer_(raw_req, stream.buffer, &stream.pos);
-    if (err != ESP_OK) {
-      ESP_LOGW(TAG, "V2 history chunked send failed: %s", esp_err_to_name(err));
-      finalize_chunked_response_(raw_req, "V2 history", err);
-      return;
-    }
-
-    finalize_chunked_response_(raw_req, "V2 history");
+    else if (err == ESP_OK) err = ESP_FAIL;
+    finalize_chunked_response_(raw_req, "V2 history", err);
   }
 
   void handle_api_ingest_(AsyncWebServerRequest *request) const {
@@ -900,9 +893,26 @@ class HistoryWebHandler : public AsyncWebHandler {
     schedule_key_count_(p);
   }
 
+  void handle_census_(AsyncWebServerRequest *request) const {
+    if (!authenticate_management_(request)) return;
+    switch (dev3_census_admit_()) {
+      case DEV3_COUNT_LOCKED: send_json_error_(request, 409, "History store busy", 30); return;
+      case DEV3_COUNT_BUSY: send_json_error_(request, 409, "Count in progress"); return;
+      default: break;
+    }
+    auto *resp = request->beginResponse(202, "application/json", std::string("{\"ok\":true,\"state\":\"scheduled\"}"));
+    add_common_headers_(resp);
+    request->send(resp);
+    schedule_census_();
+  }
+
   void handle_storage_stats_(AsyncWebServerRequest *request) const {
     if (request->hasParam("keys")) {
       handle_device_key_count_(request, request->getParam("keys")->value());
+      return;
+    }
+    if (request->hasParam("census")) {
+      handle_census_(request);
       return;
     }
     uint32_t nvs_size = find_partition_size_bytes_(
@@ -1009,9 +1019,40 @@ class HistoryWebHandler : public AsyncWebHandler {
              dev3_count_state_name_(keys.state), counted >= 0 && counted < PERSIST_DEVICE_COUNT ? PERSIST_DEVICE_IDS[counted] : "",
              (unsigned) keys.d3, (unsigned) keys.ds, (unsigned) keys.dm, (unsigned) keys.m3);
     append(num);
-    snprintf(num, sizeof(num), "\"total\":%u,\"finished\":%u,\"stack_free\":%u},\"devices\":[",
+    snprintf(num, sizeof(num), "\"total\":%u,\"finished\":%u,\"stack_free\":%u},",
              (unsigned) (keys.d3 + keys.ds + keys.dm + keys.m3), (unsigned) keys.finished_epoch, (unsigned) keys.stack_free);
     append(num);
+    Dev3CensusRow rows[DEV3_CENSUS_ROWS];
+    const Dev3Census census = dev3_census_get_(rows);
+    snprintf(num, sizeof(num), "\"census\":{\"state\":\"%s\",\"total\":%u,\"old_meta\":%u,\"old_seg\":%u,\"m3_mig\":%u,",
+             dev3_count_state_name_(census.state), (unsigned) census.total, (unsigned) census.old_meta,
+             (unsigned) census.old_seg, (unsigned) census.m3_mig);
+    append(num);
+    snprintf(num, sizeof(num), "\"other\":%u,\"other_ns\":%u,\"foreign_over\":%u,\"finished\":%u,\"stack_free\":%u,\"devices\":[",
+             (unsigned) census.other, (unsigned) census.other_ns, (unsigned) census.foreign_over,
+             (unsigned) census.finished_epoch, (unsigned) census.stack_free);
+    append(num);
+    const auto append_census_row = [&](int i, int first) {
+      const auto &row = rows[i];
+      if (i < PERSIST_DEVICE_COUNT) {
+        snprintf(num, sizeof(num), "%s{\"id\":\"%s\"", i == first ? "" : ",", PERSIST_DEVICE_IDS[i]);
+      } else {
+        snprintf(num, sizeof(num), "%s{\"hash\":\"%08x\"", i == first ? "" : ",", (unsigned) row.hash);
+      }
+      append(num);
+      snprintf(num, sizeof(num), ",\"d3\":%u,\"m3\":%u,\"ds\":%u,\"dm\":%u,\"v3\":\"%s\",\"ring\":\"%s\"}",
+               (unsigned) row.d3, (unsigned) row.m3, (unsigned) row.ds, (unsigned) row.dm,
+               dev3_owner_name_(row.v3), dev3_owner_name_(row.ring));
+      append(num);
+    };
+    if (census.state == DEV3_CNT_DONE) {
+      for (int i = 0; i < PERSIST_DEVICE_COUNT; ++i) append_census_row(i, 0);
+    }
+    append("],\"foreign\":[");
+    if (census.state == DEV3_CNT_DONE) {
+      for (int i = PERSIST_DEVICE_COUNT; i < PERSIST_DEVICE_COUNT + census.foreign; ++i) append_census_row(i, PERSIST_DEVICE_COUNT);
+    }
+    append("]},\"devices\":[");
     for (int i = 0; i < PERSIST_DEVICE_COUNT; i++) {
       const Dev3Status st = dev3_status_get_(i);
       snprintf(num, sizeof(num),
@@ -1203,22 +1244,10 @@ class HistoryWebHandler : public AsyncWebHandler {
       return out.error == ESP_OK;
     };
     const int sent = dev_stream_history_(sensor_idx, metric_idx, 0, false, sink, &stream);
-    if (sent < 0 && stream.error == ESP_OK) {
-      // The reader stopped on an NVS error or on a store that changed: the connection ends without the last chunk, so
-      // that the client sees an incomplete response and not a shorter history.
-      ESP_LOGW(TAG, "History stream stopped: an NVS read failed or the store changed");
-      httpd_sess_trigger_close(raw_req->handle, httpd_req_to_sockfd(raw_req));
-      return;
-    }
     esp_err_t err = stream.error;
     if (sent >= 0) err = flush_chunk_buffer_(raw_req, stream.buffer, &stream.pos);
-    if (err != ESP_OK) {
-      ESP_LOGW(TAG, "History chunked send failed: %s", esp_err_to_name(err));
-      finalize_chunked_response_(raw_req, "History stream", err);
-      return;
-    }
-
-    finalize_chunked_response_(raw_req, "History stream");
+    else if (err == ESP_OK) err = ESP_FAIL;
+    finalize_chunked_response_(raw_req, "History stream", err);
   }
 
 #if AGGREGATOR_ENABLED
