@@ -155,7 +155,6 @@ function applyStorageStats(data) {
   set('st-store', v3
     ? 'v3: ' + v3.window_hours + ' h windows, ' + v3.points_per_window + ' points per metric'
     : 'unavailable');
-  set('st-migration', (v3 && v3.migration && v3.migration.state) || 'unavailable');
   renderStorageDevices(data.persist_v3);
   if (statusEl) {
     statusEl.textContent = ns.available ? '' : 'Live NVS entry statistics are unavailable on this build.';

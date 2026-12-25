@@ -9,18 +9,10 @@ static const char *const TAG = "history";
 #define HISTORY_INTERVAL_MINUTES 15
 #endif
 
-#ifndef PERSIST_DAYS
-#define PERSIST_DAYS 45
-#endif
-
 static_assert(HISTORY_INTERVAL_MINUTES == 15,
               "This implementation assumes 15-minute buckets.");
 static constexpr int HISTORY_POINTS_PER_SERIES =
     (HISTORY_HOURS * 60) / HISTORY_INTERVAL_MINUTES;
-static constexpr uint32_t HISTORY_META_MAGIC = 0x48535636UL;      // "HSV6"
-static constexpr uint16_t HISTORY_META_VERSION = 1;
-static constexpr int HISTORY_SERIES_TEMP = 0;
-static constexpr int HISTORY_SERIES_HUM = 1;
 static constexpr uint32_t AUTH_FAILURE_DELAY_MS = 900;
 static constexpr uint32_t AUTH_LOCKOUT_MS = 30000;
 static constexpr uint8_t AUTH_MAX_FAILURES = 3;
@@ -419,28 +411,8 @@ static constexpr PersistPriority PERSIST_PRIORITIES[PERSIST_DEVICE_ARRAY_LEN] = 
 // ═══════════════════════════════════════════════════════════════════
 
 // ═══════════════════════════════════════════════════════════════════
-// Hourly NVS segment model
-//   24h RAM ring buffers remain the live working set.
-//   Flash persistence stores 1-hour segments (4 averaged points)
-//   once per hour at :10 in a dedicated 'history' NVS partition.
-//   This supports long retention without crowding the shared default NVS.
+// Dedicated NVS partition for history.
 // ═══════════════════════════════════════════════════════════════════
-
-#ifndef PERSIST_SEGMENT_HOURS
-#define PERSIST_SEGMENT_HOURS 1
-#endif
-
-static_assert((PERSIST_SEGMENT_HOURS * 60) % HISTORY_INTERVAL_MINUTES == 0,
-              "Persist segment must align to averaging interval");
-static_assert(24 % PERSIST_SEGMENT_HOURS == 0,
-              "Persist segment must divide 24 hours evenly");
-
-static constexpr int PERSIST_POINTS_PER_SEGMENT =
-    (PERSIST_SEGMENT_HOURS * 60) / HISTORY_INTERVAL_MINUTES;
-static constexpr int RAM_SEGMENTS =
-    HISTORY_POINTS_PER_SERIES / PERSIST_POINTS_PER_SEGMENT;
-static constexpr int PERSIST_SLOTS =
-    PERSIST_DAYS * (24 / PERSIST_SEGMENT_HOURS);
 
 static const char *const HISTORY_NAMESPACE = "histv631";
 // Namespace intentionally preserved from v6.3.1 so retained history survives
@@ -448,15 +420,11 @@ static const char *const HISTORY_NAMESPACE = "histv631";
 static const char *const HISTORY_PARTITION_LABEL = "history";
 
 // ═══════════════════════════════════════════════════════════════════
-// Phase 7 — per-device persistence model (v7.7.1.2, PLAN-044)
-//   Defined here; no runtime code uses it until a later Phase 7 step.
-//   Every persisted struct is plain data with explicit reserved fields,
-//   so that its layout has no implicit padding.
+// v2 ring metadata retained for ownership checks when deleting a device.
 // ═══════════════════════════════════════════════════════════════════
 
 static constexpr uint32_t DEV_HIST_MAGIC = 0x44485632UL;  // "DHV2"
 static constexpr uint16_t DEV_HIST_VERSION = 1;
-static constexpr int MAX_PERSIST_METRICS = 6;
 static constexpr int DEVICE_ID_MAX_LEN = 32;    // the manifest allows ids of up to 32 characters
 static constexpr int MAX_DEVICE_SLOTS = 4096;   // three hex digits of the segment key
 
@@ -474,25 +442,6 @@ struct DeviceHistoryMeta {
   uint32_t last_persist_epoch = 0;     // epoch of the last persist
   char device_id[DEVICE_ID_MAX_LEN + 1] = {};  // NUL-terminated; detects hash collisions
   uint8_t reserved_tail[3] = {};
-};
-
-// The header of one segment blob.
-struct DeviceSegmentHeader {
-  uint32_t magic = DEV_HIST_MAGIC;
-  uint16_t version = DEV_HIST_VERSION;
-  uint16_t metric_count = 0;           // populated metrics in this blob
-  uint16_t points_per_segment = 0;
-  uint16_t reserved = 0;
-  uint32_t saved_at_epoch = 0;
-  uint32_t first_epoch = 0;
-  uint32_t last_epoch = 0;
-};
-
-// One blob per device per hour; metric positions follow the manifest order.
-struct DeviceSegment {
-  DeviceSegmentHeader header;
-  uint16_t counts[MAX_PERSIST_METRICS] = {};
-  HistEntry data[MAX_PERSIST_METRICS][PERSIST_POINTS_PER_SEGMENT] = {};
 };
 
 // ═══════════════════════════════════════════════════════════════════
@@ -540,28 +489,10 @@ struct DeviceWindowMeta {
   uint8_t reserved_tail[3] = {};
 };
 
-// One blob, m3_mig: the state and the counters of the migration to v3.
-struct MigrationState {
-  uint32_t magic = DEV3_MAGIC;
-  uint16_t version = DEV3_VERSION;
-  uint16_t state = 0;                  // DEV3_MIG_RUNNING or DEV3_MIG_DONE
-  uint32_t started_epoch = 0;
-  uint32_t finished_epoch = 0;
-  uint32_t old_segments = 0;           // old segments converted
-  uint32_t old_unreadable = 0;         // old segments that the old engine could not load: erased, not converted
-  uint32_t no_room = 0;                // batches that stopped the run because not even one old segment had room
-  uint32_t occupied = 0;               // what stopped the last run: windows whose key holds another window
-  uint32_t points = 0;                 // points written to v3: new, or of another value
-  uint32_t dropped = 0;                // what stopped the last run: points that a full row refused or without a row in v3
-  uint32_t invalid = 0;                // what stopped the last run: points before 2024 or more than a day ahead of the clock
-  uint32_t span = 0;                   // points that the span limit refused in the last run
-};
-
 static_assert(sizeof(HistEntry) == 8, "a point is an epoch and a value");
 static_assert(sizeof(DeviceWindowHeader) == 28, "the header of a window blob");
 static_assert(sizeof(DeviceWindow) == 412, "a window blob: 28 bytes and 2 rows of 24 points");
 static_assert(sizeof(DeviceWindowMeta) == 56, "the meta of a device's windows");
-static_assert(sizeof(MigrationState) == 48, "the state of the migration");
 static_assert(DEV3_POINTS * 900 == (int) DEV3_WINDOW_SECONDS, "24 points of 15 minutes fill a window");
 static_assert(DEV3_KEY_WINDOWS == (uint32_t) MAX_DEVICE_SLOTS, "the window key has the three hex digits of the segment key");
 
@@ -654,7 +585,5 @@ static constexpr bool p7_eventlog_selftest_() {
 }
 static_assert(p7_eventlog_selftest_(), "EventLog does not behave as v7.7.1.2 specifies");
 static_assert(sizeof(DeviceHistoryMeta) == 60, "DeviceHistoryMeta layout changed; recompute the retention budget");
-static_assert(sizeof(DeviceSegmentHeader) == 24, "DeviceSegmentHeader layout changed; recompute the retention budget");
-static_assert(sizeof(DeviceSegment) == 228, "DeviceSegment layout changed; recompute the retention budget");
 static_assert(sizeof(EventEntry) == 8, "EventEntry layout changed; recompute the retention budget");
 static_assert(sizeof(EventLog) == 168, "EventLog layout changed; recompute the retention budget");

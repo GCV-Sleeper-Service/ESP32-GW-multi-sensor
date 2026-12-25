@@ -14,8 +14,7 @@ static void register_history_handler(
     return;
   }
 
-  restore_from_nvs();
-  restore_all_devices_v2();
+  ensure_history_nvs_ready_();
   restore_all_devices_v3();
 
   static auto *handler = new HistoryWebHandler(
@@ -23,17 +22,14 @@ static void register_history_handler(
       mgmt_password == nullptr ? std::string() : std::string(mgmt_password),
       firmware_version == nullptr ? std::string("unknown") : std::string(firmware_version));
   base->add_handler(handler);
-  schedule_history_migration_(false);
 
 #if AGGREGATOR_ENABLED
   set_aggregator_poll_basic_auth_(mgmt_username, mgmt_password);
 #endif
 
   ESP_LOGI(TAG,
-           "handler registered (%d devices, %dh RAM, %d hourly slots in '%s', %d pts/segment)",
-           NUM_DEVICES, HISTORY_HOURS, PERSIST_SLOTS,
-           HISTORY_PARTITION_LABEL,
-           PERSIST_POINTS_PER_SEGMENT);
+           "handler registered (%d devices, %dh RAM, v3 history partition '%s')",
+           NUM_DEVICES, HISTORY_HOURS, HISTORY_PARTITION_LABEL);
   for (int i = 0; i < NUM_DEVICES; i++) {
     ESP_LOGI(TAG, "  [%d] %s -> /history/%s/{temp,hum}",
              i, devices[i].name, devices[i].id);
