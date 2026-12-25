@@ -21,16 +21,30 @@ function exportAllCSV() {
   var statusEl = document.getElementById('export-status');
   if (statusEl) statusEl.textContent = 'Fetching merged history...';
 
+  var sensors = SENSORS.slice();
   Promise.all([
     getGatewayExportMeta(),
-    fetchAllSensorHistoryRowsSequentially(SENSORS, function(idx, sensor, total) {
+    fetchAllSensorHistoryRowsSequentially(sensors, function(idx, sensor, total) {
       if (statusEl) statusEl.textContent = 'Fetching merged history (' + (idx + 1) + '/' + total + '): ' + sensor.name + '...';
     })
   ]).then(function(results) {
     var meta = results[0];
-    var sensorRowsList = results[1];
-    var csv = buildMergedSensorCsv(meta, SENSORS, sensorRowsList);
+    var history = results[1];
+    var csv = buildMergedSensorCsv(meta, sensors, history.rows);
     var rowCount = csv.split(/\r?\n/).filter(Boolean).length - 1;
+    if (history.failed.length) {
+      var names = history.failed.map(function(sensor) { return sensor.name; }).join(', ');
+      if (!rowCount) {
+        if (statusEl) statusEl.textContent = 'Export failed: ' + names + ' failed; no rows, no file';
+        return;
+      }
+      var ids = history.failed.map(function(sensor) { return sensor.id; }).join('-');
+      var filename = 'gateway-history-multi-partial-without-' + ids + '-' + currentExportDateTag() + '.csv';
+      triggerCsvDownload(csv, filename);
+      if (statusEl) statusEl.textContent = 'Merged export incomplete: ' + names + ' failed; ' +
+        rowCount + ' rows of the other devices in ' + filename;
+      return;
+    }
     triggerCsvDownload(csv, 'gateway-history-multi-' + currentExportDateTag() + '.csv');
     if (statusEl) statusEl.textContent = 'Merged export ready (' + rowCount + ' rows) \u2714';
   }).catch(function(e) {

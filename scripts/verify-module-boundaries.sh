@@ -33,7 +33,7 @@ BOUNDARIES=(
   "09-export:1512:1575:function exportSensorCSV"
   "10-storage-stats:1576:1676:function applyStorageStats"
   "11-suspend-resume:1677:1762:function isImportActive"
-  "12-management:1763:1932:function importFetchJsonWithRetry"
+  "12-management:1763:1932:function requestManagementCredentials"
   "13-import:1933:2358:function importHistoryData"
   "14-cards:2359:2628:function updateBadge"
   "15-minmax:2629:2680:function updateMinMax"

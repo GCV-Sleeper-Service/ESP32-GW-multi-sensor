@@ -692,18 +692,23 @@ function fetchSensorHistoryRows(sensor) {
 function fetchAllSensorHistoryRowsSequentially(sensors, onProgress) {
   var queue = Array.isArray(sensors) ? sensors.slice() : [];
   var results = new Array(queue.length);
+  var failed = [];
   return queue.reduce(function(chain, sensor, idx) {
     return chain.then(function() {
+      if (!getMetricColumnsForSensor(sensor, window._manifest).length) {
+        results[idx] = [];
+        return;
+      }
       if (typeof onProgress === 'function') onProgress(idx, sensor, queue.length);
       return fetchSensorHistoryRows(sensor).then(function(rows) {
         results[idx] = rows;
       }).catch(function() {
-        // BUG-046: tolerate per-sensor fetch failures (e.g. empty history after migration)
+        failed.push(sensor);
         results[idx] = [];
       });
     });
   }, Promise.resolve()).then(function() {
-    return results;
+    return { rows: results, failed: failed };
   });
 }
 
@@ -1804,16 +1809,30 @@ function exportAllCSV() {
   var statusEl = document.getElementById('export-status');
   if (statusEl) statusEl.textContent = 'Fetching merged history...';
 
+  var sensors = SENSORS.slice();
   Promise.all([
     getGatewayExportMeta(),
-    fetchAllSensorHistoryRowsSequentially(SENSORS, function(idx, sensor, total) {
+    fetchAllSensorHistoryRowsSequentially(sensors, function(idx, sensor, total) {
       if (statusEl) statusEl.textContent = 'Fetching merged history (' + (idx + 1) + '/' + total + '): ' + sensor.name + '...';
     })
   ]).then(function(results) {
     var meta = results[0];
-    var sensorRowsList = results[1];
-    var csv = buildMergedSensorCsv(meta, SENSORS, sensorRowsList);
+    var history = results[1];
+    var csv = buildMergedSensorCsv(meta, sensors, history.rows);
     var rowCount = csv.split(/\r?\n/).filter(Boolean).length - 1;
+    if (history.failed.length) {
+      var names = history.failed.map(function(sensor) { return sensor.name; }).join(', ');
+      if (!rowCount) {
+        if (statusEl) statusEl.textContent = 'Export failed: ' + names + ' failed; no rows, no file';
+        return;
+      }
+      var ids = history.failed.map(function(sensor) { return sensor.id; }).join('-');
+      var filename = 'gateway-history-multi-partial-without-' + ids + '-' + currentExportDateTag() + '.csv';
+      triggerCsvDownload(csv, filename);
+      if (statusEl) statusEl.textContent = 'Merged export incomplete: ' + names + ' failed; ' +
+        rowCount + ' rows of the other devices in ' + filename;
+      return;
+    }
     triggerCsvDownload(csv, 'gateway-history-multi-' + currentExportDateTag() + '.csv');
     if (statusEl) statusEl.textContent = 'Merged export ready (' + rowCount + ' rows) \u2714';
   }).catch(function(e) {
@@ -2168,34 +2187,6 @@ function resumeDashboardNetworkActivity() {
   }
 }
 
-function isTransientImportError(err) {
-  var msg = (err && err.message ? err.message : String(err || '')).toLowerCase();
-  if (!msg) return false;
-  return /http\s+(502|503|504|520|522|524)\b/.test(msg) ||
-    msg.indexOf('failed to fetch') >= 0 ||
-    msg.indexOf('networkerror') >= 0 ||
-    msg.indexOf('load failed') >= 0 ||
-    msg.indexOf('bad gateway') >= 0 ||
-    msg.indexOf('connection reset') >= 0;
-}
-
-function importFetchJsonWithRetry(url, options, label, statusEl, attempt) {
-  var tryNum = Number(attempt || 1);
-  return authFetch(url, options)
-    .then(safeJsonResponse)
-    .catch(function(err) {
-      if (!isTransientImportError(err) || tryNum >= 3) throw err;
-      var waitMs = 500 * Math.pow(2, tryNum - 1);
-      if (statusEl) {
-        statusEl.textContent = 'Transient tunnel/origin error during ' + label +
-          '; retrying in ' + waitMs + ' ms (attempt ' + (tryNum + 1) + '/3)...';
-      }
-      return delay(waitMs).then(function() {
-        return importFetchJsonWithRetry(url, options, label, statusEl, tryNum + 1);
-      });
-    });
-}
-
 function requestManagementCredentials(actionLabel) {
   return new Promise(function(resolve, reject) {
     var modal = document.getElementById('authModal');
@@ -2460,8 +2451,15 @@ function processImportFile(csvText, fileName) {
     if (statusEl) statusEl.textContent = 'Import error: ' + result.error;
     return;
   }
+  var dropped = result.dropped;
+  var droppedMessage = '';
+  if (dropped.epoch || dropped.value || dropped.repeated) {
+    droppedMessage = 'Dropped ' + dropped.epoch + ' point(s) with a malformed epoch, ' + dropped.value +
+      ' with a malformed value, ' + dropped.repeated + ' with a repeated epoch.';
+  }
   if (!result.sessions.length) {
-    if (statusEl) statusEl.textContent = 'No importable points found in file';
+    if (statusEl) statusEl.textContent = 'No importable points found in file' +
+      (droppedMessage ? '. ' + droppedMessage : '');
     return;
   }
 
@@ -2481,16 +2479,10 @@ function processImportFile(csvText, fileName) {
   var message = 'Import ' + count + ' points of ' + fileName + ' in ' + names.length + ' series: ' + names.join(', ') +
     '.\nPoints the board already holds keep their values; nothing is erased.';
   if (result.skipped.length) message += '\nSkipped (not stored on this board): ' + result.skipped.join(', ') + '.';
-  var dropped = result.dropped;
-  var droppedMessage = '';
-  if (dropped.epoch || dropped.value || dropped.repeated) {
-    droppedMessage = 'Dropped ' + dropped.epoch + ' point(s) with a malformed epoch, ' + dropped.value +
-      ' with a malformed value, ' + dropped.repeated + ' with a repeated epoch.';
-    message += '\n' + droppedMessage;
-  }
+  if (droppedMessage) message += '\n' + droppedMessage;
   if (futureCount) {
     message += '\n' + futureCount + " point(s) lie more than 900 s ahead of this browser's clock (first: epoch " +
-      firstFuture + '): the board counts them invalid and does not write them.';
+      firstFuture + '): the board refuses points more than 900 s ahead of its own clock when it takes them.';
   }
   if (!confirm(message + '\nContinue?')) {
     if (statusEl) statusEl.textContent = 'Import cancelled';

@@ -97,6 +97,9 @@ def add_sensor_flow(sensors):
         if has_forbidden_text(raw_name):
             print('Name cannot contain a quote, an apostrophe, a backslash or a control character.')
             continue
+        if '<' in raw_name or '$' in raw_name:
+            print('Name cannot contain "<" or "$".')
+            continue
         break
 
     while True:
