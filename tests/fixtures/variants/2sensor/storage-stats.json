@@ -1,12 +1,109 @@
 {
   "ok": true,
-  "partition": "history",
-  "total_bytes": 524288,
-  "used_bytes": 122880,
-  "free_bytes": 401408,
-  "retention_days": 45,
-  "retention_oldest_epoch": 1741608000,
-  "retention_newest_epoch": 1741694400,
-  "segment_count": 96,
-  "mode": "2sensor"
+  "layout": {
+    "nvs_bytes": 16384,
+    "otadata_bytes": 8192,
+    "phy_init_bytes": 4096,
+    "ota_0_bytes": 1769472,
+    "ota_1_bytes": 1769472,
+    "history_bytes": 524288,
+    "coredump_bytes": 65536
+  },
+  "nvs_stats": {
+    "available": true,
+    "used_entries": 159,
+    "free_entries": 15969,
+    "total_entries": 16128,
+    "namespace_count": 1
+  },
+  "history": {
+    "partition_label": "history",
+    "namespace": "histv631",
+    "partition_size_bytes": 524288,
+    "namespace_initialized": true
+  },
+  "persist_v3": {
+    "window_hours": 6,
+    "points_per_window": 24,
+    "delete": {
+      "state": "none",
+      "device": "*",
+      "erased": 0,
+      "failed": 0,
+      "finished": 0,
+      "stack_free": 0
+    },
+    "keys": {
+      "state": "none",
+      "device": "",
+      "d3": 0,
+      "ds": 0,
+      "dm": 0,
+      "m3": 0,
+      "total": 0,
+      "finished": 0,
+      "stack_free": 0
+    },
+    "census": {
+      "state": "none",
+      "total": 0,
+      "old_meta": 0,
+      "old_seg": 0,
+      "m3_mig": 0,
+      "other": 0,
+      "other_ns": 0,
+      "foreign_over": 0,
+      "finished": 0,
+      "stack_free": 0,
+      "devices": [],
+      "foreign": []
+    },
+    "devices": [
+      {
+        "id": "office",
+        "meta_key": "m3_aa8eba31",
+        "result": "pending",
+        "evicted": 0,
+        "oldest": 1741608000,
+        "newest": 1741694400,
+        "restored": 192,
+        "writes_ok": 0,
+        "writes_skipped": 0,
+        "writes_failed": 0,
+        "rejected": 0,
+        "span": 0,
+        "last_ms": 0
+      },
+      {
+        "id": "first_floor",
+        "meta_key": "m3_9ed41104",
+        "result": "pending",
+        "evicted": 0,
+        "oldest": 1741608000,
+        "newest": 1741694400,
+        "restored": 192,
+        "writes_ok": 0,
+        "writes_skipped": 0,
+        "writes_failed": 0,
+        "rejected": 0,
+        "span": 0,
+        "last_ms": 0
+      },
+      {
+        "id": "wan_ping",
+        "meta_key": "m3_7a81c392",
+        "result": "pending",
+        "evicted": 0,
+        "oldest": 0,
+        "newest": 0,
+        "restored": 0,
+        "writes_ok": 0,
+        "writes_skipped": 0,
+        "writes_failed": 0,
+        "rejected": 0,
+        "span": 0,
+        "last_ms": 0
+      }
+    ]
+  }
 }

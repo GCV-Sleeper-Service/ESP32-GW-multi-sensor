@@ -446,7 +446,7 @@ class CheckTests(Base):
         now = 1797033600                                   # 2026-12-15 00:00 UTC, patched as this host's clock
         horizon = now // 21600 + 4 + 64 - 4095
         warning = ("check: WARNING 2 point(s) lie more than 900 s ahead of this host's clock (first: epoch %d): the "
-                   'board counts them invalid and does not write them' % (now + 901))
+                   'board refuses points more than 900 s ahead of its own clock when it takes them' % (now + 901))
         path = self.long([f'office,hum,{(horizon - 1) * 21600},40.00',
                           f'office,temp,{now + 900},20.00', f'office,temp,{now + 901},20.25',
                           f'office,temp,{now + 86400},20.50'])
@@ -1032,6 +1032,45 @@ class ImportTests(Base):
             'import: WARNING 2 point(s) were not written: invalid=0 span=0 full=2',
             'import: PASS 1 session(s) done'])
 
+    def test_import_with_no_point_written_or_kept_fails(self):
+        """Every point sent was refused (invalid, span or full): nothing of the file is on the board."""
+        path = self.write('l.csv', 'device,metric,epoch,value\n' + ''.join(
+            f'office,temp,{T0 + 900 * i},20.00\n' for i in range(4)))
+        for counters in ({'invalid': 4}, {'span': 4}, {'full': 4}, {'invalid': 1, 'span': 1, 'full': 2}):
+            with self.subTest(counters=counters):
+                self.board = self.fresh_board()
+                self.board.counters = {('office', 'temp'): counters}
+                code, text = self.import_file(path)
+                self.assertEqual(code, 1, text)
+                self.assertEqual(self.last(text), ['import: FAIL none of the 4 point(s) sent was written or kept'])
+        with self.subTest(case='one point kept: PASS with the WARNING'):
+            self.board = self.fresh_board()
+            self.board.counters = {('office', 'temp'): {'kept': 1, 'full': 3}}
+            code, text = self.import_file(path)
+            self.assertEqual(code, 0, text)
+
+    def test_import_fails_when_the_counters_do_not_add_up_to_the_points_sent(self):
+        """A session that ended done must give each point sent one outcome; a counter that the answer omits counts 0."""
+        path = self.write('l.csv', f'device,metric,epoch,value\noffice,hum,{T0},45\noffice,temp,{T0},20.00\n')
+        line = 'import: office/temp: the counters do not add up to the 1 point(s) sent'
+        self.board.counters = {('office', 'temp'): {'kept': 3}}
+        code, text = self.import_file(path)
+        self.assertEqual(code, 1, text)
+        self.assertEqual(self.last(text), [line])
+        with self.subTest(case='the answer omits every counter'):
+            one = self.write('one.csv', f'device,metric,epoch,value\noffice,temp,{T0},20.00\n')
+            with mock.patch.object(hb, 'run_import_session', return_value={'state': 'done'}):
+                code, text = self.import_file(one)
+            self.assertEqual(code, 1, text)
+            self.assertEqual(self.last(text), [line])
+        with self.subTest(case='another session did not end done: that line stays the last one'):
+            self.board = self.fresh_board()
+            self.board.counters = {('office', 'temp'): {'kept': 3}}
+            self.board.final_states = {('office', 'hum'): 'expired'}
+            code, text = self.import_file(path)
+            self.assertEqual(code, 1, text)
+            self.assertEqual(self.last(text, 2), [line, 'import: FAIL 1 of 2 session(s) did not end done'])
+
     def test_import_stops_at_the_first_session_with_room(self):
         """room above 0: the board's history partition is full; the run stops after that session line."""
         self.board.counters = {('office', 'hum'): {'room': 5}}
@@ -1063,7 +1102,7 @@ class ImportTests(Base):
         path = self.write('l.csv', f'device,metric,epoch,value\noffice,temp,{now - 900},20.00\n'
                                    f'office,temp,{now + 5000},20.50\n')
         warning = ("check: WARNING 1 point(s) lie more than 900 s ahead of this host's clock (first: epoch %d): the "
-                   'board counts them invalid and does not write them' % (now + 5000))
+                   'board refuses points more than 900 s ahead of its own clock when it takes them' % (now + 5000))
         with mock.patch.object(hb, 'now_epoch', lambda: now):
             code, text = self.import_file(path)
         self.assertEqual(code, 0, text)

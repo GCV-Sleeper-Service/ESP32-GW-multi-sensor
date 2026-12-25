@@ -131,6 +131,55 @@ class TextTests(Refused):
         sensors = [ble('Bob"s Room', 'bob_s_room', 1)]
         self.refused(lambda: canonicalize_sensors(sensors), f'Sensor "bob_s_room" name contains {FORBIDDEN}.')
 
+    def test_sensor_names_with_a_line_separator_or_markup_are_refused(self):
+        """#322: </script> ends the dashboard's script block, ${...} is an ESPHome substitution, U+0085 a YAML line break."""
+        for ch in '\x80\x85\x9f\u2028\u2029':
+            with self.subTest(ch=repr(ch)):
+                self.refused(lambda: canonicalize_sensors([system('nas01', f'NAS{ch}Health')]),
+                             f'Sensor "nas01" name contains {FORBIDDEN}.')
+        for name in ('NAS</script>', '${1+1}', '$office'):
+            with self.subTest(name=name):
+                self.refused(lambda: canonicalize_sensors([system('nas01', name)]),
+                             'Sensor "nas01" name contains "<" or "$".')
+        self.assertEqual(canonicalize_sensors([system('nas01', 'Büro > 20 °C')])[0]['name'], 'Büro > 20 °C')
+
+    def test_a_push_description_is_bounded_and_without_a_forbidden_character(self):
+        def described(text):
+            return [{**system(), 'source': {'description': text}}]
+        self.assertEqual(canonicalize_sensors(described(f' {"d" * 120} '))[0]['source'], {'description': 'd' * 120})
+        for text in ('d' * 121, 'a"b', "a'b", 'a\\b', 'a\nb'):
+            with self.subTest(text=text[:5]):
+                self.refused(lambda: canonicalize_sensors(described(text)), 'Sensor "NAS Health" source.description must be '
+                             f'at most 120 characters without {FORBIDDEN}.')
+
+    def test_a_friendly_name_that_breaks_the_generated_files_is_refused(self):
+        config = {'board': 'esp32-c3-supermini', 'esphome_name': 'gw-1', 'wifi_address': '192.168.120.189'}
+        lib.validate_gateway_config(config)
+        lib.validate_gateway_config({**config, 'friendly_name': 'Gateway (attic) No. 1'})
+        for name in (*(f'Gate{ch}way' for ch in (*self.BAD, '\x85', '\u2028', '<', '$')), 5, None):
+            with self.subTest(name=repr(name)):
+                self.refused(lambda: lib.validate_gateway_config({**config, 'friendly_name': name}), 'friendly_name must be a '
+                             'string without a quote, an apostrophe, a backslash, a control character, "<" or "$".')
+
+    def test_no_text_closes_the_raw_string_of_the_manifest_header(self):
+        """The fields that a validator passes: a name, a ping target, a push description and the gateway's friendly_name."""
+        import render_sensor_config as render
+        end = ')MANIFEST'
+        push = {**system('nas02', 'NAS'), 'source': {'description': f'x{end}{end}1{end}2'}}
+        for sensors, gateway in (([system('nas01', f'NAS{end}')], 'Main'), ([ping(target=end)], 'Main'), ([push], 'Main'),
+                                 ([system()], f'Main{end}'), ([system()], 'Main')):
+            with self.subTest(sensors=sensors, gateway=gateway):
+                sensors = canonicalize_sensors(sensors)
+                meta = {'id': 'gw', 'name': gateway, 'role': 'satellite', 'hardware': 'ESP32-C3'}
+                literal = render.generate_gateway_manifest_h(sensors, '1.0.0', gateway_meta=meta).split('[] = R"', 1)[1]
+                delimiter, rest = literal.split('(', 1)
+                self.assertLessEqual(len(delimiter), 16)        # the C++ limit
+                body, closed, tail = rest.partition(f'){delimiter}"')
+                self.assertEqual((closed, tail), (f'){delimiter}"', ';\n'))
+                self.assertEqual(json.loads(body)['gateway']['name'], gateway)
+                if gateway == 'Main' and end not in body:
+                    self.assertEqual(delimiter, 'MANIFEST')     # the generated file of a plain config does not change
+
     def test_a_missing_sensor_name_is_refused(self):
         self.refused(lambda: canonicalize_sensors([{'id': 'nas01', 'adapter': 'external_push'}]),
                      'Sensor #1 is missing name.')
@@ -189,6 +238,16 @@ class LimitTests(Refused):
         long_id = 'sat-' + 'x' * 28
         self.refused(lambda: validate_aggregator_config(aggregator(satellite(sid=long_id))),
                      f'Satellite id "{long_id}" is too long (32 > 31 characters).')
+
+    def test_nine_satellites_are_refused_and_eight_pass(self):
+        def config(count):
+            return aggregator(*(satellite(f'sat-{i}', f'Satellite {i}', f'http://192.168.120.{i}') for i in range(1, count + 1)))
+        self.assertEqual(len(validate_aggregator_config(config(8))['satellites']), 8)
+        self.refused(lambda: validate_aggregator_config(config(9)), 'Aggregator config supports max 8 satellites.')
+
+    def test_a_padded_satellite_id_and_url_come_back_stripped(self):
+        sat = validate_aggregator_config(aggregator(satellite(' sat-1 ', url=' http://host/ ')))['satellites'][0]
+        self.assertEqual((sat['id'], sat['base_url']), ('sat-1', 'http://host'))
 
     def test_a_satellite_name_over_63_bytes_is_refused(self):
         validate_aggregator_config(aggregator(satellite(name='n' * 63)))

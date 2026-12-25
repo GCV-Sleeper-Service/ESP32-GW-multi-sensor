@@ -23,12 +23,9 @@ function stats(deleteState) {
     layout: { nvs_bytes: 20480, otadata_bytes: 8192, phy_init_bytes: 4096, ota_0_bytes: 1769472, ota_1_bytes: 1769472,
       history_bytes: 524288, coredump_bytes: 65536 },
     nvs_stats: { available: true, used_entries: 9000, free_entries: 7128, total_entries: 16128, namespace_count: 1 },
-    history: { partition_size_bytes: 524288, namespace_initialized: true, valid_segments: 0, capacity_segments: 1080,
-      retention_days: 45, segment_hours: 1, segment_size_bytes: 400, estimated_payload_bytes: 0,
-      estimated_free_payload_bytes: 0, last_persist_epoch: 0 },
+    history: { partition_size_bytes: 524288, namespace_initialized: true },
     persist_v3: {
       window_hours: 6, points_per_window: 24,
-      migration: { state: 'done' },
       'delete': deleteState,
       devices: [
         { id: 'office', result: 'ok', evicted: 0, oldest: 1765000800, newest: 1765670400 },
@@ -45,11 +42,42 @@ test.describe('v7.7.2.3 storage panel and per-device delete', () => {
     await page.route('**/api/storage-stats*', route => route.fulfill({ json: stats({ state: 'none', device: '*', erased: 0, failed: 0, finished: 0 }) }));
     await loadDashboard(page);
     await page.evaluate(() => loadStorageStats(0));
-    await expect(page.locator('#st-migration')).toHaveText('done');
     await expect(page.locator('#st-store')).toContainText('6 h windows');
     await expect(page.locator('#st-devices tbody tr')).toHaveCount(2);
-    await expect(page.locator('#body-storage')).not.toContainText('1080');
-    await expect(page.locator('#body-storage')).not.toContainText('45 days');
+    await expect(page.locator('#st-history-size')).toHaveText('512 KiB');
+    await expect(page.locator('#st-nvs-usage')).toHaveText('9000 / 16128 entries (55.8%)');
+    // v7.7.3.3 (R17): the old engine and its migration are gone, and so are their row and their words.
+    await expect(page.locator('#st-migration')).toHaveCount(0);
+    await expect(page.locator('#body-storage')).toHaveCount(1);
+    await expect(page.locator('.storage-card')).not.toContainText(/migration|estimates|segment|unavailable|loading/i);
+  });
+
+  test('the mock answers storage-stats in the shape of the board, and the panel shows it', async ({ page, request }) => {
+    const answer = await request.get('/api/storage-stats');
+    const data = await answer.json();
+    expect(Object.keys(data)).toEqual(['ok', 'layout', 'nvs_stats', 'history', 'persist_v3']);
+    expect(Object.keys(data.history)).toEqual(['partition_label', 'namespace', 'partition_size_bytes', 'namespace_initialized']);
+    expect(Object.keys(data.persist_v3)).toEqual(['window_hours', 'points_per_window', 'delete', 'keys', 'census', 'devices']);
+    await loadDashboard(page);
+    await page.evaluate(() => loadStorageStats(0));
+    await expect(page.locator('#storage-status')).toHaveText('');
+    await expect(page.locator('#st-store')).toHaveText('v3: 6 h windows, 24 points per metric');
+    await expect(page.locator('#st-devices tbody tr')).toHaveCount(data.persist_v3.devices.length);
+  });
+
+  test('the mock counts every key once in a census behind the login', async ({ request }) => {
+    const refused = await request.get('/api/storage-stats?census=1');
+    expect(refused.status()).toBe(401);
+    const started = await request.get('/api/storage-stats?census=1&auth=mock');
+    expect(started.status()).toBe(202);
+    expect(await started.json()).toEqual({ ok: true, state: 'scheduled' });
+    const stats = await (await request.get('/api/storage-stats')).json();
+    const census = stats.persist_v3.census;
+    expect(census.state).toBe('done');
+    expect(census.devices.map(row => row.id)).toEqual(stats.persist_v3.devices.map(device => device.id));
+    let keys = census.old_meta + census.old_seg + census.m3_mig + census.other + census.other_ns + census.foreign_over;
+    census.devices.concat(census.foreign).forEach(row => { keys += row.d3 + row.m3 + row.ds + row.dm; });
+    expect(census.total).toBe(keys);
   });
 
   test('Delete sends DELETE with the login and shows the result', async ({ page }) => {
@@ -77,13 +105,13 @@ test.describe('v7.7.2.3 storage panel and per-device delete', () => {
     await page.route('**/api/storage-stats*', route => route.fulfill({ json: stats({ state: 'none', device: '*', erased: 0, failed: 0, finished: 0 }) }));
     await page.route('**/api/v2/history/office', route => {
       if (route.request().method() !== 'DELETE') return route.fallback();
-      return route.fulfill({ status: 409, json: { ok: false, message: 'Migration not done', status: 409 } });
+      return route.fulfill({ status: 409, json: { ok: false, message: 'Delete already in progress', status: 409 } });
     });
     page.on('dialog', dialog => dialog.accept());
     await loadDashboard(page);
     await page.evaluate(([u, p]) => { setAuthCredentials(u, p); return loadStorageStats(0); }, [TEST_USER, TEST_PASS]);
     await page.locator('[data-delete-device="office"]').click();
-    await expect(page.locator('#st-delete-status')).toHaveText('Delete failed: Migration not done', { timeout: 10000 });
+    await expect(page.locator('#st-delete-status')).toHaveText('Delete failed: Delete already in progress', { timeout: 10000 });
   });
 
   test('a delete that the board refuses for its owner check shows it, and nothing else', async ({ page }) => {
