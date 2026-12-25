@@ -1,6 +1,6 @@
 #pragma once
 // ═══════════════════════════════════════════════════════════════════
-// config-v7.7.3.2.h - hourly persistence with dedicated history NVS partition
+// config-v7.7.3.3.h - hourly persistence with dedicated history NVS partition
 // Source fragment: firmware/core/config.h. Assembled output: dashboard/sensor_history_multi.h.
 //
 // CSV import merges one device and metric into v3, using a session number in each data and finish path.

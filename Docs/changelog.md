@@ -2,6 +2,16 @@
 
 All notable changes to the ESP32-C3 Multi-Sensor BLE Gateway.
 
+## [v7.7.3.3] - 2026-12-25 - Phase 7 history engine closure
+
+- The firmware starts the history partition at boot and restores v3 before registering the web routes. It removes the oldest store and its migration, the v2 ring reader and writer, and their storage statistics. The v2 ring keys stay on flash until their device is deleted. The v3 format remains compatible with v7.7.3.2 (#222, #258).
+- Authenticated `GET /api/storage-stats?census=1` starts a read-only key census. It counts keys by type and owner, reports foreign hashes, and publishes the results in `persist_v3.census`.
+- A failed history or storage response closes its connection without the last chunk (#302). The first import session after boot starts with a random nonzero number (#303). History reads use each device's stored window range and continue to hide points more than a day ahead of a valid clock (#259).
+- The backup script fails when completed session counters do not account for every point sent or when the run writes or keeps none of the points sent (#325). The script and dashboard warn that the board applies its own clock to the 900-second import limit (#316).
+- Export All names failed devices and marks the download partial. It skips devices without history and saves no file when a device failed and the others yielded no rows (#311). Import reports the cause counts when it drops every point in a file (#320). Removed unused import retry helpers (#271).
+- The aggregator validator accepts at most eight satellites (#324). Manifest validation rejects text that would break generated files, and the C++ manifest header chooses a raw-string delimiter that cannot terminate inside the JSON (#322).
+- Added the missing firmware lessons to the index (#317).
+
 ## [v7.7.3.2] - 2026-12-20 - Phase 7 multi-device bundle and fixes
 
 - `scripts/history_backup.py import` restores every device and metric of one long-format file, one session at a time. It sends a begin answered 409 `Import in progress` again every 10 s, at most 7 times, and a begin answered 409 `History store busy` again after its `Retry-After`, at most 3 times. It sends no finish after a refused or unanswered data request. It prints `import: TOTAL <k> session(s): sent=… written=… kept=… invalid=… span=… full=… room=…` before its last line, and `import: WARNING <x> point(s) were not written: …` when points were refused as `invalid`, `span` or `full`; the run still ends PASS when every session is `done`. The first session with `room` above 0 stops the run with FAIL (#221).
