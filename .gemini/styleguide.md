@@ -28,7 +28,7 @@ Any HTTP handler that writes, erases, initializes or commits NVS MUST:
 2. Send the HTTP response immediately
 3. Spawn a FreeRTOS task via `xTaskCreate` with 8192-byte stack for the heavy work
 
-NVS writes, erases, initialization and commits must NEVER run on the httpd task. Existing examples: `schedule_reboot_()`, `schedule_reset_satellites_()`, `schedule_delete_data_()`. A read-only, streamed read may run in the handler when it opens its own read-only handle (`nvs_open_from_partition()` with `NVS_READONLY`), sends its output in chunks (BUG-082) and calls `maybe_yield_nvs_scan_()` between reads (BUG-043) (PLAN-075). `handle_storage_stats_()` meets it since v7.7.2.1 (#248 B10). Both history routes meet it since v7.7.2.2: `handle_history_()` and `handle_api_v2_history_()` read through `dev_stream_history_()` (PLAN-087). The import follows Rule 40 from v7.7.3.1 (R14, PLAN-099): its begin, data and finish routes make no NVS call, and its data handlers only parse points and queue them in RAM; one import task, created after the begin's answer, writes them into v3 under the v3 lock and erases nothing.
+NVS writes, erases, initialization and commits must NEVER run on the httpd task. Existing examples: `schedule_reboot_()`, `schedule_reset_satellites_()`, `schedule_delete_data_()`. A read-only, streamed read may run in the handler when it opens its own read-only handle (`nvs_open_from_partition()` with `NVS_READONLY`), sends its output in chunks (BUG-082) and calls `maybe_yield_nvs_scan_()` between reads (BUG-043) (PLAN-075). `handle_storage_stats_()` meets it since v7.7.2.1 (#248 B10). Both history routes meet it since v7.7.2.2: `handle_history_()` and `handle_api_v2_history_()` read through `dev_stream_history_()` (PLAN-087). The import follows Rule 40 from v7.7.3.1 (R14, PLAN-099): its begin, data and finish routes make no NVS call, and its data handlers only parse points and queue them in RAM; one import task, created after the begin's answer, writes them into v3 under the v3 lock and erases nothing. The key count and the census meet it too: `GET /api/storage-stats?keys=<id>` (since v7.7.3.1, R14; named here by #271) and `?census=1` (R17, PLAN-126) answer 202 after the login and create a read-only task (`hist_keys`, `hist_census`, 8192 bytes) that reads under the v3 lock.
 
 ### POST Content-Type
 
@@ -81,7 +81,7 @@ bash scripts/provision.sh satellite
 
 ### Streamed Responses (BUG-082)
 
-Never build a full CSV response in RAM. History endpoints stream with `httpd_resp_send_chunk()` (`handle_history_()` and `handle_api_v2_history_()` in `firmware/core/web-handler.h`); the aggregator dechunks upstream history in `fetch_to_buffer()` (`firmware/core/aggregator-runtime.h`). Any new endpoint that serialises NVS-backed data MUST use the same chunked pattern.
+Never build a full CSV response in RAM. History endpoints stream with `httpd_resp_send_chunk()` (`handle_history_()` and `handle_api_v2_history_()` in `firmware/core/web-handler.h`); the aggregator dechunks upstream history in `fetch_to_buffer()` (`firmware/core/aggregator-runtime.h`). Any new endpoint that serialises NVS-backed data MUST use the same chunked pattern. After a failed chunk send a handler sends no terminating chunk: it closes the connection, so that a cut answer cannot look complete (`finalize_chunked_response_()`, #302).
 
 ### Version Bumps
 

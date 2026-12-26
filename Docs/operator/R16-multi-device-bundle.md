@@ -328,7 +328,7 @@ The script's lines (`scripts/history_backup.py`):
 - `import: <label>: begin answered 409 Import in progress; sending it again in 10 s (<i> of 7)` — another import is still open on the board (for example a session that a run left after a failed data request: the board ends it after 60 s without data).
 - `import: FAIL <label>: the board still had another import open after 7 retries (409 Import in progress); no later session was sent` — run the import again a minute later.
 - `import: TOTAL <k> session(s): sent=<a> written=<b> kept=<c> invalid=<d> span=<e> full=<f> room=<g>` — the sums of every session that ended with a state, right before the last line.
-- `import: WARNING <x> point(s) were not written: invalid=<d> span=<e> full=<f>` — the run still ends PASS when every session is `done`.
+- `import: WARNING <x> point(s) were not written: invalid=<d> span=<e> full=<f>` — the run still ends PASS when every session is `done`, its counters add up to the points sent and at least one point of the run was written or kept; otherwise it ends FAIL (since v7.7.3.3, #325).
 - `import: FAIL <label>: room=<g>: the board's history partition is full; no later session was sent` — the board has no room left; nothing was erased. When room is short, the newest points of the file are the ones left out.
 
 The dashboard's lines:

@@ -30,7 +30,7 @@ Satellite and aggregator are capability tiers in one firmware architecture: an a
 | `esp32-c3-supermini` | false | Disabled (satellite-only) | 0 (aggregator off) |
 | `esp32-wroom-32d` | false | Disabled (satellite-only) | 0 (aggregator off) |
 
-If `config/aggregator.json` lists more satellites than the board cap, generation emits a warning and truncates to the cap.
+If `config/aggregator.json` lists more than 8 satellites, the validator refuses the file with `Aggregator config supports max 8 satellites.`, and nothing is generated (#324).
 
 #### Board Recommendations
 

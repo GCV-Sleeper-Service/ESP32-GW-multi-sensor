@@ -136,6 +136,13 @@ R13's PR also writes PLAN-093 and PLAN-102 (review A of MEDIUM and HIGH in Claud
 
 ## 7. HIGH design of v7.7.3.3 (R17)
 
+**Version 3 replaces this section** (approved by the operator on 2026-12-22, import only for the old rings; PLAN-126). The design that binds R17 is `prompts/phase7/v7.7.3.3-design.md`. Its relative paths (`../`, `x0a-report.md`, `x0a-dispositions.md`) are working notes under `steps/R17/` in the private planning repository (PLAN-035), not sources. What changes against the text below:
+
+- Rings (§7.2 items 2 and 4, §7.3, §7.5 item 1): R17 erases no ring. Each board with rings imports its own export on v7.7.3.2 before its upload; the ring keys stay in flash, unread, and the ring reader leaves.
+- New in version 3: the boot order, the admission without the migration's state, the rule for a newest window in the future, #302 and #303. The census needs the login and shows no name read from flash.
+- Closure checks (§7.4, §7.5 item 4): no ring retirement; .173, which has no ring, deletes and imports one device on the new firmware; the stack limit of .191 is 8,192 B; its baseline is R14b's file. The rows "#258 item 2" and "#258 comment 7727782273" of section 2 follow this.
+- The text below is version 2, kept as the record of PLAN-100. Of it only the layouts of §7.1 and "After a write" of §7.3 still describe the store; the rest no longer binds.
+
 _One page (PLAN-063), approved by the operator on 2026-12-15 with the choices of §7.5 (PLAN-100). Version 2: a blind check of version 1 against the code (`steps/R13/facts/check-r17.md`) found its HIGH and MEDIUM findings; each is fixed here or was put to the operator. The code wins where this text differs._
 
 ### 7.1 Layouts
