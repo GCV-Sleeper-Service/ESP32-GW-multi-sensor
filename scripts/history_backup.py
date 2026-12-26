@@ -314,7 +314,7 @@ def check_points(path, points, board_ranges=None, range_error=None):
               "by this host's clock): the board counts them span and does not write them")
     if future:
         print(f"check: WARNING {future} point(s) lie more than 900 s ahead of this host's clock (first: epoch "
-              f'{first_future}): the board counts them invalid and does not write them')
+              f'{first_future}): the board refuses points more than 900 s ahead of its own clock when it takes them')
     for device, windows in sorted(ranges.items()):
         if not windows:
             continue
@@ -526,6 +526,7 @@ def import_history(args):
     total = failed = 0
     ended = 0
     totals = dict.fromkeys(('sent', *IMPORT_RESULT_COUNTERS), 0)
+    mismatched_counts = []
     stop_reason = None
     for (device, metric), series in sorted(points.items()):
         label = f'{device}/{metric}'
@@ -545,6 +546,8 @@ def import_history(args):
                 break
             if result['state'] != 'done':
                 failed += 1
+            elif sum(result.get(key, 0) for key in IMPORT_RESULT_COUNTERS) != len(series):
+                mismatched_counts.append(f'import: {label}: the counters do not add up to the {len(series)} point(s) sent')
         except ClockNotSet:
             stop_reason = "the board's clock is not set (409 Clock not set): no later session was sent"
             break
@@ -565,11 +568,18 @@ def import_history(args):
     if unwritten:
         print(f"import: WARNING {unwritten} point(s) were not written: invalid={totals['invalid']} "
               f"span={totals['span']} full={totals['full']}")
+    for message in mismatched_counts:
+        print(message)
     if stop_reason is not None:
         print(f'import: FAIL {stop_reason}')
         return 1
     if failed:
         print(f'import: FAIL {failed} of {total} session(s) did not end done')
+        return 1
+    if mismatched_counts:
+        return 1
+    if totals['sent'] and not (totals['written'] or totals['kept']):
+        print(f"import: FAIL none of the {totals['sent']} point(s) sent was written or kept")
         return 1
     print(f'import: PASS {total} session(s) done')
     return 0

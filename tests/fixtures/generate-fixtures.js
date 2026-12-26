@@ -12,7 +12,7 @@ const path = require('path');
 const FIXTURES_ROOT = path.join(__dirname);
 const VARIANTS_ROOT = path.join(FIXTURES_ROOT, 'variants');
 const ROOT = path.join(__dirname, '..', '..');
-const VERSION = 'v7.7.3.2';
+const VERSION = 'v7.7.3.3';
 
 const SENSOR_LIBRARY = [
   { id: 'office', name: 'Office', tempBase: 21.4, humBase: 44 },
@@ -43,6 +43,7 @@ const NAS01_DEVICE = {
 const ANCHOR_EPOCH_SEC = 1741694400; // 2025-03-11 12:00:00 UTC
 const POINTS = 96;
 const INTERVAL_SEC = 15 * 60;
+const WINDOW_SEC = 6 * 3600; // DEV3_WINDOW_SECONDS
 
 function pseudoRand(seed) {
   const x = Math.sin(seed + 1) * 10000;
@@ -275,12 +276,62 @@ function fixtureManifestV2(sensors, tag) {
   };
 }
 
+// The key of a device's v3 meta, as device3_meta_key_() builds it: m3_ and the FNV-1a hash of the device id.
+function deviceMetaKey(id) {
+  let hash = 0x811c9dc5;
+  for (const byte of Buffer.from(id)) hash = Math.imul(hash ^ byte, 0x01000193) >>> 0;
+  return 'm3_' + hash.toString(16).padStart(8, '0');
+}
+
+// The answer of GET /api/storage-stats after the boot, field by field as handle_storage_stats_() sends it (v7.7.3.3).
+// Each stored device holds the 6 h windows of its history files: one d3_ key for each window, and one m3_ key.
+function writeStorageStats(targetDir, sensors) {
+  let d3Keys = 0;
+  let metaKeys = 0;
+  const devices = sensors.filter(s => s.adapter !== 'external_push').map(sensor => {
+    const metrics = sensor.adapter === 'icmp_ping' ? ['ping_ms', 'success_pct'] : ['temp', 'hum'];
+    const windows = metrics.flatMap(metric => fs.readFileSync(path.join(targetDir, `history-${sensor.id}-${metric}.csv`), 'utf8')
+      .split('\n').filter(Boolean).map(line => Math.floor(parseInt(line, 10) / WINDOW_SEC)));
+    const oldest = windows.length ? Math.min(...windows) : 0;
+    const newest = windows.length ? Math.max(...windows) : 0;
+    d3Keys += new Set(windows).size;
+    if (windows.length) metaKeys++;
+    return {
+      id: sensor.id, meta_key: deviceMetaKey(sensor.id), result: 'pending', evicted: 0,
+      oldest: oldest * WINDOW_SEC, newest: newest * WINDOW_SEC, restored: windows.length,
+      writes_ok: 0, writes_skipped: 0, writes_failed: 0, rejected: 0, span: 0, last_ms: 0,
+    };
+  });
+  const usedEntries = d3Keys ? 15 * d3Keys + 4 * metaKeys + 1 : 0;
+  fs.writeFileSync(path.join(targetDir, 'storage-stats.json'), JSON.stringify({
+    ok: true,
+    layout: {
+      nvs_bytes: 16384, otadata_bytes: 8192, phy_init_bytes: 4096, ota_0_bytes: 1769472, ota_1_bytes: 1769472,
+      history_bytes: 524288, coredump_bytes: 65536,
+    },
+    nvs_stats: {
+      available: true, used_entries: usedEntries, free_entries: 16128 - usedEntries, total_entries: 16128,
+      namespace_count: d3Keys ? 1 : 0,
+    },
+    history: { partition_label: 'history', namespace: 'histv631', partition_size_bytes: 524288, namespace_initialized: d3Keys > 0 },
+    persist_v3: {
+      window_hours: WINDOW_SEC / 3600,
+      points_per_window: WINDOW_SEC / INTERVAL_SEC,
+      delete: { state: 'none', device: '*', erased: 0, failed: 0, finished: 0, stack_free: 0 },
+      keys: { state: 'none', device: '', d3: 0, ds: 0, dm: 0, m3: 0, total: 0, finished: 0, stack_free: 0 },
+      census: {
+        state: 'none', total: 0, old_meta: 0, old_seg: 0, m3_mig: 0, other: 0, other_ns: 0, foreign_over: 0,
+        finished: 0, stack_free: 0, devices: [], foreign: [],
+      },
+      devices,
+    },
+  }, null, 2) + '\n');
+}
+
 function writeFixtureSet(targetDir, sensors, tag) {
   fs.mkdirSync(targetDir, { recursive: true });
   const legacyManifest = fixtureManifestV1(sensors);
   const v2Manifest = fixtureManifestV2(sensors, tag || 'mock');
-  // env-only sensor count for storage-stats (BLE sensors with NVS persistence)
-  const envCount = sensors.filter(s => !s.adapter || s.adapter === 'thermopro_ble').length;
   const role = (tag || 'mock') === 'aggregator' ? 'aggregator' : 'satellite';
 
   fs.writeFileSync(path.join(targetDir, 'sensors.json'), JSON.stringify(legacyManifest, null, 2) + '\n');
@@ -290,19 +341,6 @@ function writeFixtureSet(targetDir, sensors, tag) {
     role: role,
     id: v2Manifest.gateway.id || 'gw-main',
   }, null, 2) + '\n');
-  fs.writeFileSync(path.join(targetDir, 'storage-stats.json'), JSON.stringify({
-    ok: true,
-    partition: 'history',
-    total_bytes: 524288,
-    used_bytes: Math.round(184320 * Math.max(1, envCount) / 3),
-    free_bytes: Math.max(0, 524288 - Math.round(184320 * Math.max(1, envCount) / 3)),
-    retention_days: 45,
-    retention_oldest_epoch: ANCHOR_EPOCH_SEC - POINTS * INTERVAL_SEC,
-    retention_newest_epoch: ANCHOR_EPOCH_SEC,
-    segment_count: POINTS,
-    mode: tag || 'mock',
-  }, null, 2) + '\n');
-
   sensors.forEach((sensor, idx) => {
     if (!sensor.adapter || sensor.adapter === 'thermopro_ble') {
       fs.writeFileSync(path.join(targetDir, `history-${sensor.id}-temp.csv`), buildCsvLines(idx, 'temp', sensor.tempBase));
@@ -318,6 +356,7 @@ function writeFixtureSet(targetDir, sensors, tag) {
       fs.rmSync(path.join(targetDir, `history-${sensor.id}-disk_pct.csv`), { force: true });
     }
   });
+  writeStorageStats(targetDir, sensors);
 }
 
 function buildPingCsvLines(metricKey, pointCount) {
@@ -363,6 +402,7 @@ function generateMixedFixtures() {
     path.join(dir, 'history-wan_ping-success_pct.csv'),
     buildPingCsvLines('success_pct', PING_POINTS)
   );
+  writeStorageStats(dir, sensors); // the ping files changed
 
   console.log(`generated variant: mixed -> ${dir}`);
 }
@@ -387,6 +427,7 @@ function generateSystemFixtures() {
     path.join(dir, 'history-wan_ping-success_pct.csv'),
     buildPingCsvLines('success_pct', PING_POINTS)
   );
+  writeStorageStats(dir, sensors); // the ping files changed
 
   console.log(`generated variant: system -> ${dir}`);
 }
@@ -449,6 +490,9 @@ function writeVariant(count) {
   [1, 2, 3, 4].forEach(writeVariant);
   generateMixedFixtures();
   generateSystemFixtures();
+  // The root set and the aggregator set are kept by hand; only their storage-stats.json is computed.
+  [FIXTURES_ROOT, path.join(VARIANTS_ROOT, 'aggregator')].forEach(dir =>
+    writeStorageStats(dir, JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8')).sensors));
   if (overwriteBaseline) {
     console.error('Warning: --overwrite-baseline requires either --count N or --manifest <path>. Skipped baseline overwrite.');
   }

@@ -95,6 +95,13 @@ class ToolTests(unittest.TestCase):
                 self.assertEqual(self.renders, [True])
                 self.assertFalse(self.path.with_suffix('.json.bak').exists())
 
+    def test_add_asks_again_for_a_name_that_the_validator_refuses(self):
+        """#322: the MAC question cannot repair a name, so the name question refuses it."""
+        code, text = self.run_tool(PING_ONLY, ['1', 'Kit$chen', 'Kitchen', 'aa:bb:cc:dd:ee:03', 'ADD'])
+        self.assertEqual(code, 0, text)
+        self.assertIn('Name cannot contain "<" or "$".', text)
+        self.assertEqual([s['id'] for s in load_manifest(self.path)], ['kitchen', 'wan_ping'])
+
     def test_remove_of_a_ping_device_saves_the_rest(self):
         code, text = self.run_tool(MIXED, ['2', '3', 'REMOVE'])
         self.assertEqual(code, 0, text)

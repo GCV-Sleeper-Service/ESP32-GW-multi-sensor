@@ -10,13 +10,13 @@ from typing import Dict, List
 
 MAC_RE = re.compile(r"^([0-9A-F]{2}:){5}[0-9A-F]{2}$")
 ID_RE = re.compile(r"^[a-z0-9_]{1,32}$")
-_FORBIDDEN_TEXT_RE = re.compile(r"""["'\\\x00-\x1f\x7f]""")
+_FORBIDDEN_TEXT_RE = re.compile(r"""["'\\\x00-\x1f\x7f-\x9f\u2028\u2029]""")
 
 BOARDS_DIR = Path(__file__).resolve().parent.parent / 'firmware' / 'boards'
 
 AGGREGATOR_MIN_POLL = 10
 AGGREGATOR_MAX_POLL = 300
-AGGREGATOR_MAX_SATELLITES = 10
+AGGREGATOR_MAX_SATELLITES = 8
 SATELLITE_ID_MAX_LEN = 31
 SATELLITE_NAME_MAX_BYTES = 63
 SATELLITE_URL_MAX_BYTES = 127
@@ -190,6 +190,8 @@ def canonicalize_sensors(sensors: List[Dict], allow_empty: bool = False) -> List
             raise ManifestError(
                 f'Sensor "{sid}" name contains a quote, an apostrophe, a backslash or a control character.'
             )
+        if "<" in raw_name or "$" in raw_name:
+            raise ManifestError(f'Sensor "{sid}" name contains "<" or "$".')
         if len(name) > NAME_MAX_LEN:
             raise ManifestError(
                 f'Sensor name "{name}" is too long ({len(name)} > {NAME_MAX_LEN}).'
@@ -264,8 +266,16 @@ def canonicalize_sensors(sensors: List[Dict], allow_empty: bool = False) -> List
                 source = {}
             if not isinstance(source, dict):
                 raise ManifestError(f'Sensor "{name}" source must be an object.')
-            if isinstance(source.get("description"), str) and source.get("description").strip():
-                entry["source"] = {"description": source["description"].strip()}
+            if "description" in source:
+                description = source["description"]
+                if (not isinstance(description, str) or has_forbidden_text(description)
+                        or len(description.strip()) > 120):
+                    raise ManifestError(
+                        f'Sensor "{name}" source.description must be at most 120 characters '
+                        'without a quote, an apostrophe, a backslash or a control character.'
+                    )
+                if description.strip():
+                    entry["source"] = {"description": description.strip()}
         if adapter != "thermopro_ble" and first_non_ble is None:
             first_non_ble = name
         seen_ids.add(sid)
@@ -588,6 +598,14 @@ def validate_gateway_config(config: Dict) -> None:
     name = config['esphome_name']
     if not re.match(r'^[a-z0-9][a-z0-9-]*$', name):
         raise ManifestError(f"esphome_name must be lowercase alphanumeric with hyphens: {name}")
+    if 'friendly_name' in config:
+        friendly_name = config['friendly_name']
+        if (not isinstance(friendly_name, str) or has_forbidden_text(friendly_name)
+                or "<" in friendly_name or "$" in friendly_name):
+            raise ManifestError(
+                'friendly_name must be a string without a quote, an apostrophe, a backslash, '
+                'a control character, "<" or "$".'
+            )
     # Validate IP format
     try:
         ipaddress.IPv4Address(config['wifi_address'])

@@ -41,8 +41,15 @@ function processImportFile(csvText, fileName) {
     if (statusEl) statusEl.textContent = 'Import error: ' + result.error;
     return;
   }
+  var dropped = result.dropped;
+  var droppedMessage = '';
+  if (dropped.epoch || dropped.value || dropped.repeated) {
+    droppedMessage = 'Dropped ' + dropped.epoch + ' point(s) with a malformed epoch, ' + dropped.value +
+      ' with a malformed value, ' + dropped.repeated + ' with a repeated epoch.';
+  }
   if (!result.sessions.length) {
-    if (statusEl) statusEl.textContent = 'No importable points found in file';
+    if (statusEl) statusEl.textContent = 'No importable points found in file' +
+      (droppedMessage ? '. ' + droppedMessage : '');
     return;
   }
 
@@ -62,16 +69,10 @@ function processImportFile(csvText, fileName) {
   var message = 'Import ' + count + ' points of ' + fileName + ' in ' + names.length + ' series: ' + names.join(', ') +
     '.\nPoints the board already holds keep their values; nothing is erased.';
   if (result.skipped.length) message += '\nSkipped (not stored on this board): ' + result.skipped.join(', ') + '.';
-  var dropped = result.dropped;
-  var droppedMessage = '';
-  if (dropped.epoch || dropped.value || dropped.repeated) {
-    droppedMessage = 'Dropped ' + dropped.epoch + ' point(s) with a malformed epoch, ' + dropped.value +
-      ' with a malformed value, ' + dropped.repeated + ' with a repeated epoch.';
-    message += '\n' + droppedMessage;
-  }
+  if (droppedMessage) message += '\n' + droppedMessage;
   if (futureCount) {
     message += '\n' + futureCount + " point(s) lie more than 900 s ahead of this browser's clock (first: epoch " +
-      firstFuture + '): the board counts them invalid and does not write them.';
+      firstFuture + '): the board refuses points more than 900 s ahead of its own clock when it takes them.';
   }
   if (!confirm(message + '\nContinue?')) {
     if (statusEl) statusEl.textContent = 'Import cancelled';

@@ -1,16 +1,16 @@
 #pragma once
 // ═══════════════════════════════════════════════════════════════════
-// config-v7.7.3.2.h - hourly persistence with dedicated history NVS partition
+// config-v7.7.3.3.h - hourly persistence with dedicated history NVS partition
 // Source fragment: firmware/core/config.h. Assembled output: dashboard/sensor_history_multi.h.
 //
 // CSV import merges one device and metric into v3, using a session number in each data and finish path.
 //
 // PURPOSE:
 //   Keeps 24 hours of 15-minute averages in RAM ring buffers for fast
-//   reads and recent-history charting, persists one 1-hour segment
-//   per hour into a dedicated history NVS partition, restores the
-//   newest 24h worth of segments on boot, and serves merged history
-//   (flash segments + newer RAM points) from the existing ESPHome
+//   reads and recent-history charting, writes to six-hour windows
+//   once an hour in the dedicated history NVS partition, restores
+//   recent points on boot, and serves flash history and newer RAM
+//   points from the existing ESPHome
 //   web server.
 //
 // Current behavior:
@@ -21,8 +21,7 @@
 //
 // RETENTION MODEL:
 //   RAM: 24h rolling window, written every 15 minutes
-//   NVS: 45 days of circular hourly segments in a dedicated history partition
-//   Effective user-visible history: about 45 days (flash + newest RAM overlap filtered)
+//   NVS: the hourly writer makes room by evicting the device's oldest windows
 //
 // ENDPOINTS:
 //   GET  /history/{id}/temp   -> "epoch,value\n" lines
@@ -36,7 +35,7 @@
 //   POST /api/import/d/<n>/<data> -> queue points for the session (requires Basic auth)
 //   POST /api/import/finish/<n> -> finish the session after its queue drains (requires Basic auth)
 //   GET  /api/import/status -> status and point counts for the last session
-//   GET  /api/storage-stats   -> partition sizes + live NVS usage + retained-history estimates (including retention_days from PERSIST_DAYS)
+//   GET  /api/storage-stats   -> partition sizes, live NVS usage, and v3 device status
 //   GET  /api/status          -> version, uptime, sensor status, heap (no auth)
 //
 // FRAMEWORK: ESPHome ESP-IDF via AsyncWebHandler + partition-specific NVS APIs
@@ -51,6 +50,7 @@
 #include <new>
 #include <string>
 #include <cctype>
+#include <sys/socket.h>
 
 
 #include "esphome/core/log.h"

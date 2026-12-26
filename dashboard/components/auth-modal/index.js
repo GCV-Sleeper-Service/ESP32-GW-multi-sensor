@@ -1,20 +1,3 @@
-function importFetchJsonWithRetry(url, options, label, statusEl, attempt) {
-  var tryNum = Number(attempt || 1);
-  return authFetch(url, options)
-    .then(safeJsonResponse)
-    .catch(function(err) {
-      if (!isTransientImportError(err) || tryNum >= 3) throw err;
-      var waitMs = 500 * Math.pow(2, tryNum - 1);
-      if (statusEl) {
-        statusEl.textContent = 'Transient tunnel/origin error during ' + label +
-          '; retrying in ' + waitMs + ' ms (attempt ' + (tryNum + 1) + '/3)...';
-      }
-      return delay(waitMs).then(function() {
-        return importFetchJsonWithRetry(url, options, label, statusEl, tryNum + 1);
-      });
-    });
-}
-
 function requestManagementCredentials(actionLabel) {
   return new Promise(function(resolve, reject) {
     var modal = document.getElementById('authModal');

@@ -154,18 +154,23 @@ function fetchSensorHistoryRows(sensor) {
 function fetchAllSensorHistoryRowsSequentially(sensors, onProgress) {
   var queue = Array.isArray(sensors) ? sensors.slice() : [];
   var results = new Array(queue.length);
+  var failed = [];
   return queue.reduce(function(chain, sensor, idx) {
     return chain.then(function() {
+      if (!getMetricColumnsForSensor(sensor, window._manifest).length) {
+        results[idx] = [];
+        return;
+      }
       if (typeof onProgress === 'function') onProgress(idx, sensor, queue.length);
       return fetchSensorHistoryRows(sensor).then(function(rows) {
         results[idx] = rows;
       }).catch(function() {
-        // BUG-046: tolerate per-sensor fetch failures (e.g. empty history after migration)
+        failed.push(sensor);
         results[idx] = [];
       });
     });
   }, Promise.resolve()).then(function() {
-    return results;
+    return { rows: results, failed: failed };
   });
 }
 

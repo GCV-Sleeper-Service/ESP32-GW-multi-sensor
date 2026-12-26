@@ -177,6 +177,15 @@ function notFound(res, msg) {
 
 // v7.7.3.1 (spec 2.3, 2.4): the import session and the key count of the mock.
 let mockKeyCount = null;
+let mockCensus = null;
+
+// The keys that the fixture's store holds for a device: one d3_ key for each 6 h window, one m3_ key.
+function mockDeviceKeys(deviceId) {
+  const stats = loadFixtureJson('storage-stats.json', { ok: false });
+  const device = stats.persist_v3.devices.find(d => d.id === deviceId);
+  const d3 = device && device.newest ? (device.newest - device.oldest) / (stats.persist_v3.window_hours * 3600) + 1 : 0;
+  return { d3: d3, ds: 0, dm: 0, m3: d3 ? 1 : 0, total: d3 + (d3 ? 1 : 0) };
+}
 let mockImportNumber = 0;   // the session number of the last begin (PLAN-105): 1 first, never 0 after a begin
 function newImportStatus(state, device, metric, session) {
   return { state: state, device: device, metric: metric, session: session, queued: 0, written: 0, kept: 0, invalid: 0,
@@ -276,12 +285,25 @@ const server = http.createServer(function(req, res) {
       if (!storedSeries().some(k => k.split('/')[0] === deviceId)) {
         return json(res, { ok: false, message: 'Unknown device', status: 404 }, 404);
       }
-      mockKeyCount = { state: 'done', device: deviceId, d3: 4, ds: 0, dm: 0, m3: 1, total: 5,
+      mockKeyCount = { state: 'done', device: deviceId, ...mockDeviceKeys(deviceId),
         finished: Math.floor(Date.now() / 1000), stack_free: 5200 };
       return json(res, { ok: true, device_id: deviceId, state: 'scheduled' }, 202);
     }
+    // v7.7.3.3 (R17): ?census=1 needs the login, answers 202, and the census appears in persist_v3.census.
     const stats = loadFixtureJson('storage-stats.json', { ok: false });
-    if (mockKeyCount) stats.persist_v3 = Object.assign({}, stats.persist_v3 || {}, { keys: mockKeyCount });
+    if (parsed.query.census !== undefined) {
+      if (!checkAuth(req)) return json(res, { ok: false, message: 'Unauthorized', status: 401 }, 401);
+      const devices = stats.persist_v3.devices.map(function(d) {
+        const keys = mockDeviceKeys(d.id);
+        return { id: d.id, d3: keys.d3, m3: keys.m3, ds: 0, dm: 0, v3: keys.m3 ? 'own' : 'none', ring: 'none' };
+      });
+      mockCensus = { state: 'done', total: devices.reduce((sum, d) => sum + d.d3 + d.m3, 0), old_meta: 0, old_seg: 0,
+        m3_mig: 0, other: 0, other_ns: 0, foreign_over: 0, finished: Math.floor(Date.now() / 1000), stack_free: 5200,
+        devices: devices, foreign: [] };
+      return json(res, { ok: true, state: 'scheduled' }, 202);
+    }
+    if (mockKeyCount) stats.persist_v3.keys = mockKeyCount;
+    if (mockCensus) stats.persist_v3.census = mockCensus;
     return json(res, stats);
   }
 

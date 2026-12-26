@@ -38,7 +38,7 @@ Any HTTP handler that writes, erases, initializes or commits NVS MUST:
 2. Send the HTTP response immediately
 3. Spawn a FreeRTOS task via `xTaskCreate` with 8192-byte stack for the heavy work
 
-NVS writes, erases, initialization and commits must NEVER run on the httpd task. Existing examples: `schedule_reboot_()`, `schedule_reset_satellites_()`, `schedule_delete_data_()`. A read-only, streamed read may run in the handler when it opens its own read-only handle (`nvs_open_from_partition()` with `NVS_READONLY`), sends its output in chunks (BUG-082) and calls `maybe_yield_nvs_scan_()` between reads (BUG-043) (PLAN-075). `handle_storage_stats_()` meets it since v7.7.2.1 (#248 B10). Both history routes meet it since v7.7.2.2: `handle_history_()` and `handle_api_v2_history_()` read through `dev_stream_history_()` (PLAN-087). The import follows Rule 40 from v7.7.3.1 (R14, PLAN-099): its begin, data and finish routes make no NVS call, and its data handlers only parse points and queue them in RAM; one import task, created after the begin's answer, writes them into v3 under the v3 lock and erases nothing.
+NVS writes, erases, initialization and commits must NEVER run on the httpd task. Existing examples: `schedule_reboot_()`, `schedule_reset_satellites_()`, `schedule_delete_data_()`. A read-only, streamed read may run in the handler when it opens its own read-only handle (`nvs_open_from_partition()` with `NVS_READONLY`), sends its output in chunks (BUG-082) and calls `maybe_yield_nvs_scan_()` between reads (BUG-043) (PLAN-075). `handle_storage_stats_()` meets it since v7.7.2.1 (#248 B10). Both history routes meet it since v7.7.2.2: `handle_history_()` and `handle_api_v2_history_()` read through `dev_stream_history_()` (PLAN-087). The import follows Rule 40 from v7.7.3.1 (R14, PLAN-099): its begin, data and finish routes make no NVS call, and its data handlers only parse points and queue them in RAM; one import task, created after the begin's answer, writes them into v3 under the v3 lock and erases nothing. The key count and the census meet it too: `GET /api/storage-stats?keys=<id>` (since v7.7.3.1, R14; named here by #271) and `?census=1` (R17, PLAN-126) answer 202 after the login and create a read-only task (`hist_keys`, `hist_census`, 8192 bytes) that reads under the v3 lock.
 
 ### POST Content-Type
 
@@ -91,7 +91,7 @@ bash scripts/provision.sh satellite
 
 ### Streamed Responses (BUG-082)
 
-Never build a full CSV response in RAM. History endpoints stream with `httpd_resp_send_chunk()` (`handle_history_()` and `handle_api_v2_history_()` in `firmware/core/web-handler.h`); the aggregator dechunks upstream history in `fetch_to_buffer()` (`firmware/core/aggregator-runtime.h`). Any new endpoint that serialises NVS-backed data MUST use the same chunked pattern.
+Never build a full CSV response in RAM. History endpoints stream with `httpd_resp_send_chunk()` (`handle_history_()` and `handle_api_v2_history_()` in `firmware/core/web-handler.h`); the aggregator dechunks upstream history in `fetch_to_buffer()` (`firmware/core/aggregator-runtime.h`). Any new endpoint that serialises NVS-backed data MUST use the same chunked pattern. After a failed chunk send a handler sends no terminating chunk: it closes the connection, so that a cut answer cannot look complete (`finalize_chunked_response_()`, #302).
 
 ### Version Bumps
 
@@ -158,7 +158,7 @@ When reviewing PRs, check:
 
 ## Code Review Rules
 
-- History data, P1: a change that erases or overwrites history keys outside a ring's normal rotation, or stops writing them, without the rollback path that the step's prompt names (`hist_meta` and `seg_*` of the old engine, `dm_*` and `ds_*` of the per-device rings, `m3_*` and `d3_*` of R11's format, PLAN-067). Safe path: the step's migration, after the export that its prompt names.
+- History data, P1: a change that erases or overwrites history keys outside a ring's normal rotation, or stops writing them, without the rollback path that the step's prompt names (`m3_*` and `d3_*` of R11's format, PLAN-067). Since v7.7.3.3 no code writes `hist_meta`, `seg_*`, `dm_*` or `ds_*` or reads points from them; only a delete, of a device or of all history, erases ring keys, `dm_*` and `ds_*` (PLAN-127). Safe path: the step's migration, after the export that its prompt names.
 - Gates, P1: a check or gate of a prompt or a check file that passes when its condition fails, such as a missing `fail` or `exit`, a precondition that is not tested, or a pattern that can never match. Safe path: the check prints `⛔ CHECKPOINT FAILED` and exits non-zero on the failed condition, and a negative test shows that it stops.
 - Secrets, P0: a user name with its password, an API key or an OTA password in an added line, the PR body or a comment. Safe path: `curl -u "$ESP_USER:$ESP_PASS"`, and `!secret` names in YAML (SEC-003).
 

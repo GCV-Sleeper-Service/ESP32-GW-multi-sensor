@@ -370,6 +370,19 @@ test.describe('v7.7.3.2 import panel: values, dropped points, retries, stop rule
     expect(posts(log)).toEqual(['/api/import/begin/office/temp', `/api/import/d/41/${T0},20.5;${T0 + 2700},21`, '/api/import/finish/41']);
   });
 
+  test('#320: a file whose every point is dropped shows the counts by cause; a file without points keeps the short text', async ({ page }) => {
+    const log = await fakeImportBoard(page);
+    await loadDashboard(page);
+    page.on('dialog', dialog => { throw new Error('unexpected dialog: ' + dialog.message()); });
+    await page.evaluate(text => processImportFile(text, 'dropped.csv'),
+      `device,metric,epoch,value\noffice,temp,17x,21.00\noffice,temp,${T0},abc\noffice,hum,${T0},1e39\n`);
+    await expect(page.locator('#mgmt-status')).toHaveText('No importable points found in file. ' +
+      'Dropped 1 point(s) with a malformed epoch, 2 with a malformed value, 0 with a repeated epoch.');
+    await page.evaluate(text => processImportFile(text, 'other.csv'), `device,metric,epoch,value\nnosuch,temp,${T0},21.00\n`);
+    await expect(page.locator('#mgmt-status')).toHaveText('No importable points found in file');
+    expect(posts(log)).toEqual([]);
+  });
+
   test("points more than 900 s ahead of the browser's clock are named before the import; they are still sent", async ({ page }) => {
     const log = await fakeImportBoard(page);
     await loadDashboard(page);
@@ -378,7 +391,7 @@ test.describe('v7.7.3.2 import panel: values, dropped points, retries, stop rule
     const message = await importFile(page, 'ahead.csv', file);
     // exactly 900 s ahead is not named: one point of two
     expect(message).toContain(`\n1 point(s) lie more than 900 s ahead of this browser's clock (first: epoch ${now + 5000}): ` +
-      'the board counts them invalid and does not write them.\nContinue?');
+      'the board refuses points more than 900 s ahead of its own clock when it takes them.\nContinue?');
     await expect(page.locator('#mgmt-status')).toContainText('Import complete: ', { timeout: 20000 });
     expect(posts(log)).toEqual(['/api/import/begin/office/temp', `/api/import/d/41/${now + 900},20;${now + 5000},21`, '/api/import/finish/41']);
   });

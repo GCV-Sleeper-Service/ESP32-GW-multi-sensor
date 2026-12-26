@@ -79,29 +79,23 @@ static uint8_t dev3_admit_(int persist_index, int metric_index, int row) {
   if (dev3_delete_reserved_()) return DEV3_ADMIT_RESERVED;
   if (dev3_import_reserved_()) return DEV3_ADMIT_IMPORTING;
   if (!dev3_lock_(0)) return DEV3_ADMIT_LOCKED;
-  uint8_t view = DEV3_VIEW_NONE;
-  dev3_mig_get_(&view);
   uint8_t result = DEV3_ADMIT_OK;
-  if (!g_dev3_mig_known || !dev3_delete_view_ok_(persist_index, view)) {
-    result = DEV3_ADMIT_MIGRATION;
+  portENTER_CRITICAL(&g_dev_persist_status_mux);
+  if (g_dev3_delete_reserved) {
+    result = DEV3_ADMIT_RESERVED;
+  } else if (g_dev3_import_reserved) {
+    result = DEV3_ADMIT_IMPORTING;
+  } else if (importing) {
+    g_dev3_import_reserved = true;
   } else {
-    portENTER_CRITICAL(&g_dev_persist_status_mux);
-    if (g_dev3_delete_reserved) {
-      result = DEV3_ADMIT_RESERVED;
-    } else if (g_dev3_import_reserved) {
-      result = DEV3_ADMIT_IMPORTING;
-    } else if (importing) {
-      g_dev3_import_reserved = true;
-    } else {
-      g_dev3_delete = Dev3DeleteStatus();
-      g_dev3_delete.persist_index = persist_index;
-      g_dev3_delete.state = DEV3_DEL_SCHEDULED;
-      g_dev3_delete_reserved = true;
-    }
-    portEXIT_CRITICAL(&g_dev_persist_status_mux);
-    if (result == DEV3_ADMIT_OK && importing) {
-      dev3_import_open_(persist_index, metric_index, row, (uint32_t) (esp_timer_get_time() / 1000));
-    }
+    g_dev3_delete = Dev3DeleteStatus();
+    g_dev3_delete.persist_index = persist_index;
+    g_dev3_delete.state = DEV3_DEL_SCHEDULED;
+    g_dev3_delete_reserved = true;
+  }
+  portEXIT_CRITICAL(&g_dev_persist_status_mux);
+  if (result == DEV3_ADMIT_OK && importing) {
+    dev3_import_open_(persist_index, metric_index, row, (uint32_t) (esp_timer_get_time() / 1000));
   }
   dev3_unlock_();
   return result;
@@ -180,21 +174,40 @@ static bool dev3_count_active_(uint8_t state) {
   return state == DEV3_CNT_SCHEDULED || state == DEV3_CNT_RUNNING;
 }
 
+static bool dev3_count_busy_() {
+  return dev3_count_active_(dev3_keys_get_().state) || dev3_count_active_(dev3_census_get_().state);
+}
+
 static uint8_t dev3_count_admit_(int persist_index) {
-  if (dev3_count_active_(dev3_keys_get_().state)) return DEV3_COUNT_BUSY;
+  if (dev3_count_busy_()) return DEV3_COUNT_BUSY;
   if (!dev3_lock_(0)) return DEV3_COUNT_LOCKED;
-  uint8_t view;
-  dev3_mig_get_(&view);
   uint8_t result = DEV3_COUNT_OK;
-  if (view == DEV3_VIEW_WAITING || view == DEV3_VIEW_RUNNING) {
+  if (dev3_import_reserved_() || dev3_delete_reserved_()) {
     result = DEV3_COUNT_LOCKED;
-  } else if (dev3_count_active_(dev3_keys_get_().state)) {
+  } else if (dev3_count_busy_()) {
     result = DEV3_COUNT_BUSY;
   } else {
     Dev3KeyCount count;
     count.persist_index = persist_index;
     count.state = DEV3_CNT_SCHEDULED;
     dev3_keys_put_(count);
+  }
+  dev3_unlock_();
+  return result;
+}
+
+static uint8_t dev3_census_admit_() {
+  if (dev3_count_busy_()) return DEV3_COUNT_BUSY;
+  if (!dev3_lock_(0)) return DEV3_COUNT_LOCKED;
+  uint8_t result = DEV3_COUNT_OK;
+  if (dev3_import_reserved_() || dev3_delete_reserved_()) {
+    result = DEV3_COUNT_LOCKED;
+  } else if (dev3_count_busy_()) {
+    result = DEV3_COUNT_BUSY;
+  } else {
+    Dev3Census census;
+    census.state = DEV3_CNT_SCHEDULED;
+    dev3_census_put_(census);
   }
   dev3_unlock_();
   return result;
@@ -253,72 +266,64 @@ static void schedule_key_count_(int persist_index) {
   }
 }
 
-// ── Deferred management task: the migration to v3 (v7.7.2.2, PLAN-067) ────
-// The migration writes and erases NVS, so it runs on a task of its own (Rule 40). It waits for a valid clock, because a
-// point is placed and judged by its time.
+static void dev3_census_task_(void *) {
+  Dev3Census census;
+  Dev3CensusRow rows[DEV3_CENSUS_ROWS];
+  bool success = false;
+  if (dev3_lock_(portMAX_DELAY)) {
+    census.state = DEV3_CNT_RUNNING;
+    dev3_census_put_(census);
+    for (int i = 0; i < PERSIST_DEVICE_COUNT; ++i) rows[i].hash = device_id_hash_(PERSIST_DEVICE_IDS[i]);
 
-static void dev3_migration_task_(void *) {
-  uint32_t now = dev3_clock_();
-  while (now == 0) {
-    vTaskDelay(pdMS_TO_TICKS(5000));
-    now = dev3_clock_();
+    nvs_handle_t handle;
+    const esp_err_t opened = nvs_open_from_partition(HISTORY_PARTITION_LABEL, HISTORY_NAMESPACE, NVS_READONLY, &handle);
+    if (opened == ESP_OK || opened == ESP_ERR_NVS_NOT_FOUND) {
+      int reads = 0;
+      nvs_iterator_t iterator = nullptr;
+      esp_err_t err = nvs_entry_find(HISTORY_PARTITION_LABEL, nullptr, NVS_TYPE_ANY, &iterator);
+      while (err == ESP_OK) {
+        nvs_entry_info_t entry;
+        if (nvs_entry_info(iterator, &entry) != ESP_OK) {
+          err = ESP_FAIL;
+          break;
+        }
+        dev3_census_key_(entry, census, rows);
+        maybe_yield_nvs_scan_(++reads);
+        err = nvs_entry_next(&iterator);
+      }
+      nvs_release_iterator(iterator);
+      success = err == ESP_ERR_NVS_NOT_FOUND;
+      if (opened == ESP_OK) {
+        if (success) {
+          for (int i = 0; i < PERSIST_DEVICE_COUNT + census.foreign; ++i) {
+            auto &row = rows[i];
+            maybe_yield_nvs_scan_(++reads);
+            row.v3 = dev3_census_owner_<DeviceWindowMeta>(handle, "m3", row.hash, DEV3_MAGIC, DEV3_VERSION);
+            maybe_yield_nvs_scan_(++reads);
+            row.ring = dev3_census_owner_<DeviceHistoryMeta>(handle, "dm", row.hash, DEV_HIST_MAGIC, DEV_HIST_VERSION);
+          }
+        }
+        nvs_close(handle);
+      }
+    }
+    dev3_unlock_();
   }
-  dev3_migrate_run_(now);
+  if (!success) census = Dev3Census();
+  census.state = success ? DEV3_CNT_DONE : DEV3_CNT_FAILED;
+  census.finished_epoch = dev3_clock_();
+  census.stack_free = (uint32_t) (uxTaskGetStackHighWaterMark(nullptr) * sizeof(StackType_t));
+  dev3_census_put_(census, success ? rows : nullptr);
   vTaskDelete(nullptr);
 }
 
-// Starts the migration when something is left for it; otherwise it shows the state that an earlier run saved. Called at
-// boot, after the restores (`retry` false), and by the hourly tick (`retry` true), which acts only after a run that stopped.
-// It holds the v3 lock and reads the view under it, so that it never overlaps the erase of a delete and the hourly writer
-// sees "waiting" before it writes (R11 re-audit, Gemini F-04); the hourly tick does not wait for the lock: it tries again an
-// hour later. One probe of the store decides (Astra M2, Gemini F-12): an NVS error shows "failed", never "none".
-static void schedule_history_migration_(bool retry) {
-  if (!dev3_lock_(retry ? 0 : portMAX_DELAY)) return;
-  if (dev3_delete_reserved_()) {
-    dev3_unlock_();
-    return;
+static void schedule_census_() {
+  if (xTaskCreate(dev3_census_task_, "hist_census", 8192, nullptr, 1, nullptr) != pdPASS) {
+    Dev3Census census;
+    census.state = DEV3_CNT_FAILED;
+    census.finished_epoch = dev3_clock_();
+    dev3_census_put_(census);
   }
-  if (dev3_import_reserved_() || dev3_count_active_(dev3_keys_get_().state)) {
-    dev3_unlock_();
-    return;
-  }
-  uint8_t view = DEV3_VIEW_NONE;
-  dev3_mig_get_(&view);
-  if (retry && view != DEV3_VIEW_FAILED) {
-    dev3_unlock_();
-    return;
-  }
-  MigrationState saved;
-  int probe = -1;
-  nvs_handle_t handle;
-  const esp_err_t err = nvs_open_from_partition(HISTORY_PARTITION_LABEL, HISTORY_NAMESPACE, NVS_READONLY, &handle);
-  if (err == ESP_ERR_NVS_NOT_FOUND) {
-    probe = 0;   // no namespace yet: no key
-  } else if (err == ESP_OK) {
-    probe = dev3_migration_probe_(handle, &saved);
-    nvs_close(handle);
-  } else {
-    // The store cannot be read: "failed", so that the hourly writer keeps the migration's room and the next hourly tick
-    // tries again (R11 external round, X6).
-    ESP_LOGE(TAG, "schedule_history_migration_: nvs_open_from_partition failed: %s", esp_err_to_name(err));
-  }
-  if (probe < 0) {
-    dev3_mig_publish_(saved, DEV3_VIEW_FAILED);
-  } else if (probe == 0) {
-    const bool done = saved.state == DEV3_MIG_DONE;
-    dev3_mig_publish_(done ? saved : MigrationState(), done ? DEV3_VIEW_DONE : DEV3_VIEW_NONE);
-  } else {
-    // "waiting" before the task exists: from here on the hourly writer writes nothing until the run ends.
-    dev3_mig_publish_(saved, DEV3_VIEW_WAITING);
-    if (xTaskCreate(dev3_migration_task_, "hist_mig3", 8192, nullptr, 1, nullptr) != pdPASS) {
-      ESP_LOGE(TAG, "schedule_history_migration_: xTaskCreate failed");
-      dev3_mig_publish_(saved, DEV3_VIEW_FAILED);
-    }
-  }
-  g_dev3_mig_known = true;
-  dev3_unlock_();
 }
-
 
 // ═══════════════════════════════════════════════════════════════════
 // PingAdapter — periodic ICMP ping probe as a low-priority RTOS task

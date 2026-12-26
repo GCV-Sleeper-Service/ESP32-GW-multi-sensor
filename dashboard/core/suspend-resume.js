@@ -73,14 +73,3 @@ function resumeDashboardNetworkActivity() {
   }
 }
 
-function isTransientImportError(err) {
-  var msg = (err && err.message ? err.message : String(err || '')).toLowerCase();
-  if (!msg) return false;
-  return /http\s+(502|503|504|520|522|524)\b/.test(msg) ||
-    msg.indexOf('failed to fetch') >= 0 ||
-    msg.indexOf('networkerror') >= 0 ||
-    msg.indexOf('load failed') >= 0 ||
-    msg.indexOf('bad gateway') >= 0 ||
-    msg.indexOf('connection reset') >= 0;
-}
-
