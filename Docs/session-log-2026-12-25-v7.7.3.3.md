@@ -4,6 +4,8 @@ Codex, based on GPT-6. Times are UTC.
 
 The operator's dispatch record identifies the intended agent as Codex in VS Code, GPT-6.2 Sol, with Medium reasoning effort. The active harness identifies the agent as Codex, based on GPT-6, and does not expose a more specific model name, context window, or effort.
 
+The [operator's confirmation](https://github.com/GCV-Sleeper-Service/ESP32-GW-multi-sensor/pull/329#issuecomment-8082823149) confirms the dispatch identity on both accounts and restates the original .191 observation in the exact UTC form.
+
 ## Build and verification
 
 - The setup and bundle hashes matched. The draft PR opened at bootstrap commit `7d77555`, and the checked dispatch files were pushed at `81daca8`.
