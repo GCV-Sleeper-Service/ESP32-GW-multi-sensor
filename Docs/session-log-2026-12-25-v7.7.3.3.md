@@ -73,6 +73,10 @@ Original operator message, preserving its code spans and time zone: `live view .
 
 The inline rerun passed on `31370f2`. Gemini and the automatic Codex review completed. Copilot posted an incomplete review with two findings. Four findings required no code change. The four-digit legacy key and hash-collision ownership findings were routed to the operator and planning session because the supplied census oracle also encodes the existing rules.
 
+## External and requested Codex reviews
+
+Reviews A and C led to a documentation fix cycle, and Review B led to a second one to record the operator's answers and reconcile the audit counts. The requested Codex review returned receipt 8083476062 with zero P0–P3 findings on `3b6cf31ce60357645ca99d1d77c7b805439789af`. All review-round commits retained firmware identity `3f74831bbca5`.
+
 ## Kept evidence lines
 
 host PASS: run-host-tests PASS (20 runs: 10 tests, plain and ASan); the old reader rule fails t17_reader, firmware 3f74831bbca5
