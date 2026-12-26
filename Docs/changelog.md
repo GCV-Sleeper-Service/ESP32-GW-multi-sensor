@@ -5,6 +5,7 @@ All notable changes to the ESP32-C3 Multi-Sensor BLE Gateway.
 ## [v7.7.3.3] - 2026-12-25 - Phase 7 history engine closure
 
 - The firmware starts the history partition at boot and restores v3 before registering the web routes. It removes the oldest store and its migration, the v2 ring reader and writer, and their storage statistics. The v2 ring keys stay on flash until their device is deleted. The v3 format remains compatible with v7.7.3.2 (#222, #258).
+- `/api/status/full` drops the legacy `persist_days` field. Use the per-device stored range in `persist_v3.devices` from `/api/storage-stats` to read actual retention.
 - Authenticated `GET /api/storage-stats?census=1` starts a read-only key census. It counts keys by type and owner, reports foreign hashes, and publishes the results in `persist_v3.census`.
 - A failed history or storage response closes its connection without the last chunk (#302). The first import session after boot starts with a random nonzero number (#303). History reads use each device's stored window range and continue to hide points more than a day ahead of a valid clock (#259).
 - The backup script fails when completed session counters do not account for every point sent or when the run writes or keeps none of the points sent (#325). The script and dashboard warn that the board applies its own clock to the 900-second import limit (#316).

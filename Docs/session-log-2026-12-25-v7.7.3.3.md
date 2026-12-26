@@ -2,6 +2,8 @@
 
 Codex, based on GPT-6. Times are UTC.
 
+The operator's dispatch record identifies the intended agent as Codex in VS Code, GPT-6.2 Sol, with Medium reasoning effort. The active harness identifies the agent as Codex, based on GPT-6, and does not expose a more specific model name, context window, or effort.
+
 ## Build and verification
 
 - The setup and bundle hashes matched. The draft PR opened at bootstrap commit `7d77555`, and the checked dispatch files were pushed at `81daca8`.
@@ -62,6 +64,8 @@ Codex, based on GPT-6. Times are UTC.
 live view .191: ok, 2026-12-26 00:26 UTC
 
 The operator reported 4:26 PM PST on 2026-12-25. The line above records the same time in UTC.
+
+Original operator message, preserving its code spans and time zone: `live view .191: ok, 2026-12-25 4:26PM `PST
 
 ## Inline review
 
