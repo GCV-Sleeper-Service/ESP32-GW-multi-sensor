@@ -63,6 +63,10 @@ live view .191: ok, 2026-12-26 00:26 UTC
 
 The operator reported 4:26 PM PST on 2026-12-25. The line above records the same time in UTC.
 
+## Inline review
+
+The inline rerun passed on `31370f2`. Gemini and the automatic Codex review completed. Copilot posted an incomplete review with two findings. Four findings required no code change. The four-digit legacy key and hash-collision ownership findings were routed to the operator and planning session because the supplied census oracle also encodes the existing rules.
+
 ## Kept evidence lines
 
 host PASS: run-host-tests PASS (20 runs: 10 tests, plain and ASan); the old reader rule fails t17_reader, firmware 3f74831bbca5
