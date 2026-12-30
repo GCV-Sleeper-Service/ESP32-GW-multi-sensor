@@ -9,6 +9,7 @@ _Index written 2026-11-16 for the step R3c (PLAN-025)._
 |---|---|
 | `Docs/archive/` (this folder) | Early architecture notes, research on issues #163 to #165, prompt-writing notes, and templates that are no longer in use |
 | `completed-phases/` | Plans, closure records and one-time procedures of phases that are complete: Phases 3 to 6, D, X, Y and V |
+| `method-2026-12/` | The method texts that `Docs/development-routine.md` replaced (PLAN-132) |
 | `methodology-audits-2026-05/` | The four audits of the prompt-producing method of May 2026. They were inputs to the method that PR #234 bound |
 | `phase-X-plans/`, `phase-Y-plans/`, `phase-x-artifacts/` | Draft plans and working papers of Phases X and Y |
 | `planning-2026-05/` | The planning session of 2026-05-07 and the plans it replaced. `Docs/plan-of-record.md` holds what is still valid |
@@ -71,8 +72,21 @@ _Index written 2026-11-16 for the step R3c (PLAN-025)._
 
 ## What moved here on 2026-11-21
 
-One file, with `git mv` and no edit, in R5a (PLAN-025, PLAN-038). Its tracking rules are now in `prompts/producer-contract.md`, section 8.
+One file, with `git mv` and no edit, in R5a (PLAN-025, PLAN-038). Its tracking rules went to `prompts/producer-contract.md`, section 8.
 
 | Old path | New path |
 |---|---|
 | `Docs/phase7-github-tracking-supplement.md` | `Docs/archive/planning-2026-05/phase7-github-tracking-supplement.md` |
+
+## What moved to `method-2026-12/`
+
+Six files, each with `git mv` and no edit, in the pull request that adds `Docs/development-routine.md` (PLAN-025, PLAN-132).
+
+| Old path | New path |
+|---|---|
+| `prompts/producer-contract.md` | `Docs/archive/method-2026-12/producer-contract.md` |
+| `Docs/planner-start-here.md` | `Docs/archive/method-2026-12/planner-start-here.md` |
+| `Docs/templates/prompt-audit-template.md` | `Docs/archive/method-2026-12/prompt-audit-template.md` |
+| `prompts/handoff/phase7-batch-production-prompt-v3.md` | `Docs/archive/method-2026-12/phase7-batch-production-prompt-v3.md` |
+| `prompts/phase7/consolidated-audit-template-phase7.md` | `Docs/archive/method-2026-12/consolidated-audit-template-phase7.md` |
+| `prompts/handoff/methodology-audit-findings-for-planning.md` | `Docs/archive/method-2026-12/methodology-audit-findings-for-planning.md` |

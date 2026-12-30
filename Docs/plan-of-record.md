@@ -14,27 +14,26 @@ This file answers one question: which step comes next, and what is in it.
 | What was decided, and why? | `Docs/decisions/decision-log.md` |
 | What is true now: version, boards, open issues? | `CURRENT-STATE.md` |
 | Which step is next, what is its scope, when is it done? | This file |
-| How is a step executed? | `Docs/development-process-guide.md`; the method itself is the HowTo it pins |
-| What does the operator do in a step? | The page of the step in `Docs/operator/` |
+| How is a step executed? | `Docs/development-routine.md`; the guards are in `AGENTS.md` (PLAN-132) |
 
 Rules for this file:
 
-- A step's pull request marks its own row in the ladder (section 3) and moves "You are here" (section 2). Process guide §2.5 item 2 asks for this.
+- This file changes at planning or closure; a step edits it only to change the fact it records (`Docs/development-routine.md`, section 7; PLAN-132).
 - A change of the order or of the scope of a step writes a decision row first, then changes this file (HowTo §3.4).
 - No planned date and no forecast date is stored here. Section 4 says how a forecast is computed.
 - Nothing private is stored here: no MAC address, no hub port, no login.
 - The fleet table is not here. It is in `CURRENT-STATE.md` (BOARD-002).
-- The planning notes outside this repository are working notes in the private planning repository that `Docs/planner-start-here.md` names. They are not a source (PLAN-024, PLAN-035).
+- The planning notes outside this repository are working notes in the private planning repository. They are not a source (PLAN-024, PLAN-035).
 
-Who starts where: a planning or prompt-producing session starts at `Docs/planner-start-here.md`; a coding agent at `AGENTS.md`; the operator at `Docs/operator/`.
+Who starts where: every session at `Docs/development-routine.md`, with `AGENTS.md`; a coding agent also at its task under `tasks/` (PLAN-132).
 
 ## 2. You are here
 
-The last merged step is **R17**, PR #329: v7.7.3.3, which closes the firmware work of Phase 7 (HIGH; PLAN-124 to PLAN-131). The oldest store, its migration and the v2 rings' writer, restore and reader are gone; a read-only census counts every key; #302, #303 and the reader part of #259 are in. The boards .184, .173, .191 and .189 run v7.7.3.3; their readings are in this step's session log. The keys of the last eight rings stay in flash, unread, until a delete of their device (PLAN-127). .180 goes through v7.7.3.2 before any later firmware (PLAN-126). The WROOM .170 is retired on v7.7.1.3 (PLAN-050) and leaves the LAN before any Internet route (PLAN-069). Next is **R19**, the Phase 7 closure review; then R20, R15b, R21 and R18 (PLAN-124).
+The last merged firmware step is **R17**, PR #329: v7.7.3.3, which closes the firmware work of Phase 7 (HIGH; PLAN-124 to PLAN-131). The oldest store, its migration and the v2 rings' writer, restore and reader are gone; a read-only census counts every key; #302, #303 and the reader part of #259 are in. The boards .184, .173, .191 and .189 run v7.7.3.3; their readings are in this step's session log. The keys of the last eight rings stay in flash, unread, until a delete of their device (PLAN-127). The WROOM .170 is retired on v7.7.1.3 (PLAN-050) and leaves the LAN before any Internet route (PLAN-069). The tag `v1.0` is on R17's merge, `166b4bb`. The pull request of `Docs/development-routine.md` took the place of R20, and R19 is no step (PLAN-133). Next are the tooling units of `Docs/development-routine.md`, the screen first, then R15b, R21 and, in a later pull request, the plan of the next phase.
 
 ## 3. The ladder
 
-The steps in the order they run. Every step is on the path to v1.0. R15b keeps its place in the table and runs after R20 (PLAN-124). Step names are kept from earlier plans, so they are not in numeric order; the first column is. SP is the standard procedure of section 6. Estimates follow section 4.
+The steps in the order they run, but row 21: the tag came before rows 20a to 20c, and R15b follows it too (PLAN-133). Step names are kept from earlier plans, so they are not in numeric order; the first column is. SP is the standard procedure of the steps up to R17: `git show 166b4bb:Docs/plan-of-record.md`, sections 6 and 7. Estimates follow section 4.
 
 | # | Step | What happens | Operator's part | Needs | `VERSION` on `main` after (tag) | Estimate (sessions) | Actual (sessions) | Status |
 |---|---|---|---|---|---|---|---|---|
@@ -47,7 +46,7 @@ The steps in the order they run. Every step is on the path to v1.0. R15b keeps i
 | 5 | R5 | Tooling PR (LOW): scope gate, lint rules, CI fast path for documentation PRs, visible browser-test report, PR-body check, stress-test login, reproducible dashboard header | SP without the device moves | R3c | Unchanged | 2 to 3 | planning 2, operator 2 | Done 2026-11-16, PR #237 (`1a7bf84`) |
 | 5a | R5c | CI runner pin (LOW): the four workflows on `ubuntu-24.04`, lint baseline mode in the C locale, two planner rules, the start prompt for a planning session | SP without the device moves | R5 | Unchanged | 1 to 2 | planning 2, operator 1 | Done: the pull request that pinned the runners to `ubuntu-24.04` |
 | 5b | R5r | Review-runner PR (MEDIUM): review B in three turns, started by hand from `main`, no stored key (PLAN-022) | Google Cloud project and federation provider; one auditor session; SP without the device moves; the dry run | R5c | Unchanged | 2 to 4 | planning 5, operator 2 | Merged; dry run (2026-11-20) and posting run (2026-11-21) passed (runs 44828100924 and 44861784463); done when the next code step uses the runner for review B |
-| 6 | R5a | Producer contract and batch-production prompt v3.0 | Dispatch, review and merge one documentation PR | R5r | Unchanged | 1 to 2 | planning 2, operator 1 | Done: the pull request that added `prompts/producer-contract.md` |
+| 6 | R5a | Producer contract and batch-production prompt v3.0 | Dispatch, review and merge one documentation PR | R5r | Unchanged | 1 to 2 | planning 2, operator 1 | Done: the pull request that added what is now `Docs/archive/method-2026-12/producer-contract.md` |
 | 6a | R5a.1 | Producer-contract fixes from the reviews of R5a, issue #242 (LOW, PLAN-042) | Dispatch, review and merge one documentation PR | R5a | Unchanged | 1 to 2 | planning 2, operator 1 | Done: the pull request that fixes issue #242 |
 | 6b | R5a.2 | Method fixes from the reviews of R5a.1 (LOW, PLAN-043): an internal round at every tier, dispatch by a setup file, the checks `inline` and `body` of the review round | Dispatch, review and merge one documentation PR | R5a.1 | Unchanged | 1 to 2 | planning 2, operator 1 | Done: the pull request that adds PLAN-043 |
 | 7 | R5b | Batch 2, rolling (PLAN-044): the method fixes from the reviews of PR #244, the assumption audit and the bundle of v7.7.1.2; the bundles of v7.7.1.3 and v7.7.1.4 follow after R4 and R6 | Dispatch, review and merge one documentation PR | R5a.2 | Unchanged | 4 to 6 | planning 2, operator 1 | Done: the pull request that adds PLAN-044 |
@@ -65,14 +64,14 @@ The steps in the order they run. Every step is on the path to v1.0. R15b keeps i
 | 17 | R13 | Batch 4, rolling (PLAN-066): the assumption audit, the design page of v7.7.3.3 and R14's bundle | Approve the design page; the auditor session; dispatch, review and merge one documentation PR | R12 | 7.7.2.3 | 1 to 2 | planning 2, operator 1 | Done: the pull request that adds PLAN-098 |
 | 18 | R14 | v7.7.3.1: per-device export and import (MEDIUM), on the satellites .184, .173 and .189 (PLAN-099) | SP | R13 | 7.7.3.1 (`v7.7.3.1`) | 3 to 5 | planning 2 (2 producer sessions), operator 2 | Done in PR #272 |
 | 18a | R14b | .191's first v3 firmware: `wan_ping` exported, .191 flashed with v7.7.3.1, its migration state recorded (PLAN-113; the row said "its migration and the 503 during it seen and recorded"); no code and no version change (PLAN-099, PLAN-112, #260) | Stand by while the agent exports `wan_ping`, uploads and reads .191 (PLAN-112; the cell said "The export, the upload and the readings on .191") | R14 | 7.7.3.1 | 1 to 2 | planning 2, operator 2 | Done in PR #297 |
-| – | R15b | Critical-rule retirement PR, documentation only; it runs between R20 and R21, against the rules that R20 writes (PLAN-079, PLAN-124) | Dispatch, review and merge | R20 | Unchanged | 1 to 2 |  | Waiting |
+| – | R15b | Critical-rule retirement PR, documentation only; it follows the tag v1.0, against the rules of `Docs/development-routine.md` and `AGENTS.md` (PLAN-079, PLAN-133) | Dispatch, review and merge | R20 | Unchanged | 1 to 2 |  | Waiting |
 | 19 | R16 | v7.7.3.2: multi-device bundle export and import, with the fixes of #273 to #279 and the 503 test (MEDIUM; PLAN-119), on .184, .173, .191 and .189 (PLAN-120) | SP | R14b; its bundle, produced after R14b merges, and one auditor session | 7.7.3.2 (`v7.7.3.2`) | 3 to 5 | planning 3, operator 2 | Done in PR #319 |
 | 19a | R16b | Script-only fixes before R17 (LOW; PLAN-121): the manifest validators (#300), `scripts/history_backup.py` with a `--device` that matches nothing (#301), `scripts/change_sensor_number.py` (#270) and the script part of #271; no firmware, no flash, no version change | Dispatch, review and merge one pull request; no device moves | R16 | 7.7.3.2 | 1 to 2 | planning 1, operator 1 | Done in PR #321 |
 | 20 | R17 | v7.7.3.3: closure of Phase 7's firmware (HIGH; PLAN-124 to PLAN-131) | SP, the two auditor sessions and the board run | R16b; the design page (approved 2026-12-22) | 7.7.3.3 (`v7.7.3.3`) | 3 to 5 |  | Done in PR #329 |
-| 20a | R19 | Phase 7 closure review: closure analysis, reality check 1 with #266, KPI row, early-warning numbers (PLAN-124) | Take part in the review and decide its proposals | R17 | 7.7.3.3 | 1 to 2 |  | Waiting |
-| 20b | R20 | Method PR (MEDIUM): the results of R19, #318, the rest of #326, the HowTo (PLAN-124) | Dispatch, review and merge | R19 | 7.7.3.3 | 2 to 3 |  | Waiting |
-| 20c | R21 | Documentation audit: board guide (PLAN-025), #210, stale documents, `README.md` (PLAN-124) | Dispatch, review and merge | R15b | 7.7.3.3 | 2 to 3 |  | Waiting |
-| 21 | R18 | Tag v1.0 | Tag and release | R21 | 7.7.3.3 (`v1.0`) | 1 to 2 |  | Waiting |
+| 20a | R19 | Phase 7 closure review (PLAN-124): not run as a step; what it was to review became one table in the private planning repository (PLAN-133) | None | R17 | 7.7.3.3 | 1 to 2 |  | No step (PLAN-133) |
+| 20b | R20 | Method PR (PLAN-124), replaced by the pull request that adds `Docs/development-routine.md` (PLAN-133) | Merge | R18 | 7.7.3.3 | 2 to 3 |  | Replaced |
+| 20c | R21 | Documentation audit: board guide (PLAN-025), #210, stale documents, `README.md` (PLAN-124, PLAN-133) | Dispatch, review and merge | R18 | 7.7.3.3 | 2 to 3 |  | Waiting |
+| 21 | R18 | Tag v1.0 | Tag and release | R17 | 7.7.3.3 (`v1.0`) | 1 to 2 |  | Done 2026-12-27 (UTC), on `166b4bb` (PLAN-133) |
 
 v1.0 is v7.7.3.3 (PLAN-015). ESPHome stays at 2026.4.1 through v1.0 (PLAN-016).
 
@@ -82,8 +81,8 @@ Quality, functionality and security come before speed. No estimate justifies ski
 
 - The unit is one session: one sitting of the operator in which one pull request is dispatched, reviewed and merged, or one operator task is done.
 - An estimate is a range. Its low end is the planned length of the step. Its high end adds 40 %, rounded up.
-- Sessions to go to a milestone: add the estimates of the rows that are not done, up to the row of the milestone. R15b is counted (PLAN-124).
-- "Actual (sessions)" records what a step took, as "planning N, operator M" (PLAN-045). Planning: from R12 on, the planning sessions of the step, the one that closed it included; its producer sessions (PLAN-057) and its auditor sessions are in its metric line (PLAN-061, PLAN-098). Up to R11: the producer sessions of the step's gate record, plus the session that closed the step. Operator: the sittings from dispatch to merge, read from the PR's timeline; the operator corrects it. The PR of the next step writes it, from a line that the planning session gives. The rows before R4 were filled from the records and the PR timelines on 2026-11-22: a sitting there is a run of activity on the PR without a gap of 3 hours.
+- Sessions to go to a milestone: add the estimates of the rows that are not done, up to the row of the milestone. v1.0 is reached; R15b and R21 come after it (PLAN-133).
+- "Actual (sessions)" records what a step took, as "planning N, operator M" (PLAN-045). Planning: from R12 on, the planning sessions of the step, the one that closed it included; its producer sessions (PLAN-057) and its auditor sessions are in its metric line (PLAN-061, PLAN-098). Up to R11: the producer sessions of the step's gate record, plus the session that closed the step. Operator: the sittings from dispatch to merge, read from the PR's timeline; the operator corrects it. The PR of the next step writes it, from a line that the planning session gives. The rows before R4 were filled from the records and the PR timelines on 2026-11-22: a sitting there is a run of activity on the PR without a gap of 3 hours. PLAN-139 ends the count: the cells from R17 on stay empty.
 - A forecast is computed, never typed in: the day of the last completed step, plus the sessions to go divided by the operator's pace in sessions a week. It is computed again when a step completes. This file stores no forecast date, because it would be stale after every step.
 
 ## 5. Steps: scope and done-when
@@ -92,7 +91,7 @@ One block for each step from R3c on. A prompt may narrow a scope. Only a decisio
 
 ### R3c: plan into the repository (documentation, LOW)
 
-- Scope: this file; `Docs/planner-start-here.md`; the archive moves of PLAN-025 with `Docs/archive/README.md`; the instruction files (PLAN-029); the fallback coding agent (PLAN-026); the review round and the stop rules (PLAN-027); the decision rows PLAN-022 to PLAN-030; the operator pages for R3c and R5.
+- Scope: this file; `Docs/archive/method-2026-12/planner-start-here.md`; the archive moves of PLAN-025 with `Docs/archive/README.md`; the instruction files (PLAN-029); the fallback coding agent (PLAN-026); the review round and the stop rules (PLAN-027); the decision rows PLAN-022 to PLAN-030; the operator pages for R3c and R5.
 - Done when: the pull request is merged.
 - State after: `VERSION` 7.7.1.1. A planner or an agent of any vendor can work from the repository alone.
 
@@ -122,7 +121,7 @@ One block for each step from R3c on. A prompt may narrow a scope. Only a decisio
 - Scope, and nothing else (PLAN-034):
   1. The four workflows run on `ubuntu-24.04`; `browser-tests.yml` also starts when its own file changes.
   2. `scripts/lint-prompts.sh` runs `comm` with `LC_ALL=C` in baseline mode.
-  3. `Docs/planner-start-here.md`: the two planner rules of PLAN-034 and the start prompt for a planning session; process guide section 7.1 says which workflows can be started by hand.
+  3. `Docs/archive/method-2026-12/planner-start-here.md`: the two planner rules of PLAN-034 and the start prompt for a planning session; process guide section 7.1 says which workflows can be started by hand.
   4. This file, the decision log and `CURRENT-STATE.md`.
 - Done when: merged; Browser Tests is green on the pull request and on `main`; the lint fixtures pass in `C.UTF-8` and in `en_US.UTF-8`.
 - State after: version unchanged. Before each dispatch, the planning session checks the runs of the workflows that the step starts (PLAN-034).
@@ -134,12 +133,12 @@ One block for each step from R3c on. A prompt may narrow a scope. Only a decisio
 - Decided before R5r (PLAN-036, PLAN-037): one profile, `default`, as variables of the GitHub environment `external-review`, with a documented way to add one; the turn texts in `Docs/templates/external-review-template.md`; the script on the Python standard library only; the dry run on PR #239 with its agent prompt and review file, because the diff of PR #235 holds deleted login literals. R5r also carries the planning repository (PLAN-035) and routes the PR #239 review A finding on `esphome run` advice.
 - Decided by the dry run of 2026-11-20 and the posting run of 2026-11-21 (runs 44828100924 and 44861784463): Agent Platform accepts the federated identity directly, with no service account; the condition on `refs/heads/main` and `workflow_dispatch` accepts a run started from the Actions tab; the Python calls to the model work. Before the operator relies on credits from more than one Google subscription, Google's terms are checked.
 - Done when: merged; a dry run on PR #239 posts nothing and writes a three-turn review to the run summary; one posting run posts one comment; the next code step uses the runner for review B.
-- State after: version unchanged. PLAN-023 is in force: reviews A and C, then review B by the runner (section 7).
+- State after: version unchanged. PLAN-023 is in force: reviews A and C, then review B by the runner.
 
 ### R5a: producer contract and batch-production prompt v3.0 (documentation)
 
 - Who: a prompt-producing session writes two files; the coding agent commits them in one documentation PR.
-- Scope: `prompts/producer-contract.md`, at most 150 lines, binding rules only, each tagged with the lint rule, the gate or the judgment that enforces it; and `prompts/handoff/phase7-batch-production-prompt-v3.md`, a minimal change of v2.0 that must be shorter than v2.0 (PLAN-012). The contract covers: the live-extract table, symbol anchors, `<MEASURED>` placeholders, self-containedness, compile before dispatch for prescriptive prompts, the tier table with the prompt style of each tier, the pre-dispatch gate, the section skeleton of the HowTo agent-prompt template, the setup block and the review file, and the handoff template.
+- Scope: `Docs/archive/method-2026-12/producer-contract.md`, at most 150 lines, binding rules only, each tagged with the lint rule, the gate or the judgment that enforces it; and `Docs/archive/method-2026-12/phase7-batch-production-prompt-v3.md`, a minimal change of v2.0 that must be shorter than v2.0 (PLAN-012). The contract covers: the live-extract table, symbol anchors, `<MEASURED>` placeholders, self-containedness, compile before dispatch for prescriptive prompts, the tier table with the prompt style of each tier, the pre-dispatch gate, the section skeleton of the HowTo agent-prompt template, the setup block and the review file, and the handoff template.
 - R5a also decides: the form of the review file with its common part and the parts A, B and C; how a prompt hands over a long insertion; whether the Gemini inline reviewer gets a `.gemini/styleguide.md` (PLAN-029); and it takes the tracking rules of `Docs/archive/planning-2026-05/phase7-github-tracking-supplement.md` into the contract (PLAN-025).
 - Decided in R5a (PLAN-038 to PLAN-041): the contract also holds the planner rules from review findings and from the audit of R5r; a long text reaches the agent as a supplied file; the review file has a common part, the checks of the step and the parts A, B and C; the Gemini inline reviewer gets `.gemini/styleguide.md`; the tracking supplement moves to the archive; an internal sub-agent audit comes before each external audit; the bundle goes to the planning repository; Gemini 4 Neon is the second auditor of a HIGH prompt. R5a is LOW: an internal sub-agent audit and no external auditor; reviews A and B on its PR.
 - Done when: both files are on `main` and lint passes on them.
@@ -147,7 +146,7 @@ One block for each step from R3c on. A prompt may narrow a scope. Only a decisio
 ### R5a.1: producer-contract fixes (documentation, LOW)
 
 - Why: reviews A and B of PR #241 found seven defects in the fixed texts of R5a. The operator routed them to issue #242 and put this step before R5b (PLAN-042).
-- Scope: the findings of issue #242 and of its comment 7060767358 in `prompts/producer-contract.md`, batch prompt v3.0 and the start prompt of `Docs/planner-start-here.md`; compile before dispatch for every prompt that carries code, in contract rules 3.4 and 9.7, process guide §2.1 and §3.1, the audit template, the blocks R5b, R9 and R13 and section 6 of this file; the reading of the escaped-defects metric in the consolidated-audit template and in §8 of the record of R5a; the routing of the Gemini style-guide sync in a row of `CURRENT-STATE.md` and in §9 of the record of R5a.
+- Scope: the findings of issue #242 and of its comment 7060767358 in `Docs/archive/method-2026-12/producer-contract.md`, batch prompt v3.0 and the start prompt of `Docs/archive/method-2026-12/planner-start-here.md`; compile before dispatch for every prompt that carries code, in contract rules 3.4 and 9.7, process guide §2.1 and §3.1, the audit template, the blocks R5b, R9 and R13 and section 6 of this file; the reading of the escaped-defects metric in the consolidated-audit template and in §8 of the record of R5a; the routing of the Gemini style-guide sync in a row of `CURRENT-STATE.md` and in §9 of the record of R5a.
 - Who: the planning session writes the prompt, with one internal sub-agent audit (PLAN-040); the coding agent executes it; the inline round and review A run, reviews B and C do not.
 - Done when: merged, and issue #242 is closed.
 - State after: version unchanged. R5b is produced under the fixed contract.
@@ -246,7 +245,7 @@ In the checkout /root/config/ESP32-GW-multi-sensor on main (VERSION 7.7.1.3), wi
 ### R9 and R13: Batch 3 and Batch 4 prompts
 
 - Rolling, as Batch 2 was (PLAN-044, PLAN-066). R9's documentation PR holds the batch's assumption audit, with the one-page design of v7.7.2.2 that the operator approves before that bundle is written (process guide §4.1 item 7, PLAN-063), and R10's bundle. R11's bundle is produced after R15 merges (PLAN-079) and R12's after R11 merges; each reaches `main` in its own step's PR. R13 does the same for Batch 4: the design of v7.7.3.3 and R14's bundle, then the bundles of R16 and R17. Batch 3: v7.7.2.1 (MEDIUM), v7.7.2.2 (HIGH), v7.7.2.3 (MEDIUM). Batch 4: v7.7.3.1 and v7.7.3.2 (MEDIUM), v7.7.3.3 (HIGH). Each bundle has the budget of contract rule 5.4 and the auditors of its tier (PLAN-057). The compile gate of a HIGH step waits until the step before it is on `main`; a prompt of another tier that carries code compiles it in its pre-dispatch gate (PLAN-042). Each step's record holds its metric line (PLAN-061).
-- From R9 to v1.0 the method does not change (PLAN-012, PLAN-017); the exceptions are R8r (PLAN-056), the routine PR of PLAN-072, with the rows PLAN-073 to PLAN-077 that it carries, R10's PR, with the rows PLAN-078 to PLAN-082 that it carries and that R15 writes into the texts, R15's PR, with the rows PLAN-083 to PLAN-086, R13's PR, with PLAN-098, PLAN-101, PLAN-102 and PLAN-106 and the texts of PLAN-093, and the order after R17: R17's PR with rule 3.4 of the contract (PLAN-125), R19, R20, R15b and R21 (PLAN-124).
+- From R9 to v1.0 the method does not change (PLAN-012, PLAN-017); the exceptions are R8r (PLAN-056), the routine PR of PLAN-072, with the rows PLAN-073 to PLAN-077 that it carries, R10's PR, with the rows PLAN-078 to PLAN-082 that it carries and that R15 writes into the texts, R15's PR, with the rows PLAN-083 to PLAN-086, R13's PR, with PLAN-098, PLAN-101, PLAN-102 and PLAN-106 and the texts of PLAN-093, and R17's PR with rule 3.4 of the contract (PLAN-125). PLAN-124 also excepted R19, R20, R15b and R21; the freeze ended with the tag before them (PLAN-133).
 - R9 reads issue #248, the defects that the audits of R8's bundle routed: R10's bundle fixes its items A and B, or moves one with a reason (PLAN-049 (20)).
 - Between R9 and R10, one routine documentation PR adds review rules for Codex to `AGENTS.md` and tests one Codex review of the final head of that PR and of R10's (PLAN-072).
 
@@ -296,93 +295,49 @@ In the checkout /root/config/ESP32-GW-multi-sensor on main (VERSION 7.7.1.3), wi
 - Decided for R15 (PLAN-083 to PLAN-086, operator, 2026-12-11): what the evaluation removes, moves and shortens; the coding agent of R9; the inline round, review C and review B, no review A; two trials before R11, the Codex request through the agent's check block and the staged GitHub data of review B; review A's backup venue; Claude's automatic code review off.
 - Done when: the PR is merged; R11's bundle is then produced against that `main`.
 
-### R15b: critical-rule retirement (documentation, after R20)
+### R15b: critical-rule retirement (documentation, after v1.0)
 
-- Map each of the 67 Critical Rules in `prompts/prompt-index-and-workflow.md` to a lint rule, the producer contract, `AGENTS.md`, or history. A retired rule is marked, never renumbered, because prompts cite rule numbers.
-- Done when: fewer than 67 rules are active and lint still passes on every prompt. It counts towards v1.0; only a new row takes it off the path (PLAN-124).
+- Map each of the 67 Critical Rules in `prompts/prompt-index-and-workflow.md` to a lint rule, `AGENTS.md`, or history. A retired rule is marked, never renumbered, because prompts cite rule numbers.
+- Done when: fewer than 67 rules are active and lint still passes on every prompt. It no longer counts towards v1.0: PLAN-133 is the new row that took it off the path (PLAN-124).
 
 ### R16b: script-only fixes before R17 (LOW)
 
 - Scope (PLAN-121; operator, 2026-12-18): one pull request with no firmware change, no flash and no version change. It takes #300 (the manifest validators accept a ThermoPro sensor listed after a ping or system device, a second ping device, two ids with one export prefix, unvalidated texts and a satellite id of 32 characters), #301 (`compare` and `import` of `scripts/history_backup.py` end PASS when `--device` matches no series), #270 (`scripts/change_sensor_number.py` cannot run; its repair comes after #300's rule) and the script part of #271 (the `esphome run` hints of `scripts/provision.sh` and `scripts/render_sensor_config.py`, and the stale comment of `scripts/bump-version.sh`). The choices that #300 and #301 leave to the operator are made when the step's prompt is produced.
-- Decisions (operator, 2026-12-21; PLAN-122): every BLE sensor first, as a rule of the manifest (A3); a second ping device refused, and more than one probe a feature after v1.0 (A5, section 9); `compare` fails on a before file without a point, and an import whose every series is skipped keeps exit 0 (A4). State after R16b: done in PR #321; #271 stays open for its dashboard part and NF-4's log line, and #318 for the method pull request, R20 (PLAN-124).
+- Decisions (operator, 2026-12-21; PLAN-122): every BLE sensor first, as a rule of the manifest (A3); a second ping device refused, and more than one probe a feature after v1.0 (A5, section 9); `compare` fails on a before file without a point, and an import whose every series is skipped keeps exit 0 (A4). State after R16b: done in PR #321; #271 stays open for its dashboard part and NF-4's log line, and #318 for the method pull request, R20 (PLAN-124), since replaced (PLAN-133).
 - Done when: the pull request is merged, #300, #301 and #270 are closed, and the script part of #271 is done.
 
 ### R17: v7.7.3.3, Phase 7 closure (HIGH)
 
 - First the operator runs `esphome version` on the build host before the dispatch, and §2 of the step stops when it is not the producer's pin; the producer compiled the code of v7.7.3.3 before the dispatch, and the operator has no compile gate (PLAN-125). Do not start this step on the day before a break.
-- The PR holds the closure set (process guide §4.3): the removal of the old engine's code (its keys went in R11, PLAN-067) and the full regression suite; the stress test on each board of the run, at the script's own watermark gate (10,000 B) on .184, .173 and .189 and at 8,192 B on .191, read after one request through its proxy, because .191 read 9,876 B before any upload (PLAN-128, which amends PLAN-100); the full-length WROOM history export of the BUG-082 acceptance line is a recorded coverage gap, because no WROOM board stays in the plan (PLAN-053); the issue sweep (PLAN-130). The KPI row, the early-warning numbers and reality check 1 with #266 moved to R19, and the merge of the board guide to R21 (PLAN-124).
+- The PR holds the closure set (process guide §4.3): the removal of the old engine's code (its keys went in R11, PLAN-067) and the full regression suite; the stress test on each board of the run, at the script's own watermark gate (10,000 B) on .184, .173 and .189 and at 8,192 B on .191, read after one request through its proxy, because .191 read 9,876 B before any upload (PLAN-128, which amends PLAN-100); the full-length WROOM history export of the BUG-082 acceptance line is a recorded coverage gap, because no WROOM board stays in the plan (PLAN-053); the issue sweep (PLAN-130). The KPI row, the early-warning numbers and reality check 1 with #266 moved to R19, which became no step (PLAN-133), and the merge of the board guide to R21 (PLAN-124).
 - Also from R12 (PLAN-092; operator, 2026-12-14): the keys that nothing erases (the `d3_`, `m3_` and `ds_` keys of a device that left a board's manifest, and `seg_` keys without `hist_meta`) are counted by the census and kept (PLAN-100 amends this clause, which said "classified with the rings and erased with them"); the comparison of each device's series with the backups that R11's `dev <IP> before` saved, after each ring's retirement or check, over the stored range, evicted windows counted as expected gaps, and `first_floor` on .173 against R14's import (#258, PLAN-100). Replaced by PLAN-127 and PLAN-128 (2026-12-22): no ring is retired or checked by the firmware; the census counts, and the baselines are the design page's. The same two rows replace what the lines of R11, R12 and R14b above say of R17: no retirement erases a ring, no compare follows a ring's erase, and .191's ring stays after R17, unread.
 - Decided (PLAN-100; operator, 2026-12-15; the design of v7.7.3.3, PLAN-063): each action runs on an authenticated request, through the one admission, in a task that the handler creates after its answer and that holds the v3 lock. A read-only census counts every key by family and owner, the owner proven by the meta's `device_id`, its FNV hash, magic and version, and `/api/storage-stats` shows it; before the upload every board has `m3_mig` done and no `hist_meta` (on .191 the state `none` with no `hist_meta`, PLAN-113). A device's v2 ring is erased, slots first and its meta last, only on request, and only when the ring is usable, every slot reads and every ring point is in v3 at the same epoch with the same value (within 0.005, PLAN-115), after that device's export taken on v7.7.3.2 was imported; a ring that fails stays with its meta, and the ring reader stays while any ring stays. Left-overs (keys of a device outside the manifest, `seg_` without `hist_meta`, keys without their meta, unknown keys) are kept and reported, and erased only by a later decision per board. The reader and the boot restore take the persisted range, never a range from the clock; #259's clock rule goes after v1.0, with its own milestone. A ring retirement is tested on a board with live v2 keys (.173 or .191). Amended by the design's version 3 (PLAN-126, PLAN-127; `prompts/phase7/v7.7.3.3-design.md`): import only on v7.7.3.2, no ring erase and no ring reader in v7.7.3.3; the ring keys stay, unread, until a delete of their device.
-- Also from the audit of 2026-12-18 (PLAN-121): R17's firmware items from that audit are #302 (the history routes send no terminating chunk after a failed chunk send) and #303 (the import session number does not restart at 1 after a boot); in R17 they come after the removal of the old engine and the census. The three items of #258's comment 7863095663 (the comparison of a ring with v3 compares the two-decimal texts or carries a float margin, a host test has the case of a ring that does not match, and the design says what the operator does with a ring that stays) fell with the ring comparison (PLAN-127). Every per-device compare of its check file needs at least one point (#301). Until #302 is flashed, an export taken before a destructive step is taken twice and the two files are compared. The issue sweep decided (PLAN-129, PLAN-130): #304 is documentation only; #311, #320, #322, #324, #325, item 1 of #316 and #271 are in R17, unless the cut list took #322 or the dashboard group out; #312 and #313 go to Phase 8.
-- Done when: tag `v7.7.3.3` exists, #222 is closed, and the open issues of milestone "Phase 7" are exactly the list that R17's pull request names (PLAN-130). The milestone closes at R18.
+- Also from the audit of 2026-12-18 (PLAN-121): R17's firmware items from that audit are #302 (the history routes send no terminating chunk after a failed chunk send) and #303 (the import session number does not restart at 1 after a boot); in R17 they come after the removal of the old engine and the census. The three items of #258's comment 7863095663 (the comparison of a ring with v3 compares the two-decimal texts or carries a float margin, a host test has the case of a ring that does not match, and the design says what the operator does with a ring that stays) fell with the ring comparison (PLAN-127). Every per-device compare of its check file needs at least one point (#301). Until #302 is flashed, an export taken before a destructive step is taken twice and the two files are compared; the rule outlived that flash (PLAN-127, and PLAN-140 for a protected board). The issue sweep decided (PLAN-129, PLAN-130): #304 is documentation only; #311, #320, #322, #324, #325, item 1 of #316 and #271 are in R17, unless the cut list took #322 or the dashboard group out; #312 and #313 go to Phase 8.
+- Done when: tag `v7.7.3.3` exists, #222 is closed, and the open issues of milestone "Phase 7" are exactly the list that R17's pull request names (PLAN-130). The milestone closes after the tag (PLAN-133).
 
 ### R19: Phase 7 closure review
 
-- Planning sessions, no pull request (PLAN-124): the closure analysis of process guide §4.3 with the phase's lessons, reality check 1 (PLAN-062) with #266, the KPI row and the early-warning numbers, the open part of #269 and #228, and a proposal for section 9.
-- Done when: the operator has decided each proposal, and the results stand in R20's bundle.
+- Planned as planning sessions with no pull request (PLAN-124): the closure analysis of process guide §4.3 with the phase's lessons, reality check 1 (PLAN-062) with #266, the KPI row and the early-warning numbers, the open part of #269 and #228, and a proposal for section 9.
+- Not run (PLAN-133): it became one table in the private planning repository; the results of Phase 7 reach `main` with the state file's update for the closure.
 
 ### R20: method pull request (documentation, MEDIUM)
 
-- The process guide, the contract and the HowTo take the results of R19, #318 and what is left of #326 (PLAN-124). It carries the phase results and the reality-check row onto `main`.
-- Done when: #318 and #326 are closed, and a bundle built by the new texts passes lint.
+- Planned (PLAN-124): the process guide, the contract and the HowTo were to take the results of R19, #318 and what is left of #326, and it was to carry the phase results and the reality-check row onto `main`.
+- Replaced by the pull request that adds `Docs/development-routine.md` (PLAN-133).
 
-### R21: documentation audit and `README.md` (LOW)
+### R21: documentation audit and `README.md` (documentation, after v1.0)
 
 - Every live document is kept, corrected or archived: the stale list of `CURRENT-STATE.md`, #210, the merge of `Docs/board-selection-guide-expansion.md` (PLAN-025), and `README.md` for v1.0 with its version line, its quick start and the test counts from `npx playwright test --list`; also the header of `Docs/architecture-overview.md`.
-- Done when: #210 is closed, and `README.md` presents no future capability as present (section 12).
+- Done when: #210 is closed, and `README.md` presents no future capability as present (section 12). It comes after the tag (PLAN-133).
 
 ### R18: tag v1.0
 
-- The operator tags `v1.0` on firmware 7.7.3.3 and publishes the release.
-- In the same week milestone "Phase 7" closes (PLAN-130). R21 rewrote `README.md` before the tag (PLAN-124).
-
-## 6. Standard procedure for a code step (SP)
-
-Eight moves. The binding text is in `Docs/development-process-guide.md` §2; this is the short form.
-
-1. Pre-dispatch gate (process guide §2.1 item 6). On the day of dispatch the planning session runs the §2 block of the prompt against `origin/main`, runs lint on the prompt file, checks that no fill-in is left, and compiles the code that the prompt carries and that ends in a compiled artifact (contract rule 3.4). Device values come only from the operator's latest fleet output. The operator posts the record as the first operator comment of the PR.
-2. Dispatch. The operator pulls the planning repository on the build host and pastes the dispatch paragraph; the agent checks the setup file by its SHA-256 and follows it, and the setup file gives it the agent prompt, word for word (process guide §2.2, PLAN-043). A step prompt closes its issue with `Fixes #N`: #214 for v7.7.1.2, #215 for v7.7.1.3, #216 for v7.7.1.4, #250 for v7.7.1.5, #217 for v7.7.2.1, #218 for v7.7.2.2, #219 and #224 for v7.7.2.3, #220 for v7.7.3.1, #221 for v7.7.3.2, #222 for v7.7.3.3.
-3. Checkpoint failures. When the agent posts `⛔ CHECKPOINT FAILED`, it has stopped. If the prompt is wrong, the planning session corrects it; if the code is wrong, the agent investigates and reports. Nobody tells the agent to make the check pass.
-4. Reviews (process guide §2.4). The agent marks the PR ready and starts the inline round itself (PLAN-027). Then the external reviews run: reviews A and C side by side, then review B, always last: Gemini 4 Neon in Google Antigravity's `agy` CLI on the planner LXC, through the transport script, with part B of the review file, or the runner (PLAN-023, PLAN-046, PLAN-047, PLAN-076, PLAN-081). After its assessment of review B the agent posts the one Codex request through its check file and records that review (PLAN-078). The agent waits for the inline round with the check block `inline` and ends each round with the check block `body` (PLAN-043). Section 7 shows the scheme.
-5. Evidence check before the merge: the agent runs the check block `body <PR#> final` as the last step of its last round and posts its last line, `body final PASS at <commit>`; the operator confirms that the commit is the head, and runs it again only if a commit came after (PLAN-046). The PR body holds the gate outputs, the per-item verification and the device evidence. The branch holds the session log, the consolidated audit, `CURRENT-STATE.md`, the changelog entry, and this file with the step's row marked.
-6. Merge and tag, by the operator.
-7. Post-merge check: the operator updates the checkout on the build host to `main`, and the boards that the step flashed report the new version; the planning session checks `main` and `VERSION` at its next restart check (PLAN-043).
-8. Metrics and step closure. The agent fills the process-metrics block of the consolidated audit, with the metric line of the gate record (process guide §6.2). The planning session reads the merged PR and the audit, and corrects the next prompt at its gate.
-
-## 7. One code step with reviews A, B and C
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant P as Planning session
-    participant Y as Operator
-    participant A as Coding agent
-    participant R as Reviewers
-    P->>Y: Prompt, gate record, review file (common part, A, B, C)
-    Y->>A: Dispatch paragraph: the setup file and its SHA-256
-    A->>A: Branch, edits, checks, device tests
-    A->>R: PR ready, then it posts /gemini review
-    R-->>A: Inline reviews: Copilot, Gemini
-    A->>Y: Assessment and fixes posted
-    Y->>R: Start reviews A and C
-    R-->>A: Reviews A and C, one comment each
-    A->>Y: Second assessment and fixes
-    Y->>R: Review B: agy on the planner LXC through the transport script, or the runner from main
-    R-->>A: Review B, one comment: agy, one line and three passes, the file fetched, checked and posted by the operator. The runner: three turns
-    A->>R: Assessment of review B, then the one Codex request, through the check file
-    R-->>A: Codex review of the head
-    A->>Y: Last fixes, then the consolidated audit
-    Y->>P: Merged and tagged, then the report back
-    P->>P: Step closure: correct the next prompt
-```
-
-This scheme holds from the merge of the review-runner PR, R5r (PLAN-022, PLAN-023). Review B runs in Gemini 4 Neon in Google Antigravity (its `agy` CLI on the planner LXC, effort High; PLAN-076; through the transport script, with the staged GitHub data; PLAN-081, PLAN-086), in the runner or, on a step without review C, in Muse, each with part B of the review file; the step's review file names the default and the fallback, and the consolidated audit names any change (PLAN-046, PLAN-047). Review A of a MEDIUM or HIGH step runs as Claude Opus 5.5 in a Claude Code session of its own on a second Claude account, outside the build host and apart from planning and from the coding agent, from the line of the block `reviewa`, and waits when that account's allocation is spent; a LOW step keeps the `agy` CLI, as Claude Opus 5.5 at effort Medium, and runs in Claude Code on the second Claude account when the allocation for Claude models in `agy` does not suffice; the Round Summary names the venue that ran (PLAN-093, PLAN-102). Review C is required on MEDIUM and HIGH firmware steps and optional elsewhere (PLAN-036).
-
-Two files have similar names. The review file of a step holds the instructions for the reviewers; the planning session writes it before dispatch. The consolidated audit is the record of all reviews: each finding, whether it was warranted, and what was done; the coding agent writes it in the PR and completes it after the last review round (HowTo §6.2).
+- Done 2026-12-27 (UTC): the tag `v1.0` is on `166b4bb`, firmware 7.7.3.3, and the release is published.
+- Milestone "Phase 7" closes after the tag, and R21 rewrites `README.md` after it (PLAN-133, which amends PLAN-130 and PLAN-124).
 
 ## 8. Security track
 
-- Today (SEC-003, SEC-004, SEC-ADR-001 amendments 2026-11 and 2026-12): the boards are reachable on the LAN only. Agents and scripts take the management login from `$ESP_USER` and `$ESP_PASS`; the firmware reads it, and each board's API key and OTA password, from the git-ignored `firmware/secrets.yaml`. The old values stay in git history and in historical records; R9 removed them from `Docs/board-measurement-protocol-v7.6.10.md`, which no longer polls the retired .170, and from `prompts/handoff/methodology-audit-findings-for-planning.md`. R18a makes them useless on the boards that it flashes, .173, .189 and .191 (PLAN-054).
+- Today (SEC-003, SEC-004, SEC-ADR-001 amendments 2026-11 and 2026-12): the boards are reachable on the LAN only. The operator's shell and the scripts run from it take the management login from `$ESP_USER` and `$ESP_PASS`; the firmware reads it, and each board's API key and OTA password, from the git-ignored `firmware/secrets.yaml`. The old values stay in git history and in historical records; R9 removed them from `Docs/board-measurement-protocol-v7.6.10.md`, which no longer polls the retired .170, and from `Docs/archive/method-2026-12/methodology-audit-findings-for-planning.md`. R18a makes them useless on the boards that it flashes, .173, .189 and .191 (PLAN-054).
 - R18a, v7.7.1.5, right after R8. One LOW pull request moves the native API key and the OTA password to per-board `!secret` entries: the render template, the C3 YAML and both bootstrap YAMLs, whose fallback-AP passwords move too; the live test scripts take the login from `$ESP_USER` and `$ESP_PASS`. The operator creates the new values in `firmware/secrets.yaml`; the agent flashes .173, .189 and .191 in one sitting and puts the status codes into the PR (PLAN-054). The management login changes in the same sitting on these three boards, because the aggregator sends its own login to every satellite. .170 is excluded (PLAN-050), and .191 stops polling it. SEC-004 records the result, and RV-08 and RV-09 of SEC-ADR-001 are resolved for these boards.
 - D-1, per-board management logins: a design step inside the 8.0 research session, built in 8.1 if a design is chosen.
 - D-2, a login for the ESPHome page and its OTA form: a design step inside U1.
@@ -395,7 +350,7 @@ Two files have similar names. The review file of a step holds the instructions f
 
 ## 9. After v1.0
 
-Each phase opens with one research and prompt-production session, then runs its steps with SP. Version numbers after v1.0 are proposals; a prompt confirms each one. Before the first row below starts, one session plans this section again from the results of R19 (PLAN-124); the issues are in milestone "v1.1" (PLAN-130).
+The table below is the plan made before v1.0; its version numbers are proposals. Before its first row starts, a later pull request plans this section again (PLAN-124, PLAN-133), by `Docs/development-routine.md`; the issues are in milestone "v1.1" (PLAN-130).
 
 | Work | Estimate (sessions) | Needs | Version |
 |---|---|---|---|
@@ -430,7 +385,7 @@ Only findings that a ladder step owns, and that no issue and no row of `CURRENT-
 
 | Finding | Owner |
 |---|---|
-| .180 may also run a partition table without a history partition, as .173 and .184 did (read its `/api/storage-stats`) | .180: before U1 |
+| .180 may also run a partition table without a history partition, as .173 and .184 did | No step: a test board holds nothing that must be kept (PLAN-140) |
 
 ## 11. Risks
 
@@ -438,16 +393,16 @@ Ordered by expected effect on the schedule.
 
 | # | Risk | How you will know | Mitigation |
 |---|---|---|---|
-| 1 | The operator has fewer sessions a week than planned | Two planned sessions in a row slip | No date is promised; the critical path never has two firmware steps in parallel; R15b leaves the path only by a new row (PLAN-124) |
+| 1 | The operator has fewer sessions a week than planned | Two planned sessions in a row slip | No date is promised; the critical path never has two firmware steps in parallel; R15b left the path to v1.0 by a new row (PLAN-133) |
 | 2 | The v7.7.2.2 migration loses retained history | A device's export after the migration differs from its export before the upload; a boot loop | Backups in R7 and R11; the export of each device before the upload, and the import as the rollback, exercised on .173; rehearsal on .173 and .184 with real data; two auditors and a compile gate (PLAN-067) |
 | 3 | Review rounds grow on the HIGH steps (R8, R11, R17) | A PR reaches review round 3 | The producer's compile before dispatch and the check of the build host's ESPHome version (PLAN-125); intent style on MEDIUM steps; checkpoints that stop and do not fix, apart from one repair of the agent's own edit (PLAN-045) |
 | 4 | The v7.7.1.4 restore crashes on boot | A board boot-loops after the OTA update | .173 first; USB cable ready; the v7.7.1.3 build kept for recovery; history re-import from the R7 backups |
 | 5 | The C6 with 4 MB flash exceeds its OTA slot | A `.bin` above about 1,690 KB at any step from v7.7.1.3 | `.bin` size recorded at every step; a size checkpoint in every prompt from Batch 2 on |
 | 6 | ESPHome drifts: the container is updated, or an upgrade is tried inside a phase | A version other than 2026.4.1 at the producer's compile, before a dispatch or in a step's §2 (PLAN-125) | PLAN-016; the upgrade spike only after v1.0 on test boards |
-| 7 | The adoption of the method grows into a methodology project | A change before v1.0 outside the lists of PLAN-017, PLAN-021, PLAN-022 and PLAN-124; batch prompt v3.0 longer than v2.0 | PLAN-012; anything else waits until after v1.0 |
+| 7 | The method grows into a methodology project | A rule file above its limit; an added rule past its merges that nobody renewed | PLAN-139: one limit in bytes over the rule files, and an added rule expires (`Docs/development-routine.md`, sections 1 and 8) |
 | 8 | The TLS client path of Phase 8 does not exist in this build | The 8.0 spike cannot post to Telegram from the S3 within 40 KB peak heap | 8.0 is a research step with a go or no-go; the fallback is the aggregator posting to the tier-2 ingest |
 | 9 | Tier-2 grows into a product | A `tier2/` PR adds a component that the reference document does not list | A not-in-scope list from the first tier-2 PR; a hard stop at the Phase 9 closure |
-| 10 | Planning produces documents and no merged steps | A session between two steps writes a methodology document (R19 is the one allowed case, PLAN-124); R5 or R5r grows beyond its list | PLAN-012; R5b has a session budget and a stop at two audit sessions for each producer session |
+| 10 | Planning produces documents and no merged steps | A session between two steps writes a methodology document; a step takes more than three planning sessions | PLAN-139: at most three planning sessions per step (`Docs/development-routine.md`, section 8) |
 | 11 | A board without PSRAM runs out of heap: the WROOM .170 did in R8; the C3 .189 has no PSRAM either | `min_free_heap` below 1,024 B at a reading of a step | The floor stops the step (PLAN-046); from v7.7.2.2 the v3 store has no cap of slots without PSRAM, and R11 merges only when .184's minimum free heap is at least 1,024 B right after its migration and 24 hours later (PLAN-067); memory changes measured later (BLE connection slots, the socket cap of #224, the RAM window of PLAN-011). In R8 .170 fell to 880 B at 101,194 s: it went back to v7.7.1.3 and is retired (PLAN-050); a board that lacks the resources for the plan retires on its last working firmware (PLAN-051) |
 
 ## 12. What still holds of the feature roadmap

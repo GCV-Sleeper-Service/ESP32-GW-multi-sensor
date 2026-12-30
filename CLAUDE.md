@@ -4,7 +4,7 @@
 
 ## 0. This project (ESP32-GW-multi-sensor)
 
-The role of a Claude session in this repository follows its task (PLAN-026). By default it plans or produces prompts: start at `Docs/planner-start-here.md`, which holds the reading order, the source hierarchy and the planner rules. It is the coding agent only when the operator dispatches an agent prompt to it. Then `AGENTS.md`, imported above, and that prompt bind it, and the execution preamble of the prompt wins over §1 to §4 below: when an instruction seems wrong, stop and flag it, and never change it silently. One session holds one role. In every role: confirm what is happening with one diagnostic command before explaining why, and treat chat memory and past conversations as hints, never as state.
+The role of a Claude session in this repository follows what the operator starts it for (PLAN-026): planner, reviewer, or coding agent of one task. Every session reads `AGENTS.md`, imported above, and the page `Docs/development-routine.md`. It is the coding agent only when the operator starts it on a task. Then that task, `AGENTS.md` and the page bind it and win over §1 to §4 below: when an instruction seems wrong, stop and flag it, and never change it silently. One session holds one role. In every role: confirm what is happening with one diagnostic command before explaining why, and treat chat memory and past conversations as hints, never as state.
 
 Behavioral guidelines to reduce common LLM coding mistakes. Merge with project-specific instructions as needed.
 
