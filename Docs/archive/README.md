@@ -72,7 +72,7 @@ _Index written 2026-11-16 for the step R3c (PLAN-025)._
 
 ## What moved here on 2026-11-21
 
-One file, with `git mv` and no edit, in R5a (PLAN-025, PLAN-038). Its tracking rules are now in `prompts/producer-contract.md`, section 8.
+One file, with `git mv` and no edit, in R5a (PLAN-025, PLAN-038). Its tracking rules went to `prompts/producer-contract.md`, section 8.
 
 | Old path | New path |
 |---|---|

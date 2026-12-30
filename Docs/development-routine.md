@@ -34,13 +34,13 @@ A step is high when its code or a command in its task, an acceptance command inc
    - [deviation] Until then the reviewer holds the diff against the task's Paths, and for a step that changes a firmware input the agent's run of what CI does not run yet counts, but for no protected board.
    - [deviation] CI does not run the task's acceptance checks.
 5. **Board run**, after the record of item 7 and before the merge, only from a head on which item 4 passed: the operator starts the board script. Evidence is the board's own output and names the commit; it counts while no firmware input changes. Failed: the agent is resumed with the output.
-6. **Review.** One round on one head: a reviewer reads the real diff by `REVIEW.md` and checks the tests against the behavior cases. Severe: lost data, a security hole, an action that cannot be undone, a broken build, or what `AGENTS.md` rates Blocking, High, P0 or P1. The agent assesses each finding once, those of the automatic reviews included; the operator settles a severe one it declines. A fix to product code, an existing test or such a check gets one read of its own diff by a reviewer; no other fix does.
-7. **Record and merge.** Done: every severe finding fixed or decided, each such fix read, item 4 passed on the head. The agent then writes the record, in `records/<name>.md`, in a commit that changes nothing else: what changed, decisions beyond the task, each stop and its cause, what a later step must know. Item 4 passes on that head; the operator merges it.
+6. **Review.** One round on one head: a reviewer reads the real diff by `REVIEW.md` and checks the tests against the behavior cases. Severe: lost data, a security hole, an action that cannot be undone, a broken build, or what `AGENTS.md` rates Blocking, High, P0 or P1. The agent assesses each finding once, those of the automatic reviews included; the operator settles a severe one it declines. A fix to product code, an existing test or a check gets one read of its own diff by a reviewer; no other fix does.
+7. **Record and merge.** Done: every severe finding fixed or decided, each such fix read, item 4 passed on the head. The agent then writes the record, in `records/<name>.md`, in a commit that changes nothing else: what changed, decisions beyond the task, each stop and its cause, what a later step must know. Item 4 passes on that head, then item 5; the operator merges it.
 
 - [deviation] The order: checks, review, fixes, record, board run, merge.
 - [added rule, expires after 30 merges] The agent does not wait for CI or a review in its turn; such a wait over 5 minutes ends the turn. Cost: one resume by the operator per wait.
 - [deviation] A task may list a workflow, the gate, the board script or `AGENTS.md`: a reviewer then reads that diff by hand, and a step that changes one of the first two uploads to no board.
-- [deviation] Documents only: no task when the operator says so; one pull request and one review, by point 5 of `REVIEW.md`.
+- [deviation] Documents only: no task when the operator says so; one review, two if a guard line changes or goes, by point 5 of `REVIEW.md`.
 - A product script screens every push and post. Valid from: tooling unit screen.
   - [deviation] Until then the operator reads each diff before the agent pushes it, and no other step starts.
 
@@ -57,7 +57,7 @@ A step is high when its code or a command in its task, an acceptance command inc
 - One tested product script does every board action and holds every check of item 5 of section 4 and of "Device Testing" that a program can make. Valid from: tooling unit board script.
   - [deviation] Until then the operator's own hand does, as the guard line of `AGENTS.md` limits it.
 - A task that names a protected board gives the version it runs and a commit that builds that image: its way back.
-- A leaked secret: the operator changes it and flashes its boards; this waits for no tooling unit.
+- A leaked secret: the operator changes it and flashes its boards; this and an urgent fix wait for no tooling unit.
 
 ## 7. Lanes
 

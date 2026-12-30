@@ -3,7 +3,7 @@
 <!-- Fill every <blank> or keep its default. Delete the comments and, at the standard tier, the three "high tier" lines.
 Home: tasks/<name>.md on the protected branch (default). No product code stands here.
 Size limit: 8192 bytes (default) for each file in tasks/, a design note included. Over it: split the step. Once the tooling unit limits is on `main`: the line "each 8192 tasks/" in the limits file is checked by `method-check.py sizes`, and
-the gate reads the "Branch:" line, whose name no other task file holds, and the last block: only "- <path>" lines, a trailing "/" for a directory, nothing after them. No record line if the record goes into the change request. -->
+the gate reads the "Branch:" line, whose name no other task file holds, and the last block: only "- <path>" lines, a trailing "/" for a directory, nothing after them. -->
 
 Branch: <name>
 Approved by: <who approves tasks>
@@ -22,7 +22,7 @@ Approved by: <who approves tasks>
 - Limits: <what must stay as it is; default: everything outside Paths>
 - Targets: <none (default) | each environment, data store or registry the step may act on>
 - Production targets: <none (default) | each one>
-- Budget: <none (default) | an amount in a unit the project can read; reached: a smaller scope, or a returned step>
+- Budget: <an amount in a unit the project can read; reached: a smaller scope, or a returned step>
 
 ## Preconditions
 

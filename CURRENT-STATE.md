@@ -1,7 +1,7 @@
 # Current Project State
 
 _Last verified: at R17's merge (PR #329) — .184, .173, .191 and .189 run v7.7.3.3, uploaded by R17 in one board run; the readings of that run are in R17's session log. The keys of the last eight v2 rings stay in flash, unread, until a delete of their device (PLAN-127)._
-_Next action: the tooling units that `Docs/development-routine.md` names, the screen first, and no other step starts before it is on `main`. R15b, the critical rules, and R21, the documentation audit with `README.md`, follow the tag `v1.0` (PLAN-133). What the next phase holds is planned in a later pull request. No firmware step is open. The WROOM .170 is retired on v7.7.1.3 (PLAN-050): no step flashes, tests or polls it, and it leaves the LAN before any Internet route (PLAN-069)._
+_Next action: the tooling units that `Docs/development-routine.md` names, the screen first, and no other step but an urgent fix starts before it is on `main`. R15b, the critical rules, and R21, the documentation audit with `README.md`, follow the tag `v1.0` (PLAN-133). What the next phase holds is planned in a later pull request. No firmware step is open. The WROOM .170 is retired on v7.7.1.3 (PLAN-050): no step flashes, tests or polls it, and it leaves the LAN before any Internet route (PLAN-069)._
 
 ---
 
