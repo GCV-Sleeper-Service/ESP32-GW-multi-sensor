@@ -176,21 +176,12 @@ head -5 firmware/esp32-s3-devkitc1-n16r8-gw.yaml
 ### 7.4) Compile and Flash
 
 ```bash
-# === S3 AGGREGATOR ===
-esphome clean firmware/esp32-s3-devkitc1-n16r8-gw.yaml
-esphome run firmware/esp32-s3-devkitc1-n16r8-gw.yaml
-# Select OTA at 192.168.120.191 or USB with correct passthrough (LESSON-OPS-073)
-
-# === C3 SATELLITE (default, no gateway.json) ===
-esphome clean firmware/esp32-c3-multi-sensor.yaml
-esphome run firmware/esp32-c3-multi-sensor.yaml
-# Select OTA at 192.168.120.189 or USB
-
-# === WROOM-32D SATELLITE ===
-esphome clean firmware/esp32-wroom-32d-gw.yaml
-esphome run firmware/esp32-wroom-32d-gw.yaml
-# Select OTA at 192.168.120.190 or USB
+# A test board only, by the operator's own hand
+esphome compile firmware/<target-yaml>
+esphome upload firmware/<target-yaml> --device=<address of the test board>
 ```
+
+How new firmware gets onto a board stands in `AGENTS.md`, "Device Testing", and only there. Never `esphome run`. The protected boards .191 and .189 hold history that must not be lost: nothing on this page is for them.
 
 ## 8) Accessing the Dashboard
 
@@ -260,7 +251,7 @@ python3 scripts/render_sensor_config.py --write
 bash scripts/minify-dashboard.sh
 bash scripts/generate-header.sh
 esphome compile firmware/<target-yaml>
-esphome run firmware/<target-yaml> --device <ip-or-serial>
+esphome upload firmware/<target-yaml> --device=<address of the test board>   # never a protected board: AGENTS.md, "Device Testing"
 ```
 
 ## 13) Security Considerations

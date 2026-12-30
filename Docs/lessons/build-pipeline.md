@@ -534,7 +534,7 @@ bash scripts/preflight.sh
 
 # 3. Flash
 esphome clean firmware/esp32-s3-devkitc1-n16r8-gw.yaml   # aggregator example
-esphome run   firmware/esp32-s3-devkitc1-n16r8-gw.yaml
+esphome compile firmware/esp32-s3-devkitc1-n16r8-gw.yaml   # an upload only as AGENTS.md, "Device Testing", says; never esphome run
 
 # 4. BEFORE pushing — mandatory return to CI-safe state
 bash scripts/provision.sh satellite
