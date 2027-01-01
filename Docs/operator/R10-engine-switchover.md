@@ -1,5 +1,7 @@
 # R10: v7.7.2.1, engine switchover
 
+_**This page is the record of a finished step. Nobody acts on a board by it:** `AGENTS.md`, "Device Testing", counts now._
+
 _Operator guide: one page for one step. Written 2026-12-11 by the planning session for R10, at its pre-dispatch gate (PLAN-082)._
 
 ## What this step does

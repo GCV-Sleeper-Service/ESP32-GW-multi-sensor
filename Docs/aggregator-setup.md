@@ -85,6 +85,7 @@ Copy `config/gateway.example.json` to `config/gateway.json` and set:
 - `esphome_name`
 - `friendly_name`
 - `wifi_address`
+- `manual_ip`: delete this block, or give `static_ip` the address of this board. The example holds the address of .191, and a board that keeps it comes up there
 - optional `sensors_file`
 
 Use `sensors_file` when you want per-device sensor manifests (for example aggregator-specific local sensors).
@@ -95,7 +96,7 @@ Copy `config/aggregator.example.json` to `config/aggregator.json`, then configur
 
 - `id` (unique)
 - `name` (plain text)
-- `base_url` (must start with `http://`, no TLS in current implementation)
+- `base_url` (must start with `http://`, no TLS in current implementation). The example names .189 and the retired .170: a test aggregator gets test satellites only (`AGENTS.md`, "Device Testing")
 - `poll_interval_seconds` (10–300, typical 30)
 
 ### 6.3 Configure local sensors

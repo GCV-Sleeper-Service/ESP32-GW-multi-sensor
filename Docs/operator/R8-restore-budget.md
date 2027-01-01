@@ -1,6 +1,6 @@
 # R8: v7.7.1.4, per-device boot restore and retention budget
 
-_**For .189 and .191 `AGENTS.md`, "Device Testing", counts now, and not this page.** It is the record of a finished step._
+_**This page is the record of a finished step. Nobody acts on a board by it:** `AGENTS.md`, "Device Testing", counts now._
 
 _Operator guide: one page for one step. Written 2026-11-27 and 2026-11-28, amended to 2026-12-02, by the planning session for R8 (PLAN-044, PLAN-049)._
 
