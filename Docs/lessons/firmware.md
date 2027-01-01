@@ -643,7 +643,7 @@ GitHub registers workflow files from the default branch only. A new `.github/wor
 
 ### LESSON-OPS-032: NVS count-mismatch protection is already in place — no new C++ guard needed (v7.4.4.0)
 
-The `meta.num_sensors == NUM_SENSORS` check in the NVS restore path already rejects history segments from a different sensor count cleanly. That was for the old store. Since v7.7.2.2 each device has records of its own: after a change of the sensors nobody deletes the stored history. Only a renamed sensor no longer shows its old points.
+The `meta.num_sensors == NUM_SENSORS` check in the NVS restore path already rejects history segments from a different sensor count cleanly. That was for the old store. Since v7.7.2.2 each device has records of its own: after a change of the sensors nobody deletes the whole stored history. A sensor no longer shows its old points when it gets a new name or leaves the image, or when its stored values change their number, their names or their order (`Docs/plan-of-record.md`, section 9).
 
 ---
 

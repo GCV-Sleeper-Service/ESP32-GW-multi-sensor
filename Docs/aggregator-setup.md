@@ -85,8 +85,10 @@ Copy `config/gateway.example.json` to `config/gateway.json` and set:
 - `esphome_name`
 - `friendly_name`
 - `wifi_address`
-- `manual_ip`: delete this block, or give `static_ip` the address of this board. The example holds the address of .191, and a board that keeps it comes up there
+- `manual_ip`: delete this block, or give `static_ip` the address of this board
 - optional `sensors_file`
+
+**The example holds the name and the address of .191,** in `esphome_name`, `wifi_address` and `manual_ip`. A board that keeps one of them answers with the name of a protected board or comes up at its address: change all three.
 
 Use `sensors_file` when you want per-device sensor manifests (for example aggregator-specific local sensors).
 
@@ -182,7 +184,7 @@ esphome compile firmware/<target-yaml>
 esphome upload firmware/<target-yaml> --device=<address of the test board>
 ```
 
-How new firmware gets onto a board stands in `AGENTS.md`, "Device Testing", and only there. Never `esphome run`. The protected boards .191 and .189 hold history that must not be lost: nothing on this page is for them.
+How new firmware gets onto a board stands in `AGENTS.md`, "Device Testing", and only there. Never `esphome run`. The protected boards .191 and .189 hold history that must not be lost: nothing on this page is for them. A test board with an ESP32-C3 needs a `config/gateway.json` of its own (second row of the table in 7.2): `firmware/esp32-c3-multi-sensor.yaml` holds the name and the address of .189 and is for that board only.
 
 ## 8) Accessing the Dashboard
 
