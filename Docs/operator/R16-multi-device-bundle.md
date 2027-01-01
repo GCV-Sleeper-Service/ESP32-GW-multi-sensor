@@ -1,5 +1,7 @@
 # R16: v7.7.3.2, the multi-device bundle
 
+_**For .189 and .191 `AGENTS.md`, "Device Testing", counts now, and not this page.** It is the record of a finished step._
+
 _Operator guide: one page for one step. Written 2026-12-18 by the planning session, in R16's first producer session (PLAN-114 to PLAN-121)._
 
 ## What this step does
