@@ -75,6 +75,43 @@ jobs:
         with:
           python-version: "3.12"
 
+      # The limits and the guard lines (tasks/gate.md, cases 10 to 12): on every pull request, the fast path included.
+      - name: Hold the rule files to their sizes
+        shell: bash
+        run: python3 scripts/method-check.py sizes --limits scripts/limits
+
+      - name: Hold the marked rules to their form and their end
+        shell: bash
+        run: python3 scripts/method-check.py rules --target origin/main Docs/development-routine.md AGENTS.md
+
+      - name: Keep each guard line of main
+        shell: python
+        run: |
+          # A line of AGENTS.md on main that holds the mark is in the head's file, byte for byte, or the table of the
+          # decision log has a row with a new ID. A failed git command raises, and the step fails.
+          import re, subprocess, sys
+
+          MAIN, LOG = "refs/remotes/origin/main", "Docs/decisions/decision-log.md"
+
+          def read(ref, path):
+              return subprocess.check_output(["git", "cat-file", "blob", f"{ref}:{path}"])
+
+          def decisions(ref):
+              table = read(ref, LOG).split(b"\n| Date | ID |", 1)[1].split(b"\n\n", 1)[0]
+              return set(re.findall(rb"^\| \d{4}-\d\d-\d\d \| (\S+) \| \S.* \| \S.* \|$", table, re.M))
+
+          guards = [(no, line) for no, line in enumerate(read(MAIN, "AGENTS.md").split(b"\n"), 1) if b"[guard]" in line]
+          if not guards:
+              sys.exit("guard lines: AGENTS.md on main holds none: cannot decide")
+          kept = set(read("HEAD", "AGENTS.md").split(b"\n"))
+          lost = [(no, line) for no, line in guards if line not in kept]
+          for no, line in lost:
+              print(f"changed or gone: AGENTS.md:{no} on main: {line.decode(errors='backslashreplace')}")
+          new = b", ".join(sorted(decisions("HEAD") - decisions(MAIN))).decode() if lost else ""
+          if lost and not new:
+              sys.exit(f"guard lines: FAIL: {len(lost)} of {len(guards)} changed or gone, and {LOG} has no new row")
+          print(f"guard lines: {len(guards) - len(lost)} of {len(guards)} unchanged" + (f"; new in {LOG}: {new}" if new else ""))
+
       - name: Install preflight Python dependencies
         shell: bash
         run: python -m pip install PyYAML

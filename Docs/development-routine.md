@@ -30,8 +30,8 @@ A step is high when its code or a command in its task, an acceptance command inc
 1. **Task.** `tasks/<name>.md` on `main`, from `tasks/task.template.md`. Its "Done means" lists the behavior cases in words. Public text: nothing from private notes. One pull request of the planner carries a wave of tasks; the operator's merge approves them and is the dispatch.
 2. **Start.** The operator starts the agent on a task whose needs are on `main`. It branches to the task's `Branch:` name, opens a draft pull request and runs the preconditions.
 3. **Work.** It writes the code and its tests, which join the suite under `tests/`, and runs the acceptance checks that need no board.
-4. **Checks that count.** CI runs on the head: the gate `scripts/scope-gate.py` from `main`, preflight, the host tests, the browser tests on their paths, all four board builds. The gate fails on a path the task does not list and on a changed task, gate, workflow, board script or `AGENTS.md`. With no task it passes only the paths of its list file, or a head whose tree was on `main`: a revert, which the operator opens. Valid from: tooling units CI and limits.
-   - [deviation] Until then the reviewer holds the diff against the task's Paths, and for a step that changes a firmware input the agent's run of what CI does not run yet counts, but for no protected board.
+4. **Checks that count.** CI runs on the head: the gate `scripts/scope-gate.py` from `main`, preflight, the host tests, the browser tests on their paths, all four board builds. The gate fails on a path the task does not list and on a changed task, gate, workflow, board script or `AGENTS.md`. With no task it passes only the paths of its list file, or a head whose tree was on `main`: a revert, which the operator opens. Valid from: tooling unit CI.
+   - [deviation] Until then for a step that changes a firmware input the agent's run of what CI does not run yet counts, but for no protected board.
    - [deviation] CI does not run the task's acceptance checks.
 5. **Board run**, after the record of item 7 and before the merge, only from a head on which item 4 passed: the operator starts the board script. Evidence is the board's own output and names the commit; it counts while no firmware input changes. Failed: the agent is resumed with the output.
 6. **Review.** One round on one head: a reviewer reads the real diff by `REVIEW.md` and checks the tests against the behavior cases. Severe: lost data, a security hole, an action that cannot be undone, a broken build, or what `AGENTS.md` rates Blocking, High, P0 or P1. The agent assesses each finding once, those of the automatic reviews included; the operator settles a severe one it declines. A fix to product code, an existing test or a check gets one read of its own diff by a reviewer; no other fix does.
@@ -72,14 +72,13 @@ A step is high when its code or a command in its task, an acceptance command inc
 
 - [deviation] A task states the budget of its coding session in the unit the vendor shows. Reached: a smaller scope or a returned step, never a new estimate. A record names a reached budget, never an amount.
 - [added rule, expires after 42 merges] At most three planning sessions per step. After the dispatch the second correction of a precondition or acceptance command returns the step to the architect. Cost: a returned step waits for a new cut.
-- Sizes, in the limits file of `scripts/method-check.py`: a file under `tasks/` at most 8,192 bytes, this page 10,000, and one limit over all files that state a standing rule. Valid from: tooling unit limits.
-  - [deviation] Until then a reviewer runs `wc -c` on a changed rule file.
+- Sizes, in the limits file of `scripts/method-check.py`: a file under `tasks/` at most 8,192 bytes, this page 10,000, and one limit over all files that state a standing rule.
 
 ## 9. Closure
 
 A phase closes when its steps are merged, after 12 at the latest:
 
-1. A retrospective from the records and the numbers of `scripts/step-numbers.py`, which tooling unit limits brings; the operator decides what goes to the guide.
+1. A retrospective from the records and the numbers of `scripts/step-numbers.py`; the operator decides what goes to the guide.
 2. [added rule, expires after 60 merges] One read of the whole code by another vendor's model before the closure's upload to a protected board. Findings go to the tracker on the scale of section 4; only a severe one holds the tag. Cost: one whole-code read and the check of its findings.
 3. Version, changelog from the records, tag. The facts of the state file are verified again by command.
 

@@ -1,0 +1,70 @@
+name: Gate
+
+# Holds each pull request to the paths that main allows it (tasks/gate.md). GitHub takes this file from main, and the
+# job reads the gate, the tasks and the list for a branch without a task from origin/main: a branch that changes one
+# of them is judged by the copy on main. The head of the pull request is data here: no file of it runs.
+
+on:
+  pull_request_target:
+    branches: [main]
+
+jobs:
+  gate:
+    # Pinned to one Ubuntu release: the runner's OS changes only through a pull request (R5c, PLAN-034).
+    runs-on: ubuntu-24.04
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout the head of the pull request
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Hold the branch to its paths
+        shell: bash
+        env:
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          stop() { echo "gate: FAIL: $1" >&2; exit 1; }
+
+          main=$(git rev-parse --verify 'refs/remotes/origin/main^{commit}')
+          head=$(git rev-parse --verify 'HEAD^{commit}')
+          [[ "$head" == "$HEAD_SHA" ]] || stop "the checkout is at $head, the event names '$HEAD_SHA'"
+          [[ -n "$BRANCH" ]] || stop "the event names no branch"
+          # The gate reads origin/main by its short name, and a tag of that name would win over the branch.
+          [[ "$(git rev-parse --verify 'origin/main^{commit}')" == "$main" ]] || stop "origin/main is not the branch main"
+          git cat-file blob "$main:scripts/scope-gate.py" > "$RUNNER_TEMP/scope-gate.py"
+
+          # A revert: the tree of the head is that of a commit on the first-parent line of main.
+          tree=$(git rev-parse --verify "$head^{tree}")
+          old=$(git log --first-parent --format='%T %H' "$main" | awk -v t="$tree" '$1 == t && !c { c = $2 } END { print c }')
+          if [[ -n "$old" ]]; then
+            echo "gate: PASS at $head: its tree is that of $old on main"
+            exit 0
+          fi
+
+          # The tasks on main that name the branch. One whose record is on main is closed and names none.
+          git ls-tree -r -z --name-only "$main" -- tasks/ > "$RUNNER_TEMP/names"
+          tasks=()
+          while IFS= read -r -d '' name; do
+            git cat-file blob "$main:$name" > "$RUNNER_TEMP/task"
+            if grep -a -q -x -F -e "Branch: $BRANCH" "$RUNNER_TEMP/task"; then tasks+=("$name"); fi
+          done < "$RUNNER_TEMP/names"
+          record=
+          if [[ "${#tasks[@]}" -eq 1 ]]; then
+            record=$(git ls-tree --name-only "$main" -- "records/${tasks[0]#tasks/}")
+          fi
+          options=(--branch "$BRANCH")
+          if [[ "${#tasks[@]}" -eq 0 || -n "$record" ]]; then
+            options=(--branch 'no task' --task scripts/no-task-paths.md --allow-protected)
+          fi
+
+          # -I: no file of the checkout is imported. Without the gate's own last line nothing passes.
+          python3 -I "$RUNNER_TEMP/scope-gate.py" "${options[@]}" | tee "$RUNNER_TEMP/gate.log"
+          [[ "$(tail -n 1 "$RUNNER_TEMP/gate.log")" == *"PASS at $head"* ]] || stop "the gate gave no verdict"
