@@ -121,6 +121,10 @@ class Calls(ScreenTest):
         self.git('tag', 'origin/main')
         self.assertStops([f'commit {added[:12]} "a.txt" line 1: {LOGIN_HIT}'], 'push')
 
+    def test_a_branch_without_a_commit_stops(self):
+        self.git('symbolic-ref', 'HEAD', 'refs/heads/new')
+        self.assertCannotRead('HEAD is no commit', 'push')
+
     def test_post_reads_every_line_of_each_file(self):
         good, bad = self.write('good.md', 'x\ny\n'), self.write('bad.md', f'x\n\n{LOGIN} {MENTION}\n{QUOTED}')
         self.assertEqual(self.assertPasses('post', good, good),
@@ -283,6 +287,13 @@ class Added(ScreenTest):
         name = self.commit()
         self.assertStops([f'commit {name[:12]} (name withheld) file name: {MENTION_HIT}'], 'push')
 
+    def test_the_name_of_a_file_that_only_changed(self):
+        self.write(f'{MENTION}.txt', 'x\n')
+        self.main_is(self.commit())             # the name is public, and a commit that changes the file sends it again
+        self.write(f'{MENTION}.txt', 'y\n')
+        commit = self.commit()
+        self.assertStops([f'commit {commit[:12]} (name withheld) file name: {MENTION_HIT}'], 'push')
+
     def test_a_file_of_the_range_that_moved_stops_once(self):
         self.write('a.txt', LOGIN)
         added = self.commit()
@@ -389,6 +400,22 @@ class Objects(ScreenTest):
             (self.top / 'away').rename(path)
         self.assertPasses('push')
 
+    def test_an_answer_of_git_that_is_cut_stops(self):
+        """A git in front of the real one cuts the one answer that a push without commits needs: the commit of main."""
+        size = self.git('cat-file', '-s', self.base)
+        head = len(f'{self.base} commit {size}\n')
+        whole = head + int(size) + 1
+        real = shutil.which('git')
+        front = Path(self.write('../bin/git', f'#!/bin/sh\n[ "$1" = cat-file ] || exec "{real}" "$@"\nread -r oid\n'
+                                              f'echo "$oid" | "{real}" "$@" | head -c "$LENGTH"\n'))
+        front.chmod(0o755)
+        path = f'{front.parent}{os.pathsep}{self.env["PATH"]}'
+        self.assertPasses('push', PATH=path, LENGTH=str(whole))
+        for length, part in ((0, 'no answer'), (len(self.base), 'no answer'), (head, 'a short answer'),
+                             (whole - 1, 'a short answer')):
+            with self.subTest(length=length):
+                self.assertCannotRead(f'git cat-file gave {part}', 'push', PATH=path, LENGTH=str(length))
+
 
 class ShallowClone(ScreenTest):
     """main: base, two, three; work: base, two, then the commits w1 and w2 of the branch. w1 holds a login."""
@@ -421,6 +448,14 @@ class ShallowClone(ScreenTest):
         self.git('fetch', '-q', '--depth=3', 'origin', 'work', cwd=clone)
         self.assertEqual(self.git('rev-list', '--count', 'refs/remotes/origin/main', cwd=clone), '1')
         self.assertStops(self.stop, 'push', cwd=clone)
+
+    def test_a_clone_that_holds_a_clean_range_passes(self):
+        self.git('checkout', '-q', '-B', 'work', self.two)
+        self.write('a.txt', 'x\n')
+        head = self.commit('clean')
+        clone = self.clone(2)
+        self.assertEqual(self.git('rev-parse', '--is-shallow-repository', cwd=clone), 'true')
+        self.assertEqual(self.assertPasses('push', cwd=clone), f'PASS push: head {head}, 1 commits; no secret value was read')
 
     def test_a_parent_that_is_missing_stops(self):
         self.commit('four')     # so main brings the commit two to none of these clones
