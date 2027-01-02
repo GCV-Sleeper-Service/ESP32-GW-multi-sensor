@@ -422,9 +422,9 @@ class BoardCheck(unittest.TestCase):
         self.call('9:12', 0)
         oldest = self.model.windows('office')[0]
         restored = {epoch for epoch in self.model.flash['office'] if epoch // WINDOW != oldest}
-        self.model.erase('9:20', 'office')
+        self.model.erase('9:20', 'office', day=16)
         self.model.flash['office'] = restored
-        self.call('10:12', 1, 'LOST: office: 1 windows gone since', ', 0 evicted')
+        self.call('10:12', 1, 'LOST: office: 1 windows gone since', ', 0 evicted', day=16)
 
     def test_an_import_of_older_points(self):
         self.call('8:12', 0)
