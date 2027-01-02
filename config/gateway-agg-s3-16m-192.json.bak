@@ -1,0 +1,7 @@
+{
+  "board": "esp32-s3-devkitc1-n16r8",
+  "esphome_name": "agg-s3-16m-192",
+  "friendly_name": "S3 test aggregator",
+  "wifi_address": "192.168.120.192",
+  "sensors_file": "config/sensors-agg-s3-16m-1.json"
+}
