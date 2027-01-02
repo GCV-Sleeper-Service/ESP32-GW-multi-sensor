@@ -1,5 +1,7 @@
 # R6: v7.7.1.3, per-device persist write path
 
+_**This page is the record of a finished step. Nobody acts on a board by it:** `AGENTS.md`, "Device Testing", counts now._
+
 _Operator guide: one page for one step. Written 2026-11-24 by the planning session for R6 (PLAN-044, PLAN-046); corrected 2026-11-25 after GPT Astra's audit (PLAN-047)._
 
 ## What this step does

@@ -1,5 +1,7 @@
 # R4: v7.7.1.2, per-device structs and keys
 
+_**This page is the record of a finished step. Nobody acts on a board by it:** `AGENTS.md`, "Device Testing", counts now._
+
 _Operator guide: one page for one step. Written 2026-11-22 by the planning session for R5b (PLAN-044), for the dispatch of R4 after R5b is merged; corrected 2026-11-22 after the review of PR #245 (PLAN-045)._
 
 ## What this step does

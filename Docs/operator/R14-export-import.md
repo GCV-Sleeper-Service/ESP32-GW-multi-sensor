@@ -1,5 +1,7 @@
 # R14: v7.7.3.1, per-device export and import
 
+_**This page is the record of a finished step. Nobody acts on a board by it:** `AGENTS.md`, "Device Testing", counts now._
+
 _Operator guide: one page for one step. Written 2026-12-15 by the planning session for R14._
 
 ## What this step does

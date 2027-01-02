@@ -85,7 +85,10 @@ Copy `config/gateway.example.json` to `config/gateway.json` and set:
 - `esphome_name`
 - `friendly_name`
 - `wifi_address`
+- `manual_ip`: delete this block, or give `static_ip` the address of this board
 - optional `sensors_file`
+
+**The example holds the name and the address of .191,** in `esphome_name`, `wifi_address` and `manual_ip`. A board that keeps one of them answers with the name of a protected board or comes up at its address: change all three.
 
 Use `sensors_file` when you want per-device sensor manifests (for example aggregator-specific local sensors).
 
@@ -95,7 +98,7 @@ Copy `config/aggregator.example.json` to `config/aggregator.json`, then configur
 
 - `id` (unique)
 - `name` (plain text)
-- `base_url` (must start with `http://`, no TLS in current implementation)
+- `base_url` (must start with `http://`, no TLS in current implementation). The example names .189 and the retired .170: a test aggregator gets test satellites only (`AGENTS.md`, "Device Testing")
 - `poll_interval_seconds` (10–300, typical 30)
 
 ### 6.3 Configure local sensors
@@ -176,21 +179,12 @@ head -5 firmware/esp32-s3-devkitc1-n16r8-gw.yaml
 ### 7.4) Compile and Flash
 
 ```bash
-# === S3 AGGREGATOR ===
-esphome clean firmware/esp32-s3-devkitc1-n16r8-gw.yaml
-esphome run firmware/esp32-s3-devkitc1-n16r8-gw.yaml
-# Select OTA at 192.168.120.191 or USB with correct passthrough (LESSON-OPS-073)
-
-# === C3 SATELLITE (default, no gateway.json) ===
-esphome clean firmware/esp32-c3-multi-sensor.yaml
-esphome run firmware/esp32-c3-multi-sensor.yaml
-# Select OTA at 192.168.120.189 or USB
-
-# === WROOM-32D SATELLITE ===
-esphome clean firmware/esp32-wroom-32d-gw.yaml
-esphome run firmware/esp32-wroom-32d-gw.yaml
-# Select OTA at 192.168.120.190 or USB
+# A test board only, by the operator's own hand
+esphome compile firmware/<target-yaml>
+esphome upload firmware/<target-yaml> --device=<address of the test board>
 ```
+
+How new firmware gets onto a board stands in `AGENTS.md`, "Device Testing", and only there. Never `esphome run`. The protected boards .191 and .189 hold history that must not be lost: nothing on this page is for them. A test board with an ESP32-C3 needs a `config/gateway.json` of its own (second row of the table in 7.2): `firmware/esp32-c3-multi-sensor.yaml` holds the name and the address of .189 and is for that board only.
 
 ## 8) Accessing the Dashboard
 
@@ -260,7 +254,7 @@ python3 scripts/render_sensor_config.py --write
 bash scripts/minify-dashboard.sh
 bash scripts/generate-header.sh
 esphome compile firmware/<target-yaml>
-esphome run firmware/<target-yaml> --device <ip-or-serial>
+esphome upload firmware/<target-yaml> --device=<address of the test board>   # never a protected board: AGENTS.md, "Device Testing"
 ```
 
 ## 13) Security Considerations

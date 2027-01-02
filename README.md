@@ -67,7 +67,7 @@ FIXTURE_SET=3sensor npx playwright test --project=chromium
 
 # 7. Compile and flash
 esphome compile firmware/esp32-c3-multi-sensor.yaml
-esphome upload firmware/esp32-c3-multi-sensor.yaml --device=<board-ip>   # never 'esphome run': it waits on log output (see AGENTS.md)
+esphome upload firmware/esp32-c3-multi-sensor.yaml --device=<board-ip>   # never esphome run. This file holds the name and the address of .189, a board of this project: another board needs its own (AGENTS.md, "Device Testing")
 ```
 
 Open `http://<esp-ip>/dashboard.html` in your browser.

@@ -1,5 +1,7 @@
 # R18a: v7.7.1.5, new board secrets
 
+_**This page is the record of a finished step. Nobody acts on a board by it:** `AGENTS.md`, "Device Testing", counts now._
+
 _Operator guide: one page for one step. Written 2026-12-08 by the planning session for R18a (SEC-004, PLAN-050 to PLAN-055)._
 
 ## What this step does

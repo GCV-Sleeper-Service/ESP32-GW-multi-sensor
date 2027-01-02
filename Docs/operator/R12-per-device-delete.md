@@ -1,5 +1,7 @@
 # R12: v7.7.2.3, the per-device delete and the socket cap
 
+_**This page is the record of a finished step. Nobody acts on a board by it:** `AGENTS.md`, "Device Testing", counts now._
+
 _Operator guide: one page for one step. Written 2026-12-14 by the planning session for R12._
 
 ## What this step does

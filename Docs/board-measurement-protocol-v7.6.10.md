@@ -44,10 +44,10 @@ The stack is fine — the crash is a heap resource limit, not a stack overflow.
 
 ```bash
 # Non-PSRAM boards (default --concurrent=4)
-bash scripts/stress-test-httpd-stack.sh 192.168.120.189
+bash scripts/stress-test-httpd-stack.sh <address of a test board>
 
 # PSRAM boards (can try 8)
-bash scripts/stress-test-httpd-stack.sh 192.168.120.191 --concurrent=8
+bash scripts/stress-test-httpd-stack.sh <address of a test board> --concurrent=8
 ```
 
 ---
@@ -138,7 +138,7 @@ esphome upload <test-yaml> --device=/dev/ttyACM1
 
 Or via OTA if the board is already on the network:
 ```bash
-esphome run <test-yaml> --device=<BOARD_IP>
+esphome upload <test-yaml> --device=<address of a test board>
 ```
 
 **3. Wait 2 minutes for boot stabilisation**
@@ -167,10 +167,10 @@ Note: The test firmware won't have `/api/status/full` (that's the project's cust
 
 ```bash
 # Non-PSRAM boards (C3, WROOM, C6) — use default concurrent=4
-bash scripts/stress-test-httpd-stack.sh <BOARD_IP>
+bash scripts/stress-test-httpd-stack.sh <address of a test board>
 
 # PSRAM boards (S3, C5) — can use higher concurrency
-bash scripts/stress-test-httpd-stack.sh <BOARD_IP> --concurrent=8
+bash scripts/stress-test-httpd-stack.sh <address of a test board> --concurrent=8
 ```
 
 Note: The stress test requires the board to have `/api/status/full`. If running with minimal test firmware, the stress test will fail. In that case, record the debug sensor values as the baseline and note "stress test N/A — minimal firmware".
@@ -190,13 +190,13 @@ The v7.6.10.0 baselines are already captured (see measurement log). To refresh:
 curl -s -u "$ESP_USER:$ESP_PASS" http://192.168.120.189/api/status/full | jq '{
   version, httpd_stack_watermark_bytes, free_heap, min_free_heap, uptime_seconds
 }'
-bash scripts/stress-test-httpd-stack.sh 192.168.120.189
+# the stress test only on a test board: .189 and .191 are protected (AGENTS.md)
 
 # S3
 curl -s -u "$ESP_USER:$ESP_PASS" http://192.168.120.191/api/status/full | jq '{
   version, httpd_stack_watermark_bytes, free_heap, min_free_heap, uptime_seconds
 }'
-bash scripts/stress-test-httpd-stack.sh 192.168.120.191 --concurrent=8
+# the stress test only on a test board: .189 and .191 are protected (AGENTS.md)
 ```
 
 ---

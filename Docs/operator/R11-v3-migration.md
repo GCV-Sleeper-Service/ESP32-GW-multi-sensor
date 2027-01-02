@@ -1,5 +1,7 @@
 # R11: v7.7.2.2, the v3 store and the one-time migration
 
+_**This page is the record of a finished step. Nobody acts on a board by it:** `AGENTS.md`, "Device Testing", counts now._
+
 _Operator guide: one page for one step. Written 2026-12-12 by the planning session for R11._
 
 ## What this step does
