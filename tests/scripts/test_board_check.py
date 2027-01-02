@@ -152,7 +152,7 @@ class Model:
             if self.restart_at == path:
                 self.start = self.now                                       # it begins anew right now
             self.census = self.ends if login else self.census
-            return (202, '{"ok":true}') if login else (401, '')
+            return (202, '{"ok":true,"state":"scheduled"}') if login else (401, '')
         if path == '/api/storage-stats':
             return 200, json.dumps(self.stats())
         return 404, ''
@@ -443,6 +443,25 @@ class BoardCheck(unittest.TestCase):
         self.model.foreign.append({'hash': '0a', 'd3': 0, 'm3': 0, 'ds': 325, 'dm': 3})
         self.call('9:12', 0)
 
+    def test_each_device_has_exactly_one_record(self):
+        for change, message in (
+            (lambda rows: rows.pop(0), 'office: missing from the key count'),
+            (lambda rows: rows.append(rows[0].copy()), 'office: more than one row in the key count'),
+            (lambda rows: rows[0].update(m3=2), 'own (2 records)'),
+            (lambda rows: rows.append({**rows[0], 'id': 'unnamed'}), 'unnamed: unknown device'),
+        ):
+            with self.subTest(message):
+                model = self.board()
+                original_stats = model.stats
+
+                def stats():
+                    answer = original_stats()
+                    change(answer['persist_v3']['census']['devices'])
+                    return answer
+
+                model.stats = stats
+                self.call('9:12', 1, message)
+
     def test_a_6_hour_window_that_begins_with_minute_15(self):
         self.board(now=at('11:30'))
         self.call('11:35', 0)
@@ -521,6 +540,14 @@ class BoardCheck(unittest.TestCase):
         self.call('10:12', 0, 'office: 3 windows gone since', ', 3 evicted: ok', day=16)
         self.model.drop('office', self.model.windows('office')[0])      # one that nobody counted
         self.call('10:14', 1, 'LOST: office: 1 windows gone since', ', 0 evicted', day=16)
+
+    def test_room_within_a_day_still_blocks_eviction_after_a_low_reading(self):
+        self.model.free = 1500
+        self.call('8:12', 0)
+        self.model.free = 1200
+        self.call('9:12', 0)
+        self.model.evict = 1
+        self.call('10:12', 1, 'LOST: office: 1 windows gone since', ', 1 evicted')
 
     def test_a_restart_that_no_run_saw(self):
         header = (ROOT / 'firmware' / 'core' / 'nvs-persistence.h').read_text()
@@ -623,6 +650,9 @@ class BoardCheck(unittest.TestCase):
                 self.call('9:12', 2, f'NOT PROVEN: {text}')
 
     def test_wrong_calls(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as wrong_call:
+            bc.main([str(self.folder)])
+        self.assertEqual(2, wrong_call.exception.code)
         for name in ('ESP_USER', 'ESP_PASS'):
             with self.subTest(name), mock.patch.dict('os.environ', {name: ''}):
                 self.call('9:12', 2, 'set ESP_USER and ESP_PASS')
@@ -655,6 +685,14 @@ class BoardCheck(unittest.TestCase):
                 self.model.restart('9:14')
                 self.call('9:17', 2, result)
 
+    def test_an_unproven_save_still_reports_loss(self):
+        self.call('9:12', 0)
+        self.model.result = 'busy'
+        self.model.flash['office'].discard(at('8:45'))
+        self.model.ram['office'].discard(at('8:45'))
+        export = self.call('10:12', 2, 'NOT PROVEN: office', 'LOST: office/temp: 1 points lost')
+        self.assertFalse(json.loads(export.with_suffix('.json').read_text())['proven'])
+
     def test_the_last_device_alone(self):
         model = self.uploaded()
         model.drop('wan_ping', model.windows('wan_ping')[5])
@@ -673,7 +711,7 @@ class BoardCheck(unittest.TestCase):
 
     def test_a_value_that_is_another_one(self):
         epoch = at('8:30')
-        for name, change in (('empty', lambda line: f'{epoch},'), ('a third of a degree', lambda line: f'{line}.3')):
+        for name, change in (('empty', lambda line: f'{epoch},'), ('half a degree', lambda line: f'{line}.5')):
             with self.subTest(name):
                 model = self.uploaded()
                 answer = model.respond
@@ -718,6 +756,20 @@ class BoardCheck(unittest.TestCase):
         answer = self.model.respond
         self.model.respond = lambda path, login: (409, '{"ok":false}') if path.endswith('census=1') else answer(path, login)
         self.call('9:12', 2, 'answered 409')                            # call() looks for the login in all that is printed and kept
+
+    def test_an_export_that_runs_long_leaves_the_next_save_alone(self):
+        answer = self.model.respond
+        paths = []
+
+        def respond(path, login):
+            paths.append(path)
+            if path == '/api/manifest':
+                Clock.sleep(13 * 60)
+            return answer(path, login)
+
+        self.model.respond = respond
+        self.call('9:55', 2, 'the export took too long')
+        self.assertNotIn('/api/storage-stats?census=1', paths)
 
     def test_the_name_holds_the_time_in_utc(self):
         self.addCleanup(bc.time.tzset)

@@ -26,6 +26,7 @@ import argparse
 import base64
 import json
 import os
+import re
 import sys
 import time
 from datetime import datetime, timezone
@@ -103,21 +104,36 @@ def unsaved(readings):
         for found in readings:
             if begin < found['time'] < last and device in devices(found):
                 begin, before = found['time'], devices(found)[device]
-        due, ran = (last - minute_ten(begin)) // 3600, sum(count[key] - before[key] for key in RUNS)
+        deltas = [count[key] - before[key] for key in RUNS]
+        due, ran = (last - minute_ten(begin)) // 3600, sum(deltas)
         refused = {key: count[key] - before[key] for key in REFUSED if count[key] != before[key]}
-        if ran != due or count['result'] != 'ok' or refused:
+        if ran != due or min(deltas) < 0 or count['result'] != 'ok' or refused:
             faults.append(f"{device}: {ran} of {due} saves ran, the last one: {count['result']}, refused: {refused or 'nothing'}")
     return faults
 
 
-def not_served(census, new):
+def not_served(census, new, current, previous):
     """Where the board does not serve what the key count found."""
-    faults = []
+    faults, seen = [], set()
     for row in census['devices']:
-        shown = len(windows(new, row['id']))
-        if row['d3'] != shown or row['v3'] != 'own':
-            faults.append(f"{row['id']}: {shown} windows in the export, {row['d3']} stored, the owner of its record: {row['v3']}")
-    if census['foreign_over'] or any(row['d3'] + row['m3'] for row in census['foreign']):
+        device = row['id']
+        if device in seen:
+            faults.append(f'{device}: more than one row in the key count')
+        seen.add(device)
+        shown = len(windows(new, device))
+        if row['d3'] != shown or row['m3'] != 1 or row['v3'] != 'own':
+            faults.append(f"{device}: {shown} windows in the export, {row['d3']} stored, "
+                          f"the owner of its record: {row['v3']} ({row['m3']} records)")
+    for device in sorted(current - seen):
+        faults.append(f'{device}: missing from the key count')
+    for device in sorted(previous - current):
+        faults.append(f'{device}: the board does not name it any more')
+    for device in sorted((seen | {device for device, _ in new}) - current):
+        faults.append(f'{device}: unknown device in the export or key count')
+    for row in census['foreign']:
+        if row['d3'] or row['m3']:
+            faults.append(f"{row['hash']}: stored records or windows of an unknown device")
+    if census['foreign_over']:
         faults.append('stored windows of an unknown device')
     return faults
 
@@ -129,7 +145,7 @@ def evicted(readings, device):
     for before, after in zip(named, named[1:]):
         begin = counted_since(after, device)
         counted += devices(after)[device]['evicted'] - (devices(before)[device]['evicted'] if begin < before['time'] else 0)
-        unseen += EVICT_PER_SAVE * max(0, (minute_ten(begin) - minute_ten(before['time'])) // 3600)
+        unseen += EVICT_PER_SAVE * max(0, (minute_ten(start(after)) - minute_ten(before['time'])) // 3600)
     return counted, unseen
 
 
@@ -139,7 +155,7 @@ def gone_windows(runs, readings):
     later = {device: set(has) for device, has in runs[-1][2].items()}
     for (name, a, had), (_, b, has) in reversed(list(zip(runs, runs[1:]))):
         between = [found for found in readings if a['time'] <= found['time'] <= b['time']]
-        room = has_room(b) or has_room(a) and b['time'] - a['time'] < DAY
+        room = any(has_room(found) for found in readings if b['time'] - DAY < found['time'] <= b['time'])
         for device, windows_then in sorted(had.items()):
             missing = [window for window in windows_then if window not in later.setdefault(device, set())]
             later[device].update(windows_then)
@@ -171,7 +187,8 @@ def lost_points(book, new, gone):
 
 def check(folder, address):
     """Gives back what is not proven, and what is lost."""
-    now, name = datetime.now(timezone.utc), address.replace(':', '_')
+    now = datetime.now(timezone.utc)
+    name = re.sub(r'[^a-zA-Z0-9_.-]', '_', backup.board_address(address).netloc)
     user, password = os.environ.get('ESP_USER'), os.environ.get('ESP_PASS')
     if not user or not password:
         raise Unproven('set ESP_USER and ESP_PASS in the environment')
@@ -179,12 +196,12 @@ def check(folder, address):
         raise Unproven(f'it is minute {now.minute}; start in minutes 12 to 55 of an hour')
     folder.mkdir(parents=True, exist_ok=True)
     out = folder / f'{name}-{now:%Y%m%dT%H%M%SZ}.csv'
-    if out.exists():
+    sidecar = out.with_suffix('.json')
+    if out.exists() or sidecar.exists():
         raise Unproven(f'{out} exists')
-    earlier = {path: found for path in sorted(folder.glob(f'{name}-[0-9]*Z.csv')) if (found := reading_of(path))}   # the oldest first
-
-    if backup.main(['export', '--host', address, '--out', str(out)]):
-        raise Unproven('the export did not pass')
+    filename = re.compile(rf'{re.escape(name)}-\d{{8}}T\d{{6}}Z\.csv')
+    earlier = {path: found for path in sorted(folder.glob(f'{name}-*.csv'))
+               if filename.fullmatch(path.name) and (found := reading_of(path))}
     board = backup.Board(address, backup.DEFAULT_TIMEOUT, 'Basic ' + base64.b64encode(f'{user}:{password}'.encode()).decode('ascii'))
 
     def answer(path, want=200):
@@ -192,7 +209,17 @@ def check(folder, address):
         if status != want:
             raise Unproven(f'GET {path} answered {status}, not {want}')
         return json.loads(text)
-    answer('/api/storage-stats?census=1', want=202)
+
+    before = answer('/api/status/full')
+    if backup.main(['export', '--host', address, '--out', str(out)]):
+        raise Unproven('the export did not pass')
+    now_epoch = int(now.timestamp())
+    next_save = minute_ten(now_epoch) + 3600
+    if datetime.now(timezone.utc).timestamp() >= next_save - 180:
+        raise Unproven('the export took too long to start the key count before the next save')
+    scheduled = answer('/api/storage-stats?census=1', want=202)
+    if scheduled.get('ok') is not True or scheduled.get('state') != 'scheduled':
+        raise Unproven('the key count was not scheduled')
     for _ in range(60):
         time.sleep(2)
         stats = answer('/api/storage-stats')
@@ -207,20 +234,24 @@ def check(folder, address):
     here = {'time': moment, 'status': answer('/api/status/full'), 'stats': stats}
     if not devices(here):
         raise Unproven('the board names no device')
-    if start(here) > now.timestamp():
+    if here['status']['uptime_seconds'] < before['uptime_seconds'] or start(here) > now_epoch + 60:
         raise Unproven('the board restarted during this run')
+    if datetime.now(timezone.utc).timestamp() >= next_save - 60:
+        raise Unproven('the check ran too close to the next save')
 
     new, readings, runs, book = stored(out, moment), [*earlier.values(), here], [], {}
+    previous = set()
     for path, found in earlier.items():
         if found['proven']:
+            previous.update(devices(found))
             points = stored(path, found['time'])
             runs.append((path.name, found, {device: windows(points, device) for device, _ in points}))
             for series, values in points.items():
                 book[series] = {**values, **book.get(series, {})}   # the first value of a point is the right one
     print(f'  compared with {len(runs)} earlier exports of this folder', '' if runs else '(nothing to compare with yet)')
-    unproven, lost = unsaved(readings), not_served(census, new)
-    lost += [f'{device}: the board does not name it any more' for device in sorted({device for device, _ in book} - devices(here).keys())]
-    out.with_suffix('.json').write_text(json.dumps({**here, 'proven': not unproven and not lost}))
+    unproven, lost = unsaved(readings), not_served(census, new, devices(here).keys(), previous)
+    with sidecar.open('x', encoding='utf-8') as stream:
+        json.dump({**here, 'proven': not unproven and not lost}, stream)
     runs.append((out.name, here, {device: windows(new, device) for device, _ in new}))
     gone, faults = gone_windows(runs, readings)
     return unproven, lost + faults + lost_points(book, new, gone)
@@ -240,7 +271,7 @@ def main(argv=None):
     for text in unproven:
         print(f'  NOT PROVEN: {text}')
     code = 2 if unproven else 1 if lost else 0
-    print(f"board check: {('PASS', 'LOST', 'NOT PROVEN')[code]} {args.address}")
+    print(f"board check: {('PASS', 'LOST', 'NOT PROVEN')[code]}")
     return code
 
 
