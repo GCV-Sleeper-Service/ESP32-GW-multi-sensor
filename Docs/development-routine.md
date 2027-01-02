@@ -41,8 +41,7 @@ A step is high when its code or a command in its task, an acceptance command inc
 - [added rule, expires after 30 merges] The agent does not wait for CI or a review in its turn; such a wait over 5 minutes ends the turn. Cost: one resume by the operator per wait.
 - [deviation] A task may list a workflow, the gate, the board script or `AGENTS.md`: a reviewer then reads that diff by hand, and a step that changes one of the first two uploads to no board.
 - [deviation] Documents only: no task when the operator says so; one review, two if a guard line changes or goes, by point 5 of `REVIEW.md`.
-- A product script screens every push and post. Valid from: tooling unit screen.
-  - [deviation] Until then the operator reads each diff before the agent pushes it, and no other step starts.
+- Before each push run `python3 scripts/screen.py push`, before each post `python3 scripts/screen.py post <file>`; push or post only after exit 0. Preflight runs the first.
 
 ## 5. What the high tier adds
 

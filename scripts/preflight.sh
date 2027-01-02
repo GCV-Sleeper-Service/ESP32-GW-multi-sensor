@@ -835,3 +835,14 @@ else
   rm -f "$SCRIPT_TEST_LOG"
   fail "script_tests"
 fi
+
+PUSH_SCREEN_LOG="$(mktemp)"
+if python3 scripts/screen.py push >"$PUSH_SCREEN_LOG" 2>&1; then
+  sed 's/^/    /' "$PUSH_SCREEN_LOG"
+  rm -f "$PUSH_SCREEN_LOG"
+  pass "push_screen"
+else
+  sed 's/^/    /' "$PUSH_SCREEN_LOG"
+  rm -f "$PUSH_SCREEN_LOG"
+  fail "push_screen"
+fi
