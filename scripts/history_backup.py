@@ -354,7 +354,7 @@ def export_history(args):
         series = series_rows(csv.reader(io.StringIO(board.get(path)), strict=True), path)
         if series:
             points[device, metric] = series
-    with args.out.open('w', encoding='utf-8', newline='') as stream:
+    with args.out.open('x', encoding='utf-8', newline='') as stream:
         writer = csv.writer(stream, lineterminator='\n')
         writer.writerow(LONG_HEADER)
         for (device, metric), series in points.items():
