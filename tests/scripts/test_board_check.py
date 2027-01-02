@@ -416,6 +416,14 @@ class BoardCheck(unittest.TestCase):
         self.call('10:12', 0, 'compared with 1 earlier', 'office: 1 windows gone since', ', 1 evicted: ok')
         self.call('11:12', 0)
 
+    def test_an_import_after_a_delete_missing_the_oldest_window(self):
+        self.call('9:12', 0)
+        oldest = self.model.windows('office')[0]
+        restored = {epoch for epoch in self.model.flash['office'] if epoch // WINDOW != oldest}
+        self.model.erase('9:20', 'office')
+        self.model.flash['office'] = restored
+        self.call('10:12', 1, 'LOST: office: 1 windows gone since', ', 0 evicted')
+
     def test_an_import_of_older_points(self):
         self.call('8:12', 0)
         self.model.fill('8:30', 40)
@@ -635,6 +643,22 @@ class BoardCheck(unittest.TestCase):
             self.model.restart_at = '/api/storage-stats?census=1'
             self.call('9:14', 2, 'the board restarted during this run')
 
+    def test_a_restart_at_the_key_count_right_after_upload(self):
+        model = self.uploaded()
+        model.start -= 1  # The first status response reports one second of uptime.
+        model.restart_at = '/api/storage-stats?census=1'
+        answer = model.respond
+
+        def respond(path, login):
+            if path == model.restart_at:
+                Clock.sleep(1)
+            # By the last status response, uptime on the new boot is two seconds.
+            model.run_to(Clock.moment)
+            return answer(path, login)
+
+        model.respond = respond
+        self.call('9:14', 2, 'the board restarted during this run', fast=0)
+
     def test_an_export_that_does_not_pass(self):
         self.model.flash['office'].add(at('9:00') - 3 * 365 * 86400)
         self.call('9:12', 2, 'before 2024-01-01', 'the export did not pass')
@@ -711,7 +735,7 @@ class BoardCheck(unittest.TestCase):
 
     def test_a_value_that_is_another_one(self):
         epoch = at('8:30')
-        for name, change in (('empty', lambda line: f'{epoch},'), ('half a degree', lambda line: f'{line}.5')):
+        for name, change in (('empty', lambda line: f'{epoch},'), ('a third of a degree', lambda line: f'{line}.3')):
             with self.subTest(name):
                 model = self.uploaded()
                 answer = model.respond

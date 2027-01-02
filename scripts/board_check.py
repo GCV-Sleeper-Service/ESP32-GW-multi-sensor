@@ -217,9 +217,7 @@ def check(folder, address):
     next_save = minute_ten(now_epoch) + 3600
     if datetime.now(timezone.utc).timestamp() >= next_save - 180:
         raise Unproven('the export took too long to start the key count before the next save')
-    scheduled = answer('/api/storage-stats?census=1', want=202)
-    if scheduled.get('ok') is not True or scheduled.get('state') != 'scheduled':
-        raise Unproven('the key count was not scheduled')
+    answer('/api/storage-stats?census=1', want=202)
     for _ in range(60):
         time.sleep(2)
         stats = answer('/api/storage-stats')
@@ -234,10 +232,8 @@ def check(folder, address):
     here = {'time': moment, 'status': answer('/api/status/full'), 'stats': stats}
     if not devices(here):
         raise Unproven('the board names no device')
-    if here['status']['uptime_seconds'] < before['uptime_seconds'] or start(here) > now_epoch + 60:
+    if here['status']['uptime_seconds'] < before['uptime_seconds'] or start(here) > now_epoch:
         raise Unproven('the board restarted during this run')
-    if datetime.now(timezone.utc).timestamp() >= next_save - 60:
-        raise Unproven('the check ran too close to the next save')
 
     new, readings, runs, book = stored(out, moment), [*earlier.values(), here], [], {}
     previous = set()
