@@ -324,6 +324,94 @@ class Workflow(TreeTest):
         for step in self.build['steps'][2:]:
             self.assertRegex(step['if'], '^' + re.escape(self.FULL) + r"( && matrix\.board == 'c[36]')?$", step['name'])
 
+    def test_6_the_changed_paths_decide_what_is_built(self):
+        """The step "List changed paths": its answer is the condition of every later step of `build`."""
+        step = self.step(self.build, 'docs_only=')
+        self.assertEqual((step['name'], step['id'], step['shell']), ('List changed paths', 'paths', 'bash'))
+        self.assertNotIn('if', step)
+        self.assertEqual(step['env'], {'BASE_REF': '${{ github.base_ref }}', 'HEAD_SHA': '${{ github.event.pull_request.head.sha }}'})
+        base = self.git('rev-parse', 'HEAD').strip()
+        self.git('update-ref', 'refs/remotes/origin/main', base)
+        output = self.case / 'output'
+
+        def answer(event, *paths, moved=None, **env):
+            """What the step writes for a commit that changes the paths. A push and a manual run name no base and no head."""
+            self.git('reset', '-q', '--hard', base)
+            if moved:
+                self.git('mv', *moved)
+            for path in paths:
+                (self.dir / path).parent.mkdir(parents=True, exist_ok=True)
+                with open(self.dir / path, 'a') as stream:
+                    stream.write('x\n')
+            self.git('add', '-A')
+            self.git('commit', '-q', '--allow-empty', '-m', 'change')
+            if event == 'pull_request':
+                env = {'BASE_REF': 'main', 'HEAD_SHA': self.git('rev-parse', 'HEAD').strip(), **env}
+            output.write_text('')
+            code, _ = self.run_step(step, **{'GITHUB_EVENT_NAME': event, 'BASE_REF': '', 'HEAD_SHA': '', 'RUNNER_TEMP': str(self.case),
+                                             'GITHUB_OUTPUT': str(output), 'GITHUB_STEP_SUMMARY': str(self.case / 'summary'), **env})
+            return code, output.read_text()
+
+        documents = ('Docs/a.md', 'Docs/decisions/a b.md', 'prompts/a.md', 'README.md', 'CURRENT-STATE.md', 'AGENTS.md', 'CLAUDE.md',
+                     '.github/copilot-instructions.md', '.github/instructions/a.instructions.md')
+        for paths in (*((path,) for path in documents), documents):
+            with self.subTest('documents only', paths=paths):
+                self.assertEqual(answer('pull_request', *paths), (0, 'docs_only=true\n'))
+        others = ('firmware/core/config.h', 'dashboard/dashboard.h', 'config/sensors.json', 'scripts/build-board.sh', 'src/gateway_manifest.h',
+                  'secrets/secrets-example.yaml', 'tests/host/old-version.txt', '.github/workflows/ci.yml', 'VERSION', 'a/Docs/a.md', 'a/README.md')
+        for paths in (*((path,) for path in others), ('Docs/a.md', others[0]), (others[0], 'README.md'), ()):
+            with self.subTest('a firmware change or another one', paths=paths):
+                self.assertEqual(answer('pull_request', *paths), (0, 'docs_only=false\n'))
+        for event in ('push', 'workflow_dispatch'):
+            for paths in ((others[0],), ('Docs/a.md',), ()):
+                with self.subTest(event, paths=paths):
+                    self.assertEqual(answer(event, *paths), (0, 'docs_only=false\n'))
+        with self.subTest('a firmware file that moves to Docs/'):
+            self.assertEqual(answer('pull_request', moved=(others[0], 'Docs/config.h')), (0, 'docs_only=false\n'))
+        with self.subTest('git fails'):
+            code, text = answer('pull_request', 'Docs/a.md', BASE_REF='gone')
+            self.assertNotEqual(code, 0)
+            self.assertEqual(text, '')
+
+    def test_7_the_host_tests_run_after_the_builds_of_c3_and_c6(self):
+        """The steps run with stand-ins of the two runners, which keep what they were given and end with $RUNNER_EXIT."""
+        names = [step['name'] for step in self.build['steps']]
+        built = names.index(self.step(self.build, 'scripts/build-board.sh')['name'])
+        stand_in = '#!/usr/bin/env bash\nprintf "%s\\n" "${0##*/}" "$@" > "$OUT/runner"\n' \
+                   'if [[ $# -eq 2 ]]; then cp "$2/firmware/core/config.h" "$OUT/old"; fi\nexit "$RUNNER_EXIT"\n'
+        found = {}
+        for board, runner in (('c3', 'run-host-tests.sh'), ('c6', 'run-xver-test.sh')):
+            self.assertTrue((self.dir / 'tests/host' / runner).is_file())
+            (self.dir / 'tests/host' / runner).write_text(stand_in)
+            found[board] = self.step(self.build, f'tests/host/{runner}')
+            self.assertEqual(found[board]['if'], f"{self.FULL} && matrix.board == '{board}'")
+            self.assertGreater(names.index(found[board]['name']), built)
+        self.assertEqual(self.run_step(found['c3'], RUNNER_EXIT='0')[0], 0)
+        self.assertEqual((self.out / 'runner').read_text().split(), ['run-host-tests.sh'])
+        self.assertNotEqual(self.run_step(found['c3'], RUNNER_EXIT='1')[0], 0)
+
+        # The file names the tag, and the runner gets firmware/core of that tag, not of the head or of a branch of that name.
+        self.assertRegex((ROOT / 'tests/host/old-version.txt').read_text(), r'\Av[0-9.]+\n\Z')
+        core, version = self.dir / 'firmware/core/config.h', self.dir / 'tests/host/old-version.txt'
+        for name, text in (('v0.0.1', 'the old version\n'), ('head', 'the head\n')):
+            core.write_text(text)
+            self.git('commit', '-q', '-a', '-m', name)
+            self.git('update-ref', 'refs/tags/v0.0.1' if name == 'v0.0.1' else 'refs/heads/v0.0.1', 'HEAD')
+
+        def xver(tag, code='0'):
+            version.write_text(f'{tag}\n')
+            (self.out / 'runner').unlink(missing_ok=True)
+            return self.run_step(found['c6'], RUNNER_EXIT=code, RUNNER_TEMP=tempfile.mkdtemp(dir=self.case))[0]
+
+        self.assertEqual(xver('v0.0.1'), 0)
+        self.assertEqual((self.out / 'runner').read_text().split()[:2], ['run-xver-test.sh', '.'])
+        self.assertEqual((self.out / 'old').read_text(), 'the old version\n')
+        self.assertNotEqual(xver('v0.0.1', code='1'), 0)
+        for tag in ('v0.0.2', ''):
+            with self.subTest('no such tag', tag=tag):
+                self.assertNotEqual(xver(tag), 0)
+                self.assertFalse((self.out / 'runner').exists())
+
     def test_8_the_required_check_needs_the_build(self):
         self.assertEqual((self.required['needs'], self.required['if']), ('build', '${{ always() }}'))
         self.step(self.required, 'scripts/preflight.sh')
