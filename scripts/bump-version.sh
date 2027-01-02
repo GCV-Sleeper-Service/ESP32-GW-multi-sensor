@@ -4,30 +4,20 @@
 # Usage: bash scripts/bump-version.sh <new-version>
 # Example: bash scripts/bump-version.sh 7.5.2.1
 #
-# Updates all canonical version locations atomically, regenerates all
-# generated artifacts, and runs preflight to verify sync.
+# Updates all canonical version locations atomically and runs preflight,
+# which makes the generated files (scripts/pipeline.sh) and verifies sync.
+# It needs node_modules/ (npm ci).
 #
 # Canonical version locations updated by this script:
 #   VERSION                              (source of truth)
 #   scripts/render_sensor_config.py      (VERSION constant)
 #   tests/fixtures/generate-fixtures.js  (VERSION constant)
-#   dashboard/dashboard.html                (App.version — newly added in v7.5.3.0)
 #   dashboard/core/app-shell.js          (App.version in source module — moved from src/ in v7.6.5.4)
 #
-# Generated files updated by render_sensor_config.py --write:
-#   dashboard/dashboard.js               (App.version)
-#   dashboard/sensor_history_multi.h     (header comment)
+# Generated files in git that the pipeline updates:
 #   firmware/esp32-c3-multi-sensor.yaml  (header + register_history_handler)
-#   src/gateway_manifest.h               (firmware_version in manifest JSON)
 #   tests/fixtures/manifest.json         (version + firmware_version)
 #   tests/fixtures/variants/*/           (version in all variant fixtures)
-#
-# Generated files updated by generate-header.sh:
-#   dashboard/dashboard.h                (embedded dashboard with App.version)
-#
-# If dashboard/dashboard.min.html exists from a prior build, this script
-# re-minifies it (if html-minifier-terser is installed) or removes it
-# (to prevent generate-header.sh from embedding a stale version).
 
 set -euo pipefail
 
@@ -78,33 +68,7 @@ if [[ -f "firmware/core/data-model.h" ]]; then
   sed -i "s|// ── SENSOR COUNT CONFIGURATION GUIDE (v[0-9.]*) ──|// ── SENSOR COUNT CONFIGURATION GUIDE (v${NEW_VER}) ──|" firmware/core/data-model.h
 fi
 
-# 2. Regenerate all generated artifacts from canonical sources
-echo "→ Running bundle-dashboard.sh --write..."
-bash scripts/bundle-dashboard.sh --write
-
-echo "→ Running render_sensor_config.py --write..."
-python3 scripts/render_sensor_config.py --write
-
-echo "→ Running build-dashboard.sh --write..."
-bash scripts/build-dashboard.sh --write
-
-# 2b. Re-minify dashboard.html if the minifier is available.
-#     generate-header.sh auto-selects dashboard.min.html when it exists,
-#     so a stale .min.html from a prior build would embed the OLD version.
-if [[ -f "dashboard/dashboard.min.html" ]]; then
-  if command -v html-minifier-terser &>/dev/null; then
-    echo "→ Running minify-dashboard.sh (re-minify after version bump)..."
-    bash scripts/minify-dashboard.sh
-  else
-    echo "→ Removing stale dashboard.min.html (html-minifier-terser not found)..."
-    rm -f dashboard/dashboard.min.html
-  fi
-fi
-
-echo "→ Running generate-header.sh..."
-bash scripts/generate-header.sh
-
-# 3. Verify everything is in sync
+# 2. Make the generated files and verify everything is in sync: preflight runs scripts/pipeline.sh first
 echo "→ Running preflight.sh..."
 bash scripts/preflight.sh
 

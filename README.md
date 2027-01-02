@@ -58,7 +58,7 @@ chmod +x scripts/*.sh scripts/*.py
 
 # 5. Build pipeline
 npm ci
-bash scripts/generate-header.sh
+bash scripts/pipeline.sh
 
 # 6. Validate
 bash scripts/preflight.sh
@@ -85,10 +85,7 @@ The repo uses a canonical manifest (`config/sensors.json`) to drive all generate
 
 ```bash
 # After editing sensors.json:
-python3 scripts/render_sensor_config.py --write
-node tests/fixtures/generate-fixtures.js
-bash scripts/generate-header.sh
-python3 scripts/render_sensor_config.py --check
+bash scripts/pipeline.sh
 bash scripts/preflight.sh
 ```
 

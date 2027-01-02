@@ -10,6 +10,12 @@ firmware/.esphome/
 .vscode/extensions.json
 .codex
 .github/copilot/
+# The generated files: scripts/pipeline.sh makes them, git holds none
+dashboard/sensor_history_multi.h
+dashboard/dashboard.js
+dashboard/dashboard.html
+dashboard/dashboard.h
+src/gateway_manifest.h
 # Minification build artifact — do not commit
 dashboard/dashboard.min.html
 # node_modules (Playwright / minification tools if installed locally)

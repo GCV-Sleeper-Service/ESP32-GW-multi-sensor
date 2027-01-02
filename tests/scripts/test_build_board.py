@@ -1,9 +1,10 @@
-"""Tests of the build script and of the two jobs of CI (tasks/ci.md, items 1 to 6, 8 and 9).
+"""Tests of the build script and of the two jobs of CI (tasks/ci.md, items 1 to 9; tasks/generated.md, item 4).
 
 Run from the repository root: python3 -m unittest tests/scripts/test_build_board.py
 Each test runs scripts/build-board.sh, or the lines of a step of ci.yml, in a copy of the tree, never on the checkout. A
-stand-in `esphome` is first on PATH and keeps what it was given to compile. For `agg` there is a stand-in `npx` and an empty
-node_modules/, because preflight runs these tests without ESPHome and without the npm packages.
+stand-in `esphome` is first on PATH and keeps what it was given to compile, and node_modules/.bin/ holds a stand-in minifier,
+so the tests pass without ESPHome and without the npm packages. The number in a test's name is the item of tasks/ci.md, and
+after `generated` the item of tasks/generated.md.
 """
 from __future__ import annotations
 
@@ -30,23 +31,26 @@ BOARDS = {
     's3': ('firmware/esp32-s3-supermini-4m-gw.yaml', 'sat-s3-4m-173', '192.168.120.173'),
     'agg-test': (AGG_YAML, 'agg-s3-16m-192', '192.168.120.192'),
 }
+C3_YAML = BOARDS['c3'][0]
+GENERATED = ('dashboard/sensor_history_multi.h', 'dashboard/dashboard.js', 'dashboard/dashboard.html', 'dashboard/dashboard.h',
+             'src/gateway_manifest.h')
 IMAGE = 'firmware/.esphome/build/image.bin'
 # What it compiles goes to $OUT. MODE: ok, fail, or wait, which ends with 0 when it is interrupted or $OUT/go is there.
 ESPHOME = f'''#!/usr/bin/env bash
 printf '%s\\n' "$@" > "$OUT/args"
 cp "$2" "$OUT/yaml"
-cp src/aggregator_config.h src/gateway_manifest.h "$OUT/"
+cp src/aggregator_config.h {' '.join(GENERATED)} "$OUT/"
 mkdir -p "$(dirname {IMAGE})" && echo "image of $2" > {IMAGE}
 case "$MODE" in
   fail) exit 7 ;;
   wait) trap 'exit 0' INT TERM; touch "$OUT/started"; until [[ -e "$OUT/go" ]]; do sleep 0.05; done ;;
 esac
 '''
-# In place of html-minifier-terser: the input is the output. After the compile it interrupts the way back when $OUT/again is there.
-NPX = '''#!/usr/bin/env bash
-[[ "$1" == html-minifier-terser ]] || exit 9
+# In place of html-minifier-terser: the input is the output. In the way back it sends a second Ctrl-C when $OUT/again is there:
+# to the process group of the script, which the file names, as the terminal does.
+MINIFIER = '''#!/usr/bin/env bash
 cp "${@: -1}" "${@: -2:1}"
-if [[ -e "$OUT/started" && -e "$OUT/again" ]]; then rm "$OUT/again"; kill -INT 0; fi
+if [[ -e "$OUT/started" && -e "$OUT/again" ]]; then kill -INT -- "-$(cat "$OUT/again")"; rm "$OUT/again"; fi
 '''
 
 
@@ -58,10 +62,12 @@ def clean_env(**more):
 class TreeTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        """One commit of the tree of this checkout, without what git ignores, in the default configuration."""
+        """One commit of the tree of this checkout, without what git ignores, in the default configuration. Beside it lie a
+        stand-in minifier and the generated files, which git ignores."""
         cls.top = Path(tempfile.mkdtemp())
         cls.addClassCleanup(shutil.rmtree, cls.top)
-        cls.env = clean_env(HOME=str(cls.top), TMPDIR=str(cls.top), GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull)
+        cls.env = clean_env(HOME=str(cls.top), TMPDIR=str(cls.top), GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull,
+                            npm_config_update_notifier='false')
         for role in ('AUTHOR', 'COMMITTER'):
             cls.env.update({f'GIT_{role}_NAME': 'test', f'GIT_{role}_EMAIL': 'test.invalid'})
         names = subprocess.run(['git', 'ls-files', '-z', '-co', '--exclude-standard'], cwd=ROOT, env=clean_env(), check=True,
@@ -72,19 +78,23 @@ class TreeTest(unittest.TestCase):
                 (cls.template / name).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(ROOT / name, cls.template / name)
         # add -f: git holds config/sensors-agg-s3-16m-1.json, and .gitignore names it.
-        for args in (['git', 'init', '-q'], ['git', 'add', '-A', '-f'], [sys.executable, 'scripts/render_sensor_config.py', '--write'],
-                     ['git', 'commit', '-q', '-a', '-m', 'tree']):
+        for args in (['git', 'init', '-q'], ['git', 'add', '-A', '-f']):
+            subprocess.run(args, cwd=cls.template, env=cls.env, check=True, capture_output=True)
+        minifier = cls.template / 'node_modules/.bin/html-minifier-terser'
+        minifier.parent.mkdir(parents=True)
+        minifier.write_text(MINIFIER)
+        minifier.chmod(0o755)
+        for args in (['bash', 'scripts/pipeline.sh'], ['git', 'commit', '-q', '-a', '-m', 'tree']):
             subprocess.run(args, cwd=cls.template, env=cls.env, check=True, capture_output=True)
 
     def setUp(self):
         self.case = Path(tempfile.mkdtemp(dir=self.top))
         self.dir, self.out = self.case / 'repo', self.case / 'out'
         shutil.copytree(self.template, self.dir)
-        for name, text in (('esphome', ESPHOME), ('npx', NPX)):
-            path = self.case / 'bin' / name
-            path.parent.mkdir(exist_ok=True)
-            path.write_text(text)
-            path.chmod(0o755)
+        esphome = self.case / 'bin/esphome'
+        esphome.parent.mkdir()
+        esphome.write_text(ESPHOME)
+        esphome.chmod(0o755)
         self.out.mkdir()
         self.env = {**self.env, 'PATH': f'{self.case / "bin"}{os.pathsep}{os.environ["PATH"]}', 'OUT': str(self.out), 'MODE': 'ok'}
 
@@ -97,6 +107,19 @@ class TreeTest(unittest.TestCase):
         """Every file of the tree, the ignored ones too, with its content."""
         return {str(p.relative_to(self.dir)): os.readlink(p) if p.is_symlink() else p.read_bytes()
                 for p in self.dir.rglob('*') if (p.is_symlink() or p.is_file()) and '.git' not in p.relative_to(self.dir).parts}
+
+    def edit_generated(self):
+        """Each generated file lies in the tree, edited; so does the minified page."""
+        for name in (*GENERATED, 'dashboard/dashboard.min.html'):
+            with open(self.dir / name, 'a') as stream:
+                stream.write('// an edit\n')
+
+    def assertDefault(self):
+        self.assertEqual(self.git('status', '--short'), '')
+        for name in GENERATED:
+            self.assertEqual((self.dir / name).read_bytes(), (self.template / name).read_bytes(), name)
+        for name in ('config/gateway.json', 'config/aggregator.json'):   # git ignores both
+            self.assertFalse(os.path.lexists(self.dir / name), name)
 
 
 class BuildBoard(TreeTest):
@@ -124,7 +147,7 @@ class BuildBoard(TreeTest):
             during = self.files()
             self.assertIn('config/gateway.json', during)
             if twice:
-                (self.out / 'again').touch()
+                (self.out / 'again').write_text(str(proc.pid))
                 proc.stdout.close()                                  # the reader, such as tee, is gone with the same Ctrl-C
             (os.kill if alone else os.killpg)(proc.pid, number)
             if alone:
@@ -139,17 +162,6 @@ class BuildBoard(TreeTest):
                 proc.wait()
             proc.stdout.close()
 
-    def aggregator_tree(self):
-        """node_modules/ is there, and the dashboard in git is what the pipeline with the stand-in makes."""
-        (self.dir / 'node_modules').mkdir()
-        subprocess.run(['bash', 'scripts/provision.sh', 'satellite'], cwd=self.dir, env=self.env, check=True, capture_output=True)
-        self.git('commit', '-q', '-a', '-m', 'pipeline')
-
-    def assertDefault(self):
-        self.assertEqual(self.git('status', '--short'), '')
-        for name in ('config/gateway.json', 'config/aggregator.json'):   # git ignores both
-            self.assertFalse(os.path.lexists(self.dir / name), name)
-
     def assertCompiled(self, path, name, address):
         """The YAML that esphome got, and that it and the image are still there."""
         self.assertEqual((self.out / 'args').read_text().splitlines(), ['compile', path])
@@ -158,6 +170,8 @@ class BuildBoard(TreeTest):
         self.assertEqual(re.findall(r'^  use_address: (\S+)$', text, re.M), [address])
         self.assertEqual((self.dir / path).read_text(), text)
         self.assertEqual((self.dir / IMAGE).read_text(), f'image of {path}\n')
+        for generated in map(Path, GENERATED):                       # made for this build: generated, item 4
+            self.assertNotIn('// an edit', (self.out / generated.name).read_text(), generated)
 
     def assertRefused(self, *args):
         before = self.files()
@@ -170,25 +184,32 @@ class BuildBoard(TreeTest):
     def test_1_each_board_compiles_its_own_configuration(self):
         for board, expected in BOARDS.items():
             with self.subTest(board):
+                self.edit_generated()
                 code, text = self.build(board)
                 self.assertEqual(code, 0, text)
                 self.assertCompiled(*expected)
                 self.assertDefault()
                 role = '1' if board == 'agg-test' else '0'
                 self.assertIn(f'#define AGGREGATOR_ENABLED {role}\n', (self.out / 'aggregator_config.h').read_text())
+                # The page holds the sensors of its board: the test aggregator has none, the others those of the default.
+                same = (self.out / 'dashboard.h').read_bytes() == (self.template / 'dashboard/dashboard.h').read_bytes()
+                self.assertEqual(same, board != 'agg-test')
 
     def test_1_the_aggregator_with_its_pipeline(self):
-        self.aggregator_tree()
+        self.edit_generated()
         code, text = self.build('agg')
         self.assertEqual(code, 0, text)
         self.assertCompiled(AGG_YAML, 'agg-s3-16m-1', '192.168.120.191')
         self.assertIn('"http://192.168.120.189"', (self.out / 'aggregator_config.h').read_text())
         self.assertDefault()
-        with open(self.dir / 'dashboard/dashboard.h', 'a') as stream:
-            stream.write('// stale\n')
+        text = (self.dir / C3_YAML).read_text()
+        (self.dir / C3_YAML).write_text(re.sub(r'(Multi-Sensor Gateway - v)[0-9.]+', r'\g<1>0.0.0.1', text))
         self.git('commit', '-q', '-a', '-m', 'stale')
-        self.assertEqual(self.build('agg')[0], 0)
-        self.assertEqual(self.git('status', '--short'), ' M dashboard/dashboard.h\n')   # item 6
+        for board in ('agg', 'c3', 'c6', 's3'):                      # each job of `build`: item 6, and generated, item 7
+            with self.subTest('a stale file in git', board=board):
+                self.assertEqual(self.build(board)[0], 0)
+                self.assertEqual(self.git('status', '--short'), f' M {C3_YAML}\n')
+                self.git('checkout', '-q', '--', C3_YAML)
 
     def test_2_a_wrong_argument_is_refused(self):
         for args in ((), ('',), ('c5',), ('C3',), ('satellite',), ('c3', 'c6'), ('--help',)):
@@ -196,7 +217,6 @@ class BuildBoard(TreeTest):
                 self.assertRefused(*args)
 
     def test_2_the_configuration_of_a_board_is_refused_and_stays(self):
-        (self.dir / 'node_modules').mkdir()
         for name in ('config/gateway.json', 'config/aggregator.json'):
             path = self.dir / name
             for board in (*BOARDS, 'agg'):
@@ -210,7 +230,41 @@ class BuildBoard(TreeTest):
             path.unlink()
 
     def test_2_the_aggregator_needs_node_modules(self):
+        shutil.rmtree(self.dir / 'node_modules')
         self.assertRefused('agg')
+
+    def test_generated_4_each_board_needs_the_minifier(self):
+        (self.dir / 'node_modules/.bin/html-minifier-terser').unlink()
+        for board in (*BOARDS, 'agg'):
+            with self.subTest(board):
+                self.assertRefused(board)
+
+    def test_a_second_build_in_the_same_tree_is_refused(self):
+        """The first one is c3, which leaves no file in config/ that would stop the second."""
+        first = subprocess.Popen(['bash', 'scripts/build-board.sh', 'c3'], cwd=self.dir, env={**self.env, 'MODE': 'wait'},
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        try:
+            deadline = time.monotonic() + 60
+            while not (self.out / 'started').exists():
+                self.assertIsNone(first.poll(), 'the script ended before its compile')
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.02)
+            before, compiled = self.files(), (self.out / 'args').read_text()
+            for board in ('c3', 'c6', 'agg'):
+                with self.subTest(board):
+                    second = subprocess.run(['bash', 'scripts/build-board.sh', board], cwd=self.dir, env=self.env, capture_output=True)
+                    self.assertEqual(second.returncode, 2, second.stderr)
+                    self.assertIn(b'another build runs in this tree', second.stderr)
+                    self.assertEqual(self.files(), before)
+                    self.assertEqual((self.out / 'args').read_text(), compiled)
+            (self.out / 'go').touch()
+            self.assertEqual(first.wait(60), 0)
+        finally:
+            if first.poll() is None:
+                os.killpg(first.pid, signal.SIGKILL)
+                first.wait()
+        self.assertDefault()
+        self.assertEqual(self.build('c6')[0], 0)                     # the lock went with the first build
 
     def test_3_a_failed_compile_fails_and_the_default_is_back(self):
         for board, expected in BOARDS.items():
@@ -219,7 +273,6 @@ class BuildBoard(TreeTest):
                 self.assertEqual(code, 7, text)
                 self.assertCompiled(*expected)
                 self.assertDefault()
-        self.aggregator_tree()
         self.assertEqual(self.build('agg', mode='fail')[0], 7)
         self.assertDefault()
 
@@ -229,6 +282,17 @@ class BuildBoard(TreeTest):
         self.assertNotEqual(self.build('c6')[0], 0)
         self.assertEqual(list(self.out.iterdir()), [])
         self.assertDefault()
+
+    def test_generated_4_a_pipeline_that_fails_compiles_nothing(self):
+        """Its last step fails, when every generated file is there."""
+        renderer = self.dir / 'scripts/render_sensor_config.py'
+        renderer.write_text(renderer.read_text().replace('if args.check:', 'if args.check:\n        return 3', 1))
+        for board in (*BOARDS, 'agg'):
+            with self.subTest(board):
+                code, text = self.build(board)
+                self.assertNotEqual(code, 0, text)
+                self.assertEqual(list(self.out.iterdir()), [])
+                self.assertFalse((self.dir / 'dashboard/dashboard.h').exists())
 
     def test_3_a_way_back_that_fails_is_no_success(self):
         (self.case / 'bin/esphome').write_text(ESPHOME + 'echo broken > config/sensors.json\n')
@@ -244,10 +308,11 @@ class BuildBoard(TreeTest):
                     self.assertDefault()
 
     def test_3_a_second_interrupt_does_not_stop_the_way_back(self):
-        self.aggregator_tree()
-        self.assertEqual(self.interrupt('agg', signal.SIGINT, twice=True), 128 + signal.SIGINT)
-        self.assertFalse((self.out / 'again').exists())              # the second one came
-        self.assertDefault()
+        for board in ('agg', 'c6'):
+            with self.subTest(board):
+                self.assertEqual(self.interrupt(board, signal.SIGINT, twice=True), 128 + signal.SIGINT)
+                self.assertFalse((self.out / 'again').exists())      # the second one came
+                self.assertDefault()
 
     def test_5_the_test_aggregator_has_two_test_satellites(self):
         self.assertEqual(self.build('agg-test')[0], 0)
@@ -307,7 +372,7 @@ class Workflow(TreeTest):
         names = [s['name'] for s in self.build['steps']]
         self.assertEqual(names.index(step['name']), names.index(self.step(self.build, 'scripts/build-board.sh')['name']) + 1)
         self.assertEqual(self.run_step(step), (0, ''))
-        for name in ('dashboard/dashboard.h', 'a new file'):
+        for name in (C3_YAML, 'a new file'):
             with self.subTest(name):
                 with open(self.dir / name, 'a') as stream:
                     stream.write('x\n')
@@ -357,7 +422,7 @@ class Workflow(TreeTest):
         for paths in (*((path,) for path in documents), documents):
             with self.subTest('documents only', paths=paths):
                 self.assertEqual(answer('pull_request', *paths), (0, 'docs_only=true\n'))
-        others = ('firmware/core/config.h', 'dashboard/dashboard.h', 'config/sensors.json', 'scripts/build-board.sh', 'src/gateway_manifest.h',
+        others = ('firmware/core/config.h', C3_YAML, 'config/sensors.json', 'scripts/build-board.sh', 'src/aggregator_config.h',
                   'secrets/secrets-example.yaml', 'tests/host/old-version.txt', '.github/workflows/ci.yml', 'VERSION', 'a/Docs/a.md', 'a/README.md')
         for paths in (*((path,) for path in others), ('Docs/a.md', others[0]), (others[0], 'README.md'), ()):
             with self.subTest('a firmware change or another one', paths=paths):

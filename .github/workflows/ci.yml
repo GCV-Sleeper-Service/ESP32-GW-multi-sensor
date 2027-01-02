@@ -114,7 +114,7 @@ jobs:
           BOARD: ${{ matrix.board }}
         run: bash scripts/build-board.sh "$BOARD"
 
-      # A generated file in git that is not what its sources give, such as dashboard/dashboard.h, shows here.
+      # A generated file in git that is not what its sources give, such as firmware/esp32-c3-multi-sensor.yaml, shows here.
       - name: Hold the tree to the commit after the build
         if: steps.paths.outputs.docs_only != 'true'
         shell: bash
@@ -209,6 +209,11 @@ jobs:
       - name: Install preflight Python dependencies
         shell: bash
         run: python -m pip install PyYAML
+
+      # Preflight makes the generated files and needs the minifier. Without Playwright's package it starts no browser.
+      - name: Install the minifier
+        shell: bash
+        run: npm ci --omit=dev
 
       - name: Run preflight
         shell: bash

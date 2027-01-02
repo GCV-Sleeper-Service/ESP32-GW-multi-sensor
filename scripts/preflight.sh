@@ -4,6 +4,9 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
+# Makes the five files that git does not hold, so a stale one cannot pass the checks below (tasks/generated.md).
+bash scripts/pipeline.sh
+
 VER_RAW="$(tr -d '[:space:]' < VERSION)"
 VER_TAG="v${VER_RAW#v}"
 HTML_VER="$(grep -oP "App\.version\s*=\s*'\K[^']+" dashboard/dashboard.html | head -1 || true)"

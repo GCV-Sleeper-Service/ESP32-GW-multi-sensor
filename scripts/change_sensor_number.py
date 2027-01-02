@@ -22,7 +22,7 @@ from sensor_manifest_lib import (
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST_PATH = ROOT / 'config' / 'sensors.json'
-RENDERER = ROOT / 'scripts' / 'render_sensor_config.py'
+PIPELINE = ROOT / 'scripts' / 'pipeline.sh'
 
 
 def print_sensors(sensors):
@@ -41,7 +41,7 @@ def ask_choice(prompt, valid):
 
 
 def run_renderer() -> None:
-    subprocess.run([sys.executable, str(RENDERER), '--write'], check=True, cwd=ROOT)
+    subprocess.run(['bash', str(PIPELINE)], check=True, cwd=ROOT)
 
 
 def print_history_warning() -> None:
@@ -192,7 +192,7 @@ def main() -> int:
             restore_error = restore_exc
         if restore_ok:
             try:
-                subprocess.run([sys.executable, str(RENDERER), '--write'], cwd=ROOT, check=True)
+                run_renderer()
                 rerender_ok = True
             except Exception as rerender_exc:
                 rerender_error = rerender_exc
@@ -209,7 +209,7 @@ def main() -> int:
             print(f'  Recovery backup preserved at: {backup_path}', file=sys.stderr)
             print('  Recommended manual recovery:', file=sys.stderr)
             print(f'    cp {backup_path} {MANIFEST_PATH}', file=sys.stderr)
-            print(f'    {sys.executable} {RENDERER} --write', file=sys.stderr)
+            print(f'    bash {PIPELINE}', file=sys.stderr)
             print('  Or discard repo changes with git checkout / git restore as appropriate.', file=sys.stderr)
         return 1
 
