@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "role": "aggregator",
+  "gateway_id": "gw-aggregator-192",
+  "gateway_name": "Central Aggregator",
+  "satellites": [
+    {
+      "id": "sat-s3-4m-173",
+      "name": "S3 SuperMini satellite - 4MB flash 2MB PSRAM",
+      "base_url": "http://192.168.120.173",
+      "poll_interval_seconds": 30
+    },
+    {
+      "id": "sat-c6-4m-184",
+      "name": "C6 SuperMini satellite - 4MB flash",
+      "base_url": "http://192.168.120.184",
+      "poll_interval_seconds": 30
+    }
+  ]
+}

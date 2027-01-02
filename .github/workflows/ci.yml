@@ -20,9 +20,14 @@ on:
     # Such a PR takes the fast path that the step "List changed paths" decides (PLAN-028).
 
 jobs:
-  preflight-and-compile:
+  # One job for each board, side by side (tasks/ci.md). Each has a toolchain of its own.
+  build:
     # Pinned to one Ubuntu release: the runner's OS changes only through a pull request (R5c, PLAN-034).
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        board: [c3, c6, s3, agg]
 
     permissions:
       contents: read
@@ -64,6 +69,94 @@ jobs:
           else
             echo "### Full job: ESPHome install and compile" >> "$GITHUB_STEP_SUMMARY"
           fi
+
+      # For documents only, no step from here on runs.
+      - name: Set up Node.js
+        if: steps.paths.outputs.docs_only != 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Set up Python
+        if: steps.paths.outputs.docs_only != 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        if: steps.paths.outputs.docs_only != 'true'
+        shell: bash
+        run: |
+          npm ci
+          python -m pip install --upgrade pip
+          pip install esphome==2026.4.1
+          echo "node=$(node --version) npm=$(npm --version) python=$(python --version) esphome=$(esphome version)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Create temporary compile secrets
+        if: steps.paths.outputs.docs_only != 'true'
+        shell: python
+        run: |
+          # The names of secrets/secrets-example.yaml, each with a value that is made here and printed nowhere.
+          import base64, secrets, yaml
+
+          with open("secrets/secrets-example.yaml", encoding="utf-8") as example:
+              names = list(yaml.safe_load(example))
+          with open("firmware/secrets.yaml", "w", encoding="utf-8") as out:
+              for name in names:
+                  api = name.startswith("api_encryption_key_")
+                  value = base64.b64encode(secrets.token_bytes(32)).decode() if api else secrets.token_hex(16)
+                  out.write(f'{name}: "{value}"\n')
+
+      - name: Build the firmware of the board
+        if: steps.paths.outputs.docs_only != 'true'
+        shell: bash
+        env:
+          BOARD: ${{ matrix.board }}
+        run: bash scripts/build-board.sh "$BOARD"
+
+      # A generated file in git that is not what its sources give, such as dashboard/dashboard.h, shows here.
+      - name: Hold the tree to the commit after the build
+        if: steps.paths.outputs.docs_only != 'true'
+        shell: bash
+        run: |
+          changed=$(git status --short)
+          if [[ -n "$changed" ]]; then
+            echo "The build changed the tree: run the pipeline of AGENTS.md and commit what it makes:"
+            echo "$changed"
+            exit 1
+          fi
+
+      # Both read ESP-IDF's NVS sources from the toolchain that the build installed.
+      - name: Run the host tests
+        if: steps.paths.outputs.docs_only != 'true' && matrix.board == 'c3'
+        shell: bash
+        run: bash tests/host/run-host-tests.sh
+
+      - name: Run the host test of the way back to the old version
+        if: steps.paths.outputs.docs_only != 'true' && matrix.board == 'c6'
+        shell: bash
+        run: |
+          tag=$(cat tests/host/old-version.txt)
+          old="$RUNNER_TEMP/old"
+          mkdir "$old"
+          git archive "refs/tags/$tag" firmware/core | tar -x -C "$old"
+          bash tests/host/run-xver-test.sh . "$old"
+
+  preflight-and-compile:
+    # The required check (PLAN-020): its name stays. It runs after a failed build too, because a skipped job counts as passed.
+    needs: build
+    if: ${{ always() }}
+    # Pinned to one Ubuntu release: the runner's OS changes only through a pull request (R5c, PLAN-034).
+    runs-on: ubuntu-24.04
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -117,141 +210,14 @@ jobs:
         shell: bash
         run: python -m pip install PyYAML
 
-      - name: Install dependencies
-        if: steps.paths.outputs.docs_only != 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          python -m pip install --upgrade pip
-          pip install esphome==2026.4.1
-          npm install -g html-minifier-terser
-          echo "node=$(node --version) npm=$(npm --version) python=$(python --version) esphome=$(esphome version)" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Prepare working directories
-        shell: bash
-        run: |
-          mkdir -p build-logs artifacts/firmware
-
-      - name: Create temporary compile secrets
-        shell: bash
-        run: |
-          cat > firmware/secrets.yaml <<'EOF_SECRETS'
-          wifi_ssid: "CI-DUMMY-SSID"
-          wifi_password: "CI-DUMMY-PASSWORD"
-          gateway_mgmt_username: "ci-user"
-          gateway_mgmt_password: "ci-password"
-          EOF_SECRETS
-          python -c 'import base64, os, secrets; print("api_encryption_key_esp32_c3_multi: \"%s\"" % base64.b64encode(os.urandom(32)).decode()); print("ota_password_esp32_c3_multi: \"%s\"" % secrets.token_hex(16))' >> firmware/secrets.yaml
-
-      - name: Minify dashboard
-        if: steps.paths.outputs.docs_only != 'true'
-        shell: bash
-        run: |
-          bash ./scripts/minify-dashboard.sh 2>&1 | tee build-logs/minify.log
-          ORIG=$(awk '/Minified:/{print $2}' build-logs/minify.log | tr -d ',')
-          MINI=$(awk '/Minified:/{print $4}' build-logs/minify.log | tr -d ',')
-          echo "### Minification" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Before | After |" >> "$GITHUB_STEP_SUMMARY"
-          echo "|--------|-------|" >> "$GITHUB_STEP_SUMMARY"
-          echo "| ${ORIG} bytes | ${MINI} bytes |" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Regenerate dashboard.h from minified source
-        if: steps.paths.outputs.docs_only != 'true'
-        shell: bash
-        run: |
-          bash ./scripts/generate-header.sh 2>&1 | tee build-logs/generate-header.log
-
       - name: Run preflight
         shell: bash
-        run: |
-          bash ./scripts/preflight.sh 2>&1 | tee build-logs/preflight.log
+        run: bash ./scripts/preflight.sh
 
-      - name: Compile firmware
-        if: steps.paths.outputs.docs_only != 'true'
+      - name: Hold the job to the builds of all boards
         shell: bash
+        env:
+          BUILD_RESULT: ${{ needs.build.result }}
         run: |
-          esphome compile firmware/esp32-c3-multi-sensor.yaml 2>&1 | tee build-logs/compile.log
-
-      - name: Stage firmware artifacts
-        if: always()
-        shell: bash
-        run: |
-          find firmware/.esphome/build -type f \( \
-            -name 'firmware.bin' -o \
-            -name 'firmware.ota.bin' -o \
-            -name 'firmware.factory.bin' \
-          \) -exec cp -v {} artifacts/firmware/ \; 2>/dev/null || true
-          echo "Staged firmware files:"
-          ls -lah artifacts/firmware/ 2>/dev/null || echo "(none)"
-
-      - name: Write artifact manifest
-        if: always()
-        shell: bash
-        run: |
-          {
-            echo "# Artifact manifest"
-            echo
-            echo "Generated: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
-            echo "Ref: ${GITHUB_REF_NAME}"
-            echo "Commit: ${GITHUB_SHA}"
-            echo
-            echo "## Files"
-            find build-logs artifacts -type f | sort
-          } | tee artifacts-manifest.txt
-
-          {
-            echo
-            echo "## Artifact contents"
-            echo '```text'
-            find build-logs artifacts -type f | sort
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Write build summary
-        if: always()
-        shell: bash
-        run: |
-          {
-            echo "## ESP32 Gateway CI — $(cat VERSION)"
-            echo "| Field | Value |"
-            echo "|-------|-------|"
-            echo "| Ref | \`${GITHUB_REF_NAME}\` |"
-            echo "| Commit | \`${GITHUB_SHA::8}\` |"
-            echo "| Event | ${GITHUB_EVENT_NAME} |"
-
-            if [[ -f build-logs/preflight.log ]]; then
-              pass=$(grep -c ': PASS' build-logs/preflight.log 2>/dev/null || echo 0)
-              fail=$(grep -c ': FAIL' build-logs/preflight.log 2>/dev/null || echo 0)
-              echo "| Preflight | ${pass} pass / ${fail} fail |"
-            fi
-
-            if [[ -f build-logs/compile.log ]]; then
-              duration=$(grep -oP 'SUCCESS\] Took \K[0-9.]+ seconds' build-logs/compile.log 2>/dev/null | tail -1 || true)
-              ram=$(grep -E '^RAM:' build-logs/compile.log | tail -1 || true)
-              flash=$(grep -E '^Flash:' build-logs/compile.log | tail -1 || true)
-              [[ -n "$duration" ]] && echo "| Compile time | ${duration} |"
-              [[ -n "$ram" ]] && echo "| RAM | ${ram} |"
-              [[ -n "$flash" ]] && echo "| Flash | ${flash} |"
-            fi
-
-            fw_count=$(find artifacts/firmware -maxdepth 1 -type f 2>/dev/null | wc -l)
-            echo "| Firmware files | ${fw_count} |"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload logs and firmware artifacts
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: esp32-gateway-ci-${{ github.run_number }}
-          retention-days: 14
-          if-no-files-found: warn
-          path: |
-            build-logs/
-            artifacts/firmware/
-            artifacts-manifest.txt
-
-      - name: Remove temporary secrets
-        if: always()
-        shell: bash
-        run: |
-          rm -f firmware/secrets.yaml
+          echo "build: $BUILD_RESULT"
+          [[ "$BUILD_RESULT" == "success" ]]
