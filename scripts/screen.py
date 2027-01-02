@@ -9,7 +9,6 @@ prints its place and its kind, never the text of the line.
 """
 
 import functools
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -18,11 +17,6 @@ import subprocess
 import sys
 
 import yaml
-
-_spec = importlib.util.spec_from_file_location("external_review", Path(__file__).with_name("external-review.py"))
-_review = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(_review)
-login_literal = _review.login_literal
 
 MAIN = "refs/remotes/origin/main"   # in full: a tag or a branch named origin/main would win over the short name
 GITLINK, LF = b"160000", b"\n"
@@ -39,6 +33,26 @@ KEY = re.compile(r"""(?:password|passwd|pass|pwd)["']?\s*[:=]\s*["'](?![!$<{])[^
 BEARER = re.compile(r"""authorization:\s*bearer\s+["'`]?[^\s$<{"`'.*]""", re.I)   # as login_literal() reads Basic
 PEM = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY")
 MENTION = re.compile(r"(^|[^A-Za-z0-9_.])@(codex|copilot|claude|gemini)([^A-Za-z0-9_]|$)", re.I)   # PLAN-049
+
+
+def login_literal(line):
+    basic = r"author" r"ization:[\s]*basic[\s]+[\"'`]?[^\s$<{\"`'.*]"
+    if re.search(basic, line, re.I):
+        return True
+    pattern = r'''(?:^|[^a-zA-Z0-9_-])(-u|--user)(?:\s+|=)?("[^"]*"|'[^']*'|[^\s"'|;&)]+)'''
+    for match in re.finditer(pattern, line):
+        value = match[2]
+        if value.startswith(('"', "'")):
+            value = value[1:]
+        value = value.rstrip("\"'`")
+        if ":" not in value:
+            continue
+        user, password = value.split(":", 1)
+        if re.fullmatch(r"[A-Za-z0-9._@-]+", user):
+            return True
+        if user.startswith(("$", "<")) and password and not password.startswith(("$", "<")):
+            return True
+    return False
 
 
 class Stop(Exception):
