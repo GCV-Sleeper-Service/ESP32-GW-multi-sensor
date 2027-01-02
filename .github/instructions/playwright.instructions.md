@@ -10,5 +10,6 @@ Key constraints:
 - Test files are in `tests/browser/` — each `.spec.js` file covers one functional area
 - Fixtures in `tests/fixtures/` — each set has its own manifest and mock data
 - Mock server responses must match the actual firmware API contracts exactly
-- Generated files (`dashboard.h`, `sensor_history_multi.h`) should be excluded from test-related diffs
+- Git holds no generated file (`dashboard.html`, `dashboard.h`): a diff that adds one rates Blocking
+- Run `bash scripts/pipeline.sh` first: the mock server serves the `dashboard.html` that it makes
 - Run tests: `npx playwright test` or `npx playwright test tests/browser/specific.spec.js`

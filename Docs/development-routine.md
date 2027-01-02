@@ -62,8 +62,7 @@ A step is high when its code or a command in its task, an acceptance command inc
 - [deviation] One firmware lane: steps whose result is flashed run one after the other.
 - Beside it: steps that need no board and share no path with an open step.
 - Shared files change at planning or closure: `VERSION`, the state file, the plan of record, the changelog, the decision log. A step edits one only to change the fact it records.
-- The pipeline makes the generated files at each build; git holds none. Valid from: tooling unit generated files.
-  - [deviation] Until then a step commits them through the pipeline of `AGENTS.md`, and one such step is open at a time.
+- The pipeline makes the generated files at each build; git holds none.
 - The build embeds the commit, the board reports it, and the version changes at closure. Valid from: the step that brings the build commit.
   - [deviation] Until then each firmware step raises `VERSION`.
 

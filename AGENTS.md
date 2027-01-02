@@ -15,15 +15,17 @@ This is an ESPHome/ESP-IDF firmware project with a JavaScript dashboard for ESP3
 
 ### Generated Files (NEVER edit directly)
 
-| Generated File | Source | Build Command |
-|---|---|---|
-| `dashboard/sensor_history_multi.h` | `firmware/core/*.h` (9 fragments) | `bash scripts/assemble-sensor-history.sh` |
-| `dashboard/dashboard.js` | `dashboard/core/` + `dashboard/components/` | `bash scripts/bundle-dashboard.sh --write` |
-| `dashboard/dashboard.html` | `dashboard/dashboard.tmpl.html` + JS/CSS | `bash scripts/build-dashboard.sh --write` |
-| `dashboard/dashboard.h` | `dashboard/dashboard.html` (minified) | `bash scripts/generate-header.sh` |
-| `src/gateway_manifest.h` | `config/sensors.json` | `python3 scripts/render_sensor_config.py --write` |
+| Generated File | Source |
+|---|---|
+| `dashboard/sensor_history_multi.h` | `firmware/core/*.h` (9 fragments) |
+| `dashboard/dashboard.js` | `dashboard/core/` + `dashboard/components/` |
+| `dashboard/dashboard.html` | `dashboard/dashboard.tmpl.html` + JS/CSS |
+| `dashboard/dashboard.h` | `dashboard/dashboard.html` (minified) |
+| `src/gateway_manifest.h` | `config/sensors.json` |
 
-**Editing generated files instead of sources is a blocking defect.**
+Git holds none of the five. `bash scripts/pipeline.sh` makes them for the active configuration, each time anew; it needs `node_modules/` (`npm ci`).
+
+**Editing generated files instead of sources is a blocking defect, and so is a diff that adds one of them to git.**
 
 ### Source Structure
 
@@ -70,19 +72,9 @@ Without this, the 16KB httpd stack override is not compiled. The board runs on 4
 
 ### Pipeline
 
-After ANY code change, verify the full pipeline:
-```bash
-bash scripts/provision.sh satellite
-bash scripts/assemble-sensor-history.sh --check
-python3 scripts/render_sensor_config.py --check
-bash scripts/bundle-dashboard.sh --write
-bash scripts/build-dashboard.sh --write
-bash scripts/minify-dashboard.sh
-bash scripts/generate-header.sh
-bash scripts/preflight.sh
-```
+After ANY code change run `bash scripts/preflight.sh`: it makes the generated files with `scripts/pipeline.sh`, then it checks.
 
-Single command for compile-test: `bash scripts/provision.sh satellite && esphome compile firmware/esp32-c3-multi-sensor.yaml`
+Compile-test: `bash scripts/build-board.sh c3`. An image is built with `scripts/build-board.sh <board>`, because a bare `esphome compile` takes the generated files that lie in the tree, stale or edited ones too.
 
 - [added rule, expires after 36 merges] Run one test command at a time: no second preflight, Playwright run or mock server while one is running. Cost: the checks of a step run one after the other.
 
@@ -169,7 +161,7 @@ _Binding on every coding and review agent (PLAN-017)._
 ## Code Review Checklist
 
 When reviewing PRs, check:
-1. No generated files edited directly (skip their diffs)
+1. No generated file added: git holds none, so a diff that adds one rates Blocking
 2. NVS writes, erases, initialization and commits use deferred task pattern; a read in a handler meets the read-only conditions of Rule 40
 3. POST calls use correct content-type
 4. Auth-gated fetches use `authFetch()`
@@ -183,7 +175,7 @@ When reviewing PRs, check:
 
 ## Severity Classification
 
-- **Blocking:** Generated file edited, an NVS write, erase, initialization or commit on httpd stack, missing external_components, data corruption risk, a credential in the diff, the PR body or a comment
+- **Blocking:** Generated file edited or added to git, an NVS write, erase, initialization or commit on httpd stack, missing external_components, data corruption risk, a credential in the diff, the PR body or a comment
 - **High:** Wrong POST content-type, missing authFetch, version mismatch, pipeline ordering broken
 - **Medium:** Missing error handling, incomplete acceptance criteria, test gaps
 - **Low:** Style, naming conventions, documentation formatting
