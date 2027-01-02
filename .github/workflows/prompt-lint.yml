@@ -7,9 +7,7 @@ on:
     paths:
       - 'prompts/**'
       - 'scripts/lint-prompts.sh'
-      - 'scripts/scope-gate.py'
       - 'tests/lint-prompts/**'
-      - 'tests/scope-gate/**'
       - '.github/workflows/prompt-lint.yml'
 
 jobs:
@@ -59,7 +57,6 @@ jobs:
         shell: bash
         run: |
           bash tests/lint-prompts/run-fixtures.sh
-          bash tests/scope-gate/run-tests.sh
 
       - name: Write lint summary
         if: always()

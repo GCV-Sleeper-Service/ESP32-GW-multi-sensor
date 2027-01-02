@@ -1,0 +1,3 @@
+each 8192 tasks/
+file 10000 Docs/development-routine.md
+sum 38912 AGENTS.md CLAUDE.md .github/copilot-instructions.md .github/instructions/ Docs/development-routine.md
