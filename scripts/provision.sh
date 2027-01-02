@@ -151,38 +151,9 @@ clean_active_configs() {
 }
 
 # ---------------------------------------------------------------------------
-# Helper: run_render
-# Runs render_sensor_config.py --write (Step 0 of local pipeline).
-# This is an initial render to establish the config state.
-# The full pipeline still requires a bundle → re-render → build-html pass
-# after this — see print_workflow().
-# ---------------------------------------------------------------------------
-run_render() {
-  require_python3
-  echo "  Running: python3 scripts/render_sensor_config.py --write"
-  if ! python3 scripts/render_sensor_config.py --write; then
-    echo ""
-    echo "ERROR: render_sensor_config.py --write failed." >&2
-    echo "Configuration may be in an inconsistent state." >&2
-    exit 1
-  fi
-}
-
-# ---------------------------------------------------------------------------
 # Helper: run_full_pipeline
-# Runs the full regeneration pipeline (Critical Rule 37).
-# Called after board switch to bring all generated artifacts into sync.
-#
-# Pipeline ordering rationale:
-#   Step 0: assemble-sensor-history.sh --write (placeholder until v7.6.6.1)
-#   Step 1: bundle-dashboard.sh --write (assembles dashboard src → dashboard.js)
-#   Step 2: render_sensor_config.py --write (injects sensor markers)
-#   Step 3: generate-fixtures.js (regenerates test fixtures)
-#   Step 4: render_sensor_config.py --write (re-injects after fixture gen)
-#   Step 5: build-dashboard.sh --write (template + JS → dashboard.html)
-#   Step 6: minify-dashboard.sh (dashboard.html → dashboard.min.html)
-#   Step 7: generate-header.sh (min.html → dashboard.h gzip C header)
-#   Step 8: render_sensor_config.py --check (final verification)
+# Makes the generated files for the active configuration with scripts/pipeline.sh,
+# which holds the steps and their order (Critical Rule 37).
 # ---------------------------------------------------------------------------
 run_full_pipeline() {
   local dry_run="${1:-false}"
@@ -196,45 +167,13 @@ run_full_pipeline() {
   echo " Running full regeneration pipeline (Critical Rule 37)"
   echo "─────────────────────────────────────────────────────"
 
-  if [[ -f "scripts/assemble-sensor-history.sh" ]]; then
-    if [[ "$dry_run" == "true" ]]; then
-      echo "  [DRY-RUN] Step 0: bash scripts/assemble-sensor-history.sh --write"
-    else
-      echo "  Running   Step 0: bash scripts/assemble-sensor-history.sh --write"
-      if ! bash scripts/assemble-sensor-history.sh --write; then
-        echo "ERROR: Assembly failed" >&2
-        exit 1
-      fi
-    fi
-  else
-    echo "  [SKIP]    Step 0: assemble-sensor-history.sh (not yet created)"
+  if [[ "$dry_run" == "true" ]]; then
+    bash scripts/pipeline.sh --dry-run
+  elif ! bash scripts/pipeline.sh; then
+    echo ""
+    echo "ERROR: Pipeline failed" >&2
+    exit 1
   fi
-
-  local steps=(
-    "bash scripts/bundle-dashboard.sh --write"
-    "python3 scripts/render_sensor_config.py --write"
-    "node tests/fixtures/generate-fixtures.js"
-    "python3 scripts/render_sensor_config.py --write"
-    "bash scripts/build-dashboard.sh --write"
-    "bash scripts/minify-dashboard.sh"
-    "bash scripts/generate-header.sh"
-    "python3 scripts/render_sensor_config.py --check"
-  )
-
-  local i=1
-  for step in "${steps[@]}"; do
-    if [[ "$dry_run" == "true" ]]; then
-      echo "  [DRY-RUN] Step $i: $step"
-    else
-      echo "  Running   Step $i: $step"
-      if ! $step; then
-        echo ""
-        echo "ERROR: Pipeline failed at Step $i: $step" >&2
-        exit 1
-      fi
-    fi
-    ((i++))
-  done
 
   echo "─────────────────────────────────────────────────────"
   if [[ "$dry_run" == "true" ]]; then
@@ -250,8 +189,8 @@ run_full_pipeline() {
 # target: aggregator | satellite | wroom
 # dry_run: true | false
 #
-# Runs the full regeneration pipeline (Phase Y — Critical Rule 37) and then
-# prints next-step instructions for the operator (flash commands, CI reminder).
+# Runs the full regeneration pipeline (Phase Y — Critical Rule 37), checks the
+# switch and then prints next-step instructions for the operator (flash commands, CI reminder).
 #
 # Delegates execution to run_full_pipeline(). In --dry-run mode, pipeline steps
 # are printed but not executed; filesystem state is unchanged.
@@ -261,6 +200,12 @@ print_workflow() {
   local dry_run="${2:-false}"
 
   run_full_pipeline "$dry_run"
+
+  if [[ "$dry_run" != "true" ]]; then
+    echo ""
+    echo "  Validating..."
+    validate_after_switch "$target" || true
+  fi
 
   echo ""
   echo "─────────────────────────────────────────────────────"
@@ -473,8 +418,7 @@ activate_aggregator() {
   current=$(detect_current_config)
 
   if [[ "$current" == "aggregator:agg-s3-16m-1" ]]; then
-    echo "  Already in aggregator mode. Validating..."
-    validate_after_switch aggregator || true
+    echo "  Already in aggregator mode."
     print_workflow aggregator "$dry_run"
   else
     if [[ "$dry_run" == "true" ]]; then
@@ -484,7 +428,6 @@ activate_aggregator() {
       echo "  [DRY-RUN] Would copy: $BAK_GATEWAY_AGG → $ACTIVE_GATEWAY"
       echo "  [DRY-RUN] Would copy: $BAK_AGGREGATOR_AGG → $ACTIVE_AGGREGATOR"
       echo "  [DRY-RUN] Would copy: $BAK_SENSORS_AGG → $ACTIVE_SENSORS_AGG"
-      echo "  [DRY-RUN] Would run: render_sensor_config.py --write"
       print_workflow aggregator "true"
       return 0
     fi
@@ -502,12 +445,6 @@ activate_aggregator() {
     cp "$BAK_GATEWAY_AGG"    "$ACTIVE_GATEWAY"
     cp "$BAK_AGGREGATOR_AGG" "$ACTIVE_AGGREGATOR"
     cp "$BAK_SENSORS_AGG"    "$ACTIVE_SENSORS_AGG"
-
-    run_render
-
-    echo ""
-    echo "  Validating..."
-    validate_after_switch aggregator || true
 
     print_workflow aggregator "$dry_run"
   fi
@@ -537,15 +474,13 @@ activate_satellite() {
   current=$(detect_current_config)
 
   if [[ "$current" == "c3-default" ]]; then
-    echo "  Already in C3 satellite default mode. Validating..."
-    validate_after_switch satellite || true
+    echo "  Already in C3 satellite default mode."
     print_workflow satellite "$dry_run"
   else
     if [[ "$dry_run" == "true" ]]; then
       echo ""
       echo "  [DRY-RUN] Would switch from $current → c3-default"
       echo "  [DRY-RUN] Would run: clean_active_configs"
-      echo "  [DRY-RUN] Would run: render_sensor_config.py --write"
       print_workflow satellite "true"
       return 0
     fi
@@ -568,12 +503,6 @@ activate_satellite() {
       echo "  ERROR: config/sensors.json is missing — this file must always be present." >&2
       exit 1
     fi
-
-    run_render
-
-    echo ""
-    echo "  Validating..."
-    validate_after_switch satellite || true
 
     print_workflow satellite "$dry_run"
   fi
@@ -604,8 +533,7 @@ activate_wroom() {
   current=$(detect_current_config)
 
   if [[ "$current" == "wroom:sat-esp32-4m-170" ]]; then
-    echo "  Already in WROOM satellite mode. Validating..."
-    validate_after_switch wroom || true
+    echo "  Already in WROOM satellite mode."
     print_workflow wroom "$dry_run"
   else
     if [[ "$dry_run" == "true" ]]; then
@@ -614,7 +542,6 @@ activate_wroom() {
       echo "  [DRY-RUN] Would run: clean_active_configs"
       echo "  [DRY-RUN] Would copy: $BAK_GATEWAY_WROOM → $ACTIVE_GATEWAY"
       echo "  [DRY-RUN] Would copy: $BAK_SENSORS_WROOM → $ACTIVE_SENSORS_WROOM"
-      echo "  [DRY-RUN] Would run: render_sensor_config.py --write"
       print_workflow wroom "true"
       return 0
     fi
@@ -637,12 +564,6 @@ activate_wroom() {
         echo "  WARNING: gateway references sensors_file but $BAK_SENSORS_WROOM is missing." >&2
       fi
     fi
-
-    run_render
-
-    echo ""
-    echo "  Validating..."
-    validate_after_switch wroom || true
 
     print_workflow wroom "$dry_run"
   fi
