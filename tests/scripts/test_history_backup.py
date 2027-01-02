@@ -331,6 +331,13 @@ class Base(unittest.TestCase):
 
 
 class ExportTests(Base):
+    def test_export_never_replaces_a_file(self):
+        out = self.write('export.csv', 'the earlier export\n')
+        code, text = run(['export', '--host', self.board.host, '--out', str(out)], env={})
+        self.assertEqual(1, code, text)
+        self.assertEqual('the earlier export\n', out.read_text())
+        self.assertEqual('/api/v2/history/wan_ping/success_pct', self.board.requests[-1]['path'])
+
     def test_export_long_format_sorted_and_nan_empty(self):
         self.board.history[('wan_ping', 'ping_ms')] = f'{T0 + 1800},12.50\n{T0},\n'
         self.board.history[('office', 'temp')] = f'{T0 + 900},21.25\n{T0},nan\n{T0 + 1800},21.40\n'
