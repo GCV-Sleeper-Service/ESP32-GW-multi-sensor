@@ -64,6 +64,7 @@ class Model:
     def __init__(self, now=None, days=3, up=400000, free=1200):
         now = now or at('7:30')
         self.now, self.start, self.free = now, now - up, free          # 1,200 of 16,128 entries free: the store has no room
+        self.free_available = True
         first, last = now - days * 86400 - now % 900, now - now % 3600
         self.flash = {device: set(range(first, last + 1, 900)) for device in DEVICES}
         self.ram = {device: set() for device in DEVICES}
@@ -135,7 +136,8 @@ class Model:
         devices = [{'id': device, 'd3': len(self.windows(device)) + self.hidden.get(device, 0), 'm3': int(self.owner != 'none'), 'ds': 0,
                     'dm': 0, 'v3': self.owner if self.flash[device] else 'none', 'ring': 'none'} for device in DEVICES] if done else []
         census = {'state': self.census, 'devices': devices, 'foreign': self.foreign if done else [], 'foreign_over': self.over, 'finished': self.now}
-        return {'ok': True, 'layout': {'history_bytes': 512 * 1024}, 'nvs_stats': {'free_entries': self.free, 'total_entries': 16128},
+        return {'ok': True, 'layout': {'history_bytes': 512 * 1024},
+                'nvs_stats': {'available': self.free_available, 'free_entries': self.free, 'total_entries': 16128},
                 'persist_v3': {'delete': self.delete, 'census': census, 'devices': [{'id': device, **count} for device, count in self.count.items()]}}
 
     def respond(self, path, login):
@@ -666,6 +668,11 @@ class BoardCheck(unittest.TestCase):
     def test_a_key_count_that_fails(self):
         self.model.ends = 'failed'
         self.call('9:12', 2, 'did not end as done')
+
+    def test_the_board_could_not_count_its_free_entries(self):
+        self.model.free_available = False
+        self.model.free = 0
+        self.call('9:12', 2, 'the board could not count its free entries')
 
     def test_an_unexpected_error_is_no_loss(self):
         for error, text in ((RuntimeError('planted'), 'planted'), (TimeoutError(), 'TimeoutError()')):

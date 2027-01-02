@@ -232,6 +232,8 @@ def check(folder, address):
     here = {'time': moment, 'status': answer('/api/status/full'), 'stats': stats}
     if not devices(here):
         raise Unproven('the board names no device')
+    if stats['nvs_stats']['available'] is False:
+        raise Unproven('the board could not count its free entries')
     if here['status']['uptime_seconds'] < before['uptime_seconds'] or start(here) > now_epoch:
         raise Unproven('the board restarted during this run')
 
