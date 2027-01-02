@@ -188,6 +188,18 @@ class Rules(ScreenTest):
         self.assertStops([f'"{name}" line {number}: {kind}' for number, kind in hits], 'post', name)
         self.assertStops([f'commit {commit[:12]} "lines.txt" line {number}: {kind}' for number, kind in hits], 'push')
 
+    def test_each_part_of_the_login_rule(self):
+        """login_literal() alone: what it takes for an option, a value, a name and a reference."""
+        user, basic = '-' + 'u ', 'Author' + 'ization: Basic '
+        stops = (user.strip() + f'x:{WORD}', '--user' + f'=x:{WORD}', f"{user}'x:{WORD}'", f'{user}a.b{AT}c-d:{WORD}',
+                 f'{user}<user>:{WORD}', f'{user}"$ESP_USER:{WORD}:$X"', f'git push {user}origin; curl {user}x:{WORD}',
+                 f'{basic}"{WORD}"')
+        passes = (f'git push {user}origin task/x', f'date {user}+%H:%M:%S', f'id {user}$ESP_USER;x:y', f'{user}"$ESP_USER:"',
+                  '--user "${ESP_USER}:${ESP_PASS}"', 'the image gnu-utils:latest', f'{basic}$(base64 login)', f'{basic}<login>',
+                  f'{basic}...', f'{basic}***')
+        name = self.write('lines.txt', '\n'.join(stops + passes))
+        self.assertStops([f'"{name}" line {n}: {LOGIN_HIT}' for n in range(1, len(stops) + 1)], 'post', name)
+
     def test_values_of_the_secrets_file(self):
         octal, twice = '0' + '1234567' * 2, 'first' + WORD
         self.secrets_file(f'wifi_ssid: "public-{WORD}"\ngateway_mgmt_username: "user-{WORD}"\nota: {octal}\n'
