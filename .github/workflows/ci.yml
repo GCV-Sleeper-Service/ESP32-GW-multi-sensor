@@ -88,7 +88,7 @@ jobs:
         shell: python
         run: |
           # A line of AGENTS.md on main that holds the mark is in the head's file, byte for byte, or the table of the
-          # decision log has a row with a new ID. A failed git command raises, and the step fails.
+          # decision log has a row with a new ID and a new text. A failed git command raises, and the step fails.
           import re, subprocess, sys
 
           MAIN, LOG = "refs/remotes/origin/main", "Docs/decisions/decision-log.md"
@@ -98,7 +98,7 @@ jobs:
 
           def decisions(ref):
               table = read(ref, LOG).split(b"\n| Date | ID |", 1)[1].split(b"\n\n", 1)[0]
-              return set(re.findall(rb"^\| \d{4}-\d\d-\d\d \| (\S+) \| \S.* \| \S.* \|$", table, re.M))
+              return dict(re.findall(rb"^\| \d{4}-\d\d-\d\d \| (\S+) \| (\S.*) \| \S.* \|$", table, re.M))
 
           guards = [(no, line) for no, line in enumerate(read(MAIN, "AGENTS.md").split(b"\n"), 1) if b"[guard]" in line]
           if not guards:
@@ -107,7 +107,8 @@ jobs:
           lost = [(no, line) for no, line in guards if line not in kept]
           for no, line in lost:
               print(f"changed or gone: AGENTS.md:{no} on main: {line.decode(errors='backslashreplace')}")
-          new = b", ".join(sorted(decisions("HEAD") - decisions(MAIN))).decode() if lost else ""
+          old, now = (decisions(MAIN), decisions("HEAD")) if lost else ({}, {})
+          new = b", ".join(id for id, text in now.items() if id not in old and text not in old.values()).decode()
           if lost and not new:
               sys.exit(f"guard lines: FAIL: {len(lost)} of {len(guards)} changed or gone, and {LOG} has no new row")
           print(f"guard lines: {len(guards) - len(lost)} of {len(guards)} unchanged" + (f"; new in {LOG}: {new}" if new else ""))

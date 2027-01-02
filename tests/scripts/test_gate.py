@@ -31,7 +31,7 @@ def decision_log(*rows, after=''):
 
 
 def task(branch, *paths):
-    return '\n'.join(['# Task', '', f'Branch: {branch}', '', '## Goal', '', 'Text.', '', '## Paths', *(f'- {p}' for p in paths), ''])
+    return '\n'.join(['# Task', '', f'Branch: {branch}', '', '## Goal', '', 'Text with a Branch: line.', '', '## Paths', *(f'- {p}' for p in paths), ''])
 
 
 def job(workflow, name):
@@ -206,7 +206,7 @@ class Gate(RepositoryTest):
 
     def test_04_a_branch_named_like_the_list_has_no_task(self):
         # Also the value that the job gives the gate for the list is no way to another list.
-        for branch in ('no task', 'task', 'task/one2', 'task/on.', 'Task/one', '--allow-protected'):
+        for branch in ('no task', 'task', 'one', 'task/one2', 'task/on.', 'Task/one', '--allow-protected'):
             with self.subTest(branch):
                 self.reset()
                 self.commit({'src/a.c': 'x\n'})
@@ -232,6 +232,33 @@ class Gate(RepositoryTest):
         self.to_main({'records/a/b.md': 'x\n'})
         self.commit({'src/a.c': 'x\n'})
         self.assertFails("'src/a.c'", branch='task/b', code=1)
+
+    def test_05_a_file_with_more_branch_lines_reopens_no_task(self):
+        # scope-gate.py takes no task from such a file, so it must not hide that the one task is closed.
+        self.to_main({'records/one.md': 'Record\n', 'tasks/two.md': 'Branch: task/one\n' + task('task/two', 'src/')})
+        self.commit({'README.md': 'x\n'})
+        self.assertPasses()
+        self.commit({'src/a.c': 'x\n'})
+        self.assertFails("'src/a.c'", code=1)
+
+    def test_05_only_a_file_is_a_record(self):
+        record = self.dir / 'records/one.md'
+        for mode in ('040000', '120000', '160000'):          # a directory, a link, a submodule
+            with self.subTest(mode):
+                self.reset()
+                record.parent.mkdir()
+                if mode == '120000':
+                    record.symlink_to('two.md')
+                else:
+                    record.mkdir()
+                if mode == '040000':
+                    self.write({'records/one.md/a.md': 'x\n'})
+                if mode == '160000':
+                    self.git('update-index', '--add', '--cacheinfo', f'{mode},{self.main},records/one.md')
+                self.to_main()
+                self.assertTrue(self.git('ls-tree', 'HEAD', 'records/one.md').startswith(mode))
+                self.commit({'src/a.c': 'x\n'})
+                self.assertPasses()
 
     def test_06_the_gate_the_task_and_the_list_are_those_of_main(self):
         more = self.LISTED + ('firmware/',)
@@ -462,7 +489,7 @@ class Limits(RepositoryTest):
         self.git('read-tree', '-u', '--reset', old)
         self.commit()
         self.assertStops(self.GUARD_LINES, '90 %')
-        self.commit({LOG: decision_log(*ROWS, NEW_ROW.replace('003', '004'))})
+        self.commit({LOG: decision_log(*ROWS, NEW_ROW.replace('003', '004').replace('is allowed', 'is not allowed any more'))})
         self.assertIn('PLAN-004', self.assertOk(self.GUARD_LINES))
 
     def test_12_a_new_row_lets_a_guard_line_change(self):
@@ -471,6 +498,8 @@ class Limits(RepositoryTest):
 
     def test_12_only_a_new_row_of_the_table_counts(self):
         for name, log in (('a changed row', decision_log(ROWS[0], ROWS[1].replace('second', 'other'))),
+                          ('an old row with a new ID', decision_log(ROWS[0], ROWS[1].replace('002', '003').replace('-02 ', '-03 '))),
+                          ('an old text with a new ID', decision_log(*ROWS, ROWS[1].replace('002', '003'))),
                           ('an old ID', decision_log(*ROWS, ROWS[1].replace('second', 'other'))),
                           ('outside the table', decision_log(*ROWS, after=NEW_ROW)),
                           ('not a row', decision_log(*ROWS, 'PLAN-003 is new')),

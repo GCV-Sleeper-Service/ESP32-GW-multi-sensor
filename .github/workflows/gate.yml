@@ -49,19 +49,20 @@ jobs:
             exit 0
           fi
 
-          # The tasks on main that name the branch. One whose record is on main is closed and names none.
+          # The tasks on main whose one Branch line names the branch, as the gate finds them. One whose record, a file,
+          # is on main is closed and names none.
           git ls-tree -r -z --name-only "$main" -- tasks/ > "$RUNNER_TEMP/names"
           tasks=()
           while IFS= read -r -d '' name; do
             git cat-file blob "$main:$name" > "$RUNNER_TEMP/task"
-            if grep -a -q -x -F -e "Branch: $BRANCH" "$RUNNER_TEMP/task"; then tasks+=("$name"); fi
+            if [[ "$(grep -a '^Branch: ' "$RUNNER_TEMP/task")" == "Branch: $BRANCH" ]]; then tasks+=("$name"); fi
           done < "$RUNNER_TEMP/names"
           record=
           if [[ "${#tasks[@]}" -eq 1 ]]; then
-            record=$(git ls-tree --name-only "$main" -- "records/${tasks[0]#tasks/}")
+            record=$(git ls-tree "$main" -- "records/${tasks[0]#tasks/}")
           fi
           options=(--branch "$BRANCH")
-          if [[ "${#tasks[@]}" -eq 0 || -n "$record" ]]; then
+          if [[ "${#tasks[@]}" -eq 0 || "$record" == 100* ]]; then
             options=(--branch 'no task' --task scripts/no-task-paths.md --allow-protected)
           fi
 
